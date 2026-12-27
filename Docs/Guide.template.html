@@ -21,7 +21,9 @@ main{display:grid;grid-template-columns:205px minmax(0,1fr);gap:24px}nav{align-s
 <li>扫描期间可以查看已完成的盘，也可以取消。下次打开时，先显示上次的结果。按 <kbd>F5</kbd> 核对当前范围。没有连续日志时，后台只抽查一部分已知目录，仍可能有待核对的变化。</li></ol>
 <figure><button><img alt="首次选择磁盘" src="{{volmica-welcome}}"></button><figcaption>点击说明中的图片可放大。示例使用真实应用名称和图标，容量、位置、使用时长及操作均为模拟数据。</figcaption></figure>
 <p>完整扫描和大目录刷新会分批读取文件属性，最多同时核对 2 项。希望减少 CPU 占用时，可在“设置” → “空间分析”开启“逐项读取文件属性”。两种方式都核对实际占用，硬链接只计一次。</p>
-<p class="note">面向 Windows 10 22H2 x64（19045）及兼容环境，需 .NET Framework 4.8。程序没有数字签名。同一账户一次只运行一个版本。请从系统托盘退出旧版并备份原数据目录，避免再次打开时切回旧窗口。</p></section>
+<p class="note"><b>程序未签名。</b> 目前仅在 Windows 10 22H2 x64（19045）验证，Windows 11 尚未验证。需要 .NET Framework 4.8。</p>
+<p>Volmica 采用 PolyForm Noncommercial 1.0.0，允许在非商业用途下使用、修改和分发。商业使用须另获授权。请随分发副本保留 <code>LICENSE.txt</code> 或提供许可原文网址及适用的必要声明。第三方组件遵循各自许可，见 <code>ThirdParty</code>。</p>
+<p class="note">同一账户一次只运行一个版本。请从系统托盘退出旧版并备份原数据目录，避免再次打开时切回旧窗口。</p></section>
 
 <section id="map"><div class="label">02　/　空间地图</div><h2>哪个分类占得最多？</h2>
 <p>点左上角的“总览”。从其他页面回来时，会保留上次查看的磁盘、分类和浏览位置。再点“总览”返回当前磁盘根层。顶栏中间可选全部磁盘或单盘。应用、游戏、项目、文档、照片视频音乐、下载、备份与归档和独立的“Windows 系统”方块按实占排列，只显示有计量依据的分类。切换磁盘可继续看当前分类。再点当前盘签可回到根层。</p>

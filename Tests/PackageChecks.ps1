@@ -28,13 +28,16 @@ $prior=Read-Registration
 function Confirm-Contents([string]$Payload,[string]$To){
     $payloadRoot=(Resolve-Path -LiteralPath $Payload).Path
     $files=Get-ChildItem -LiteralPath $payloadRoot -Recurse -File
-    if($files.Count -ne 18){throw '分发文件数量异常。'}
+    $current=Split-Path -Leaf $payloadRoot
+    $expected=if($current -eq 'volmica-payload'){19}else{18}
+    if($expected -eq 19 -and !(Test-Path -LiteralPath (Join-Path $payloadRoot 'LICENSE.txt'))){throw '缺少项目许可证'}
+    if($files.Count -ne $expected){throw '分发文件数量异常。'}
     foreach($f in $files){
         $rel=[IO.Path]::GetRelativePath($payloadRoot,$f.FullName)
         if($rel -match '(^Data[\\/]|\.(db|cred|pdb|log|sqlite)$)'){throw '含非分发内容。'}
         if((Get-FileHash -LiteralPath $f.FullName).Hash -ne (Get-FileHash -LiteralPath (Join-Path $To $rel)).Hash){throw "校验失败 $rel"}
     }
-    "18 个程序及第三方许可文件逐一核对一致"
+    "$expected 个程序及许可文件逐一核对一致"
 }
 function Install-Fixture([string]$Source,[string]$Version){
     $stage=Join-Path $work $Version
@@ -43,6 +46,7 @@ function Install-Fixture([string]$Source,[string]$Version){
     $payload=if($Source -eq $src){'dist\volmica-payload'}else{'dist\payload'}
     Copy-Item -LiteralPath (Join-Path $Source $payload) -Destination (Join-Path $stage 'dist') -Recurse
     Copy-Item -LiteralPath (Join-Path $Source 'SpaceManager\Assets\App.ico') -Destination (Join-Path $stage 'SpaceManager\Assets')
+    if($Source -eq $src){Copy-Item -LiteralPath (Join-Path $Source 'LICENSE.txt') -Destination $stage}
     $script=Get-Content -LiteralPath (Join-Path $Source 'Installer.nsi') -Raw -Encoding utf8
     $tag='Uninstall\YHMX.SpaceManager"'
     $script=$script.Replace($tag,('Uninstall\YHMX.SpaceManager.Test.'+$identity+'"'))
@@ -90,7 +94,7 @@ $portable=Join-Path $work 'Portable'
 $archive=Join-Path $src 'dist\Volmica-1.2.0-win10-x64-portable.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$portable,[Text.Encoding]::UTF8)
-if(!(Test-Path -LiteralPath (Join-Path $portable 'portable.mode')) -or @(Get-ChildItem -LiteralPath $portable -File -Recurse).Count -ne 19){throw '便携版清单异常'}
+if(!(Test-Path -LiteralPath (Join-Path $portable 'portable.mode')) -or @(Get-ChildItem -LiteralPath $portable -File -Recurse).Count -ne 20){throw '便携版清单异常'}
 Confirm-Contents (Join-Path $src 'dist\volmica-payload') $portable
 if($StartPortable) {
     if($baseVersion -ne '0.2.1'){throw '启动迁移检查需指定 v0.2.1 基线及其测试库。'}

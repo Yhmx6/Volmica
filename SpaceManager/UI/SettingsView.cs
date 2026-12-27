@@ -121,6 +121,10 @@ namespace SpaceManager
             var about = Ui.Text(Info.Title + "   v" + version + "   ·   x64", "Hint", "Dim", 12.5).Help(
                 "Windows 10 22H2  /  .NET Framework 4.8  /  SQLite " + host.Db.SQLiteVersion).Gap(18).AddTo(sections);
             about.HorizontalAlignment = HorizontalAlignment.Center;
+            var conditions=Ui.Text("PolyForm Noncommercial 1.0.0  ·  限非商业使用\n未签名  ·  仅在 Windows 10 22H2 x64 验证", "Hint", "Dim", 12.5)
+                .Help("许可全文见程序目录中的 LICENSE.txt。Windows 11 尚未验证。").Gap(5).AddTo(sections);
+            conditions.TextAlignment=TextAlignment.Center;
+            conditions.HorizontalAlignment=HorizontalAlignment.Center;
             scroll.ScrollToVerticalOffset(y);
         }
         private void AddAppearance()

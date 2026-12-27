@@ -15,7 +15,11 @@
 
 > **演示说明**　截图和视频均来自玻璃主题的实际窗口。浅色与深色模式都能自选壁纸，切换模式沿用最近应用的同一张图。壁纸不随程序分发。应用和游戏使用真实标识，磁盘、占用与使用记录均为示例。界面按 GiB 显示，D 盘剩余约 40.5 GiB。[数据与图标来源](Docs/预览说明.md)
 
-[**下载 Volmica 预览 21 · 便携版**](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.21/Volmica-1.2.0-ui.preview.21-win10-x64-portable.zip)　·　[**13 秒动效与切页对照**](https://yhmx6.github.io/Volmica/motion.html)　·　[**观看 84 秒功能演示**](https://yhmx6.github.io/Volmica/)　·　[原版 34 秒](https://yhmx6.github.io/Volmica/#short)　·　[实拍图册](https://yhmx6.github.io/Volmica/#overview)　·　[性能对照](https://yhmx6.github.io/Volmica/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
+> **程序未进行数字签名。目前仅在 Windows 10 22H2 x64（19045）验证，Windows 11 尚未验证。** 需要 .NET Framework 4.8。请核对发布页的 SHA-256。
+>
+> [源码公开，限非商业使用](LICENSE.txt)　·　PolyForm Noncommercial 1.0.0
+
+[**下载 Volmica 预览 22 · 便携版**](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.22/Volmica-1.2.0-ui.preview.22-win10-x64-portable.zip)　·　[**13 秒动效与切页对照**](https://yhmx6.github.io/Volmica/motion.html)　·　[**观看 84 秒功能演示**](https://yhmx6.github.io/Volmica/)　·　[原版 34 秒](https://yhmx6.github.io/Volmica/#short)　·　[实拍图册](https://yhmx6.github.io/Volmica/#overview)　·　[性能对照](https://yhmx6.github.io/Volmica/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
 
 [![浅色玻璃主题下的全部磁盘总览](Docs/images/p18-overview.webp)](https://yhmx6.github.io/Volmica/#overview)
 
@@ -46,11 +50,11 @@
 
 大目录新增文件时的累计 CPU 时间增加了 8.3%，刚建库后首次读取摘要与小快照首次保存也有额外开销。[逐轮读数](https://yhmx6.github.io/Volmica/性能对照.html)　·　[方法与边界](Docs/扫描性能与回归验证.md)
 
-### 使用 Volmica 预览 21
+### 使用 Volmica 预览 22
 
 从预览 21 起，主程序更名为 `Volmica.exe`。原有的资料库路径、索引身份和单实例机制保持兼容。演示视频与性能数据沿用更名前的版本。
 
-1. Windows 10 22H2 x64，.NET Framework 4.8。下载[未签名的便携预览版](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.21)，完整解压到新的可写目录，保留 `portable.mode`。
+1. Windows 10 22H2 x64，.NET Framework 4.8。下载[未签名的便携预览版](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.22)，完整解压到新的可写目录，保留 `portable.mode`。
 2. 从托盘退出旧版，运行 `Volmica.exe`。便携版在程序旁的 `Data` 保存数据。请保留原目录及数据备份。
 3. 选择本机 NTFS 磁盘后开始扫描。F5 更新，F1 打开离线使用说明。点左上角「…」进入个性化和设置。
 4. 右击具体项目可移入隐私空间，仅在当前资料库中隐藏。原文件仍在原位，未加密。可在设置中移出。
@@ -59,4 +63,8 @@
 
 [从源码构建](Docs/开发说明.md)　·　[版本记录](CHANGELOG.md)　·　[测试与边界](Docs/验证范围.md)　·　[第三方组件](ThirdParty/关于第三方组件.txt)
 
-本仓库公开项目源码，暂未指定项目级开源许可证。第三方组件及示例中的商标、图标各有其权利归属。
+### 使用许可
+
+Volmica 的项目代码采用 [PolyForm Noncommercial License 1.0.0](LICENSE.txt)。在许可允许的非商业用途下，可以使用、修改和分发。商业使用须另获授权。分发时应附许可全文或[许可原文网址](https://polyformproject.org/licenses/noncommercial/1.0.0)，并保留许可要求的必要声明。具体条件以许可原文为准。
+
+本项目公开源码，许可限制商业用途。第三方组件遵循[各自的许可](ThirdParty/关于第三方组件.txt)。演示中的应用商标、图标及自选壁纸等素材归各自权利人所有。

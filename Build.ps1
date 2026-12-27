@@ -43,11 +43,12 @@ try {
  foreach($folder in @($payload,$stage)){
    foreach($name in $files){Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $folder -Force}
    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '使用说明.html') -Destination $folder -Force
+   Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'LICENSE.txt') -Destination $folder -Force
    $third=Join-Path $folder 'ThirdParty'
    if(-not(Test-Path -LiteralPath $third)){New-Item -ItemType Directory -Path $third|Out-Null}
    foreach($n in $notices){Copy-Item -LiteralPath (Join-Path $PSScriptRoot ('ThirdParty\'+$n)) -Destination $third -Force}
    if(@(Get-ChildItem -LiteralPath $third -File -Force).Count -ne $notices.Count){throw 'Unexpected notice files'}
-   $unknown=@(Get-ChildItem -LiteralPath $folder -Force | Where-Object {$_.Name -notin $files -and $_.Name -notin @('ThirdParty','使用说明.html','portable.mode')})
+   $unknown=@(Get-ChildItem -LiteralPath $folder -Force | Where-Object {$_.Name -notin $files -and $_.Name -notin @('ThirdParty','使用说明.html','LICENSE.txt','portable.mode')})
    if($unknown.Count -gt 0){throw 'Unexpected output files. Build into clean dist, never into a personal data folder.'}
  }
  Set-Content -LiteralPath (Join-Path $stage 'portable.mode') -Encoding ASCII -Value 'Volmica Portable 1.2.0'

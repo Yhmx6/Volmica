@@ -1,3 +1,11 @@
+# Volmica · 1.2.0-ui.preview.22
+
+2026-12-27 · Windows x64 便携预发布
+
+- 采用 [PolyForm Noncommercial 1.0.0](LICENSE.txt)，允许非商业使用、修改和分发。商业使用须另获授权。发布包附项目许可和第三方许可。
+- **程序未进行数字签名。目前仅在 Windows 10 22H2 x64（19045）验证，Windows 11 尚未验证。**
+- [下载预览 22](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.22) · [使用指南](Docs/使用指南.md)
+
 # Volmica · 1.2.0-ui.preview.21
 
 2026-12-27 · Windows x64 便携预发布

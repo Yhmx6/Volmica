@@ -24,14 +24,15 @@ $prefix=Join-Path $dist ("Volmica-"+$version+"-win10-x64-")
 [IO.Compression.ZipFile]::ExtractToDirectory(($prefix+'portable.zip'),$portable,[Text.Encoding]::UTF8)
 & $SevenZip x -y -bd -sccUTF-8 ('-o'+$installer) ($prefix+'setup.exe') | Out-Null
 if($LASTEXITCODE -ne 0){throw '无法提取安装程序'}
-if(!(Test-Path -LiteralPath (Join-Path $portable 'portable.mode')) -or @(Get-ChildItem $portable -File -Recurse -Force).Count -ne 19){throw '便携标记或清单异常'}
+if(!(Test-Path -LiteralPath (Join-Path $portable 'portable.mode')) -or @(Get-ChildItem $portable -File -Recurse -Force).Count -ne 20){throw '便携标记或清单异常'}
 if(Test-Path -LiteralPath (Join-Path $installer 'portable.mode')){throw '安装程序含便携标记'}
 $log=Join-Path $stage 'clean-build.log'
 & (Join-Path $clean 'Build.ps1') -DotNet $DotNet -PortableOnly 2>&1 | Tee-Object -FilePath $log | Where-Object {$_ -match '^PASS=|FAIL |个警告|个错误'}
 if($LASTEXITCODE){throw '交付源码重建没有完成。'}
 $rebuilt=Join-Path $clean 'dist\volmica-payload'
 $items=Get-ChildItem -LiteralPath $payload -Recurse -File -Force
-if (@($items).Count -ne 18 -or @(Get-ChildItem -LiteralPath $rebuilt -File -Recurse -Force).Count -ne 18){throw '程序文件数量异常'}
+if (@($items).Count -ne 19 -or @(Get-ChildItem -LiteralPath $rebuilt -File -Recurse -Force).Count -ne 19){throw '程序文件数量异常'}
+if((Get-FileHash -LiteralPath (Join-Path $payload 'LICENSE.txt')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $src 'LICENSE.txt')).Hash){throw '项目许可证与源码不符'}
 $checks=foreach($f in ($items|Sort-Object FullName)){
     $rel=[IO.Path]::GetRelativePath($payload,$f.FullName)
     $sha=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
@@ -46,7 +47,7 @@ foreach($folder in @($portable,$installer,$payload,$rebuilt)){
     if($unexpected.Count){throw '发现数据、调试文件或链接'}
 }
 $checks|Set-Content -LiteralPath (Join-Path $stage '程序文件SHA256.txt') -Encoding utf8
-"版本 $version，正式输出 / 便携包 / 安装包 / 源码重建的 18 个程序与许可文件 SHA-256 全部一致。"
+"版本 $version，正式输出 / 便携包 / 安装包 / 源码重建的 19 个程序与许可文件 SHA-256 全部一致。"
 "主程序 "+(Get-FileHash -LiteralPath (Join-Path $payload 'Volmica.exe')).Hash
 "源码包 "+(Get-FileHash -LiteralPath $archive).Hash
 "安装包 "+(Get-FileHash -LiteralPath ($prefix+'setup.exe')).Hash

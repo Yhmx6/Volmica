@@ -13,3 +13,4 @@
 *.manifest -text
 *.config -text
 ThirdParty/*.txt -text
+LICENSE.txt -text
