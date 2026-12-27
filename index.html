@@ -6,7 +6,7 @@
 <meta name="color-scheme" content="light">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file: https://yhmx6.github.io; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <title>Windows 空间管理器 · 玻璃主题实拍</title>
-<meta name="description" content="34 秒实际窗口演示。查看应用和游戏的一屏总览、单盘切换与自定义壁纸。">
+<meta name="description" content="84 秒中文演示。查看应用与游戏、合集、关联画板、跨盘移动、操作记录和壁纸设置。">
 <meta property="og:image" content="https://yhmx6.github.io/windows-space-manager/images/p18-apps-all.webp">
 <link rel="icon" href="images/mark.webp">
 <style>
@@ -64,6 +64,12 @@ dialog .row{margin-top:10px}dialog button{padding:7px 13px}
  dialog img{max-width:92vw}
 }
 @media(max-width:390px){#rail{grid-template-columns:repeat(2,1fr)}header nav{gap:11px}.cta{padding:7px 9px}}
+
+#jumps{display:flex;align-items:center;flex-wrap:wrap;gap:6px 9px;margin-top:12px}
+#jumps a{display:inline-flex;align-items:center;gap:6px;border-radius:9px;color:#244b75;text-decoration:none;padding:6px 9px;background:#f1f6fb;font-size:13px}
+#jumps a:hover,#jumps a[aria-current=true]{color:#084fa2;background:#d8ebff}
+#jumps time{font-size:12px;font-variant-numeric:tabular-nums;color:#1762b9}
+@media(max-width:540px){#jumps a{min-height:40px;padding:5px 7px}#jumps{gap:5px}#rail .choice:first-child{font-size:12px}}
 </style>
 </head>
 <body>
@@ -77,14 +83,22 @@ dialog .row{margin-top:10px}dialog button{padding:7px 13px}
 <div>
 <figure class="shot">
 <div class="frame">
-<video id="movie" controls playsinline preload="none" poster="images/p18-apps-all.webp" aria-label="34 秒无声演示，包括应用、游戏、切盘和自定义壁纸" src="glass-demo.mp4"></video>
+<video id="movie" controls playsinline preload="none" poster="images/p18-apps-all.webp" aria-label="84 秒中文字幕演示，含应用、合集、跨盘移动和自定义壁纸" src="glass-features.mp4"></video>
 <button id="photo" hidden aria-label="放大当前截图"><img id="still" alt="应用一屏总览" src="images/p18-apps-all.webp"></button>
 </div>
 <figcaption class="caption" aria-live="polite">
-<div class="row"><h2 id="title">34 秒看懂空间地图</h2><div class="tools"><button id="before">← 上一项</button><button id="after">下一项 →</button><a id="original" href="glass-demo.mp4" target="_blank" rel="noopener">打开视频</a></div></div>
-<p id="note">从全部磁盘进入应用和游戏，切换一屏总览和单盘视图。第 22 秒开始展示自定义壁纸。</p>
-</figcaption></figure>
-<p class="facts">画面取自桌面程序的实际窗口。应用和游戏使用真实名称与图标，容量、路径和使用记录为演示数据。壁纸来自本机自选图片，不随程序提供。网页不会扫描你的磁盘。</p>
+<div class="row"><h2 id="title">84 秒功能演示</h2><div class="tools"><button id="before">← 上一项</button><button id="after">下一项 →</button><a id="original" href="glass-features.mp4" target="_blank" rel="noopener">打开视频</a></div></div>
+<p id="note">从空间地图找到占用，再把跨盘素材加入合集。转移成片和封面后，在操作记录里核对副本。</p>
+<nav id="jumps" aria-label="选择视频章节">
+<a href="#details" data-at="22"><time>00:22</time>分盘与统计</a>
+<a href="#collections" data-at="32.6"><time>00:33</time>跨盘合集</a>
+<a href="#relations" data-at="38"><time>00:38</time>关联画板</a>
+<a href="#move" data-at="50"><time>00:50</time>跨盘移动</a>
+<a href="#review" data-at="62"><time>01:02</time>副本复核</a>
+<a href="#wallpaper" data-at="72"><time>01:12</time>自定义壁纸</a>
+<a href="#short" id="shortCut">原版 34 秒</a>
+</nav></figcaption></figure>
+<p class="facts">画面取自桌面程序的实际窗口。应用和游戏使用真实名称与图标，容量、路径和使用记录为演示数据。壁纸来自本机自选图片，不随程序提供。跨盘移动使用两份自建样本，实际写入另一卷并核对内容。回收环节用隔离目录模拟。网页不会扫描你的磁盘。</p>
 </div>
 <aside id="rail" aria-label="选择演示或截图"></aside>
 </div>
@@ -96,9 +110,9 @@ const $=id=>document.getElementById(id);
 const movie=$('movie'),photo=$('photo'),still=$('still'),full=$('full'),zoom=$('zoom');
 const pages='https://yhmx6.github.io/windows-space-manager/';
 const localSource=location.protocol==='file:'&&/\/Docs\/index\.html$/i.test(location.pathname);
-if(localSource){movie.src=pages+'glass-demo.mp4';$('report').href=pages+'性能对照.html';$('history').href=pages+'v1.2.0.html'}
+if(localSource){movie.src=pages+'glass-features.mp4';$('report').href=pages+'性能对照.html';$('history').href=pages+'v1.2.0.html'}
 const shots=[
-['demo','播放演示', $('title').textContent,$('note').textContent],
+['demo','播放演示 · 84 秒', $('title').textContent,$('note').textContent],
 ['overview','全部磁盘','三块磁盘，一张地图','左下角容量环显示已用和剩余空间。点盘符就能单独看一块盘。'],
 ['apps','应用 · 正常浏览','微信占了约 29.6 GiB','微信本体在 C 盘，聊天资料在 D 盘。全部磁盘视图把这两部分计在一起。'],
 ['apps-all','应用 · 一屏总览','把 28 个应用放在一起比','点「一屏总览」展开整个分类。回到「滚动浏览」时，程序会恢复原来的浏览位置。'],
@@ -122,18 +136,47 @@ const buttons=shots.map(([id,name],i)=>{
  if(i<=8){const n=document.createElement('b');n.textContent=i?String(i).padStart(2,'0'):'▶';b.append(n)}
  b.append(name);b.onclick=()=>show(i,true);(i>8?pair:$('rail')).append(b);return b
 });
-function show(i,update){
+const jumps=$('jumps'),quick=$('shortCut'),longURL=movie.src,quickURL=new URL('glass-demo.mp4',longURL).href;
+const links=Array.from(jumps.querySelectorAll('[data-at]'));
+let request=0;
+function segment(chapter,play){
+ const ticket=++request;
+ const short=chapter==='short';
+ const src=short?quickURL:longURL;
+ const target=links.find(a=>a.hash==='#'+chapter);
+ const jump=target?Number(target.dataset.at):0;
+ const changed=movie.src!==src;
+ if(changed){movie.pause();movie.src=src}
+ quick.textContent=short?'返回 84 秒完整版':'原版 34 秒';quick.href=short?'#demo':'#short';
+ $('original').href=src;
+ $('title').textContent=short?'34 秒玻璃主题短版':shots[0][2];
+ $('note').textContent=short?'快速浏览应用、游戏和自定义壁纸，保留原始无字幕画面。':shots[0][3];
+ movie.setAttribute('aria-label',short?'玻璃主题原版 34 秒演示':'84 秒中文字幕演示，含应用、合集、跨盘移动和自定义壁纸');
+ if(target || changed || play){
+   function moveHead(){if(request!==ticket)return;movie.currentTime=jump}
+   if(movie.readyState>=1)moveHead();
+   else{movie.addEventListener('loadedmetadata',moveHead,{once:true});if(!play)movie.load()}
+   if(play)movie.play().catch(()=>{});
+ }
+}
+movie.addEventListener('timeupdate',()=>{
+ let current=null;
+ if(movie.src===longURL)for(const l of links)if(movie.currentTime>=Number(l.dataset.at))current=l;
+ links.forEach(l=>l.setAttribute('aria-current',String(l===current)));
+});
+function show(i,update,chapter='demo'){
  pos=(i+shots.length)%shots.length;
  if(zoom.open && !pos)pos=i===0?shots.length-1:1;
  const [id,,title,note]=shots[pos];
- if(pos)movie.pause();
+ if(pos){request++;movie.pause()}
+ jumps.hidden=!!pos;
  photo.hidden=!pos;movie.hidden=!!pos;
  if(pos){still.src='images/p18-'+id+'.webp';still.alt=title;full.src=still.src;full.alt=title}
  $('title').textContent=title;$('note').textContent=note;
  $('original').href=pos?still.src:movie.src;$('original').textContent=pos?'打开原图':'打开视频';
  buttons.forEach((b,k)=>b.setAttribute('aria-pressed',String(pos===k)));
  if(update && location.hash!==('#'+id))history.replaceState(null,'','#'+id);
- if(update && !pos)movie.play().catch(()=>{});
+ if(!pos)segment(chapter,update);
 }
 $('before').onclick=$('prev').onclick=()=>show(pos-1,true);
 $('after').onclick=$('next').onclick=()=>show(pos+1,true);
@@ -145,11 +188,19 @@ document.addEventListener('keydown',e=>{
 });
 function route(){
  const key=location.hash.slice(1);
+ if(key==='short'||links.some(l=>l.hash==='#'+key)){show(0,false,key);return}
  const found=shots.findIndex(t=>t[0]===key);
  if(key && found<0 && /^[a-z0-9-]+$/.test(key)){location.replace($('history').href+'#'+key);return}
  show(Math.max(0,found),false)
 }
 movie.addEventListener('error',()=>{$('note').textContent='视频未能加载。可以打开上方的视频链接，或切换到截图查看。'});
+jumps.addEventListener('click',e=>{
+ const a=e.target.closest('a');
+ if(!a||e.ctrlKey||e.shiftKey||e.metaKey||e.altKey)return;
+ e.preventDefault();
+ history.replaceState(null,'',a.hash);
+ segment(a.hash.slice(1),true);
+});
 addEventListener('hashchange',route);route();
 </script>
 </body>
