@@ -13,7 +13,7 @@
 
 > **演示说明**　截图和视频均来自玻璃主题的实际窗口。浅色与深色模式都能自选壁纸，切换模式沿用最近应用的同一张图。壁纸不随程序分发。应用和游戏使用真实标识，磁盘、占用与使用记录均为示例。界面按 GiB 显示，D 盘剩余约 40.5 GiB。[数据与图标来源](Docs/预览说明.md)
 
-[**下载预览 18 · 便携版**](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/SpaceManager-1.2.0-ui.preview.18-win10-x64-portable.zip)　·　[**观看 34 秒演示**](https://yhmx6.github.io/windows-space-manager/)　·　[实拍图册](https://yhmx6.github.io/windows-space-manager/#overview)　·　[性能对照](https://yhmx6.github.io/windows-space-manager/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0)
+[**下载预览 18 · 便携版**](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/SpaceManager-1.2.0-ui.preview.18-win10-x64-portable.zip)　·　[**观看 84 秒功能演示**](https://yhmx6.github.io/windows-space-manager/)　·　[原版 34 秒](https://yhmx6.github.io/windows-space-manager/#short)　·　[实拍图册](https://yhmx6.github.io/windows-space-manager/#overview)　·　[性能对照](https://yhmx6.github.io/windows-space-manager/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0)
 
 [![浅色玻璃主题下的全部磁盘总览](Docs/images/p18-overview.webp)](https://yhmx6.github.io/windows-space-manager/#overview)
 
@@ -24,7 +24,7 @@
 | [![应用正常浏览](Docs/images/p18-apps.webp)](https://yhmx6.github.io/windows-space-manager/#apps) | [![28 个应用一屏总览](Docs/images/p18-apps-all.webp)](https://yhmx6.github.io/windows-space-manager/#apps-all) |
 | [![游戏正常浏览](Docs/images/p18-games.webp)](https://yhmx6.github.io/windows-space-manager/#games) | [![17 款游戏一屏总览](Docs/images/p18-games-all.webp)](https://yhmx6.github.io/windows-space-manager/#games-all) |
 
-[应用管理](https://yhmx6.github.io/windows-space-manager/#library)　·　[使用统计](https://yhmx6.github.io/windows-space-manager/#stats)　·　[下载演示视频](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-demo.mp4)　·　[下载 14 张窗口实拍](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-screenshots.zip)
+[应用管理](https://yhmx6.github.io/windows-space-manager/#library)　·　[使用统计](https://yhmx6.github.io/windows-space-manager/#stats)　·　[下载完整版](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-features.mp4)　·　[下载原版短片](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-demo.mp4)　·　[下载 14 张窗口实拍](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-screenshots.zip)
 
 ### 换上自己的壁纸
 
