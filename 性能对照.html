@@ -1,0 +1,549 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none';style-src 'unsafe-inline';base-uri 'none';form-action 'none'">
+<title>Windows 空间管理器 · 扫描与响应实测</title>
+<style>
+:root{color-scheme:light dark;--bg:#f3f6f9;--ink:#19293b;--weak:#536578;--rule:#dfe6ed;--panel:white;--accent:#006f66;--bar:#00877d;--past:#90a7be;--state:#e1f5ef;--raised:#b14318;--warm:#ffeddf;--contrast:#102438;--shadow:0 5px 25px #25456507}
+*{box-sizing:border-box}
+html{font:15px/1.65 "Segoe UI Variable Text","Microsoft YaHei UI","PingFang SC",sans-serif;scroll-behavior:smooth}
+body{margin:0;color:var(--ink);background:var(--bg);font-variant-numeric:tabular-nums}
+main{width:min(1090px,94%);margin:0 auto 2rem}
+header,footer,.flex{display:flex;align-items:center;justify-content:space-between;gap:12px}
+header{min-height:77px}
+.brand{display:flex;align-items:center;gap:12px;font-size:16px;font-weight:650}
+.logo{display:grid;grid-template-columns:3fr 2fr;grid-template-rows:1fr 1fr;gap:3px;width:33px;height:31px}
+.logo b{border-radius:4px;background:var(--bar)}
+.logo b:first-child{grid-row:span 2;background:var(--ink)}
+.logo b:last-child{background:var(--past)}
+small,.note{color:var(--weak);font-size:13px}
+h1,h2,p{margin:0}
+h1{font-size:clamp(26px,3.9vw,41px);letter-spacing:-1px;line-height:1.35}
+h2{font-size:21px;line-height:1.55;margin-bottom:4px}
+.hero{position:relative;overflow:hidden;background:radial-gradient(ellipse at 93% 120%,#007468a0,transparent 65%),linear-gradient(104deg,#102338,#152d42);color:#f7fbff;border-radius:20px;padding:30px 34px}
+.hero p{margin-top:7px;color:#cee0ee;font-size:14px;max-width:780px}
+.hero .tag{display:inline-flex;gap:8px;align-items:center;font-size:12px;font-weight:650;letter-spacing:.02em;background:#a6f3df19;color:#a1f3e4;border:1px solid #a6f3df44;padding:4px 12px;border-radius:18px;white-space:nowrap}
+.hero .tag:before{content:"";width:6px;height:6px;background:#8ae9d0;border-radius:50%}
+.nums{display:grid;grid-template-columns:repeat(3,1fr);gap:21px;border-top:1px solid #c4deff32;padding-top:22px;margin-top:23px}
+.nums em{display:block;font-size:13px;color:#cee0ee;font-style:normal}
+.nums strong{display:block;line-height:1.15;font-size:clamp(29px,4vw,42px);font-weight:600;letter-spacing:-.025em;margin:5px 0 10px}
+.nums i{font-weight:400;font-size:17px;margin-left:6px;font-style:normal;letter-spacing:normal}
+.nums span{color:#a2eedf;font-size:14px}.nums span b{font-weight:400;color:#c6d7e4;margin-left:9px}
+.pick{position:absolute;clip-path:inset(100%);height:1px;width:1px;overflow:hidden}
+nav{margin:22px 0 15px;display:flex;flex-wrap:wrap;gap:4px}
+nav label{padding:8px 18px;border-radius:30px;cursor:pointer;user-select:none;font-weight:550;color:var(--weak)}
+nav label:hover{background:var(--rule)}
+.tabs{background:var(--panel);border:1px solid var(--rule);border-radius:19px;box-shadow:var(--shadow);overflow:hidden}
+section{display:none}
+#scene0:checked~.tabs .card0{display:block}
+#scene0:checked~nav [for="scene0"]{color:var(--panel);background:var(--ink)}
+#scene0:focus-visible~nav [for="scene0"]{outline:2px solid var(--bar);outline-offset:3px}
+#scene1:checked~.tabs .card1{display:block}
+#scene1:checked~nav [for="scene1"]{color:var(--panel);background:var(--ink)}
+#scene1:focus-visible~nav [for="scene1"]{outline:2px solid var(--bar);outline-offset:3px}
+#scene2:checked~.tabs .card2{display:block}
+#scene2:checked~nav [for="scene2"]{color:var(--panel);background:var(--ink)}
+#scene2:focus-visible~nav [for="scene2"]{outline:2px solid var(--bar);outline-offset:3px}
+#scene3:checked~.tabs .card3{display:block}
+#scene3:checked~nav [for="scene3"]{color:var(--panel);background:var(--ink)}
+#scene3:focus-visible~nav [for="scene3"]{outline:2px solid var(--bar);outline-offset:3px}
+#scene4:checked~.tabs .card4{display:block}
+#scene4:checked~nav [for="scene4"]{color:var(--panel);background:var(--ink)}
+#scene4:focus-visible~nav [for="scene4"]{outline:2px solid var(--bar);outline-offset:3px}
+#scene5:checked~.tabs .card5{display:block}
+#scene5:checked~nav [for="scene5"]{color:var(--panel);background:var(--ink)}
+#scene5:focus-visible~nav [for="scene5"]{outline:2px solid var(--bar);outline-offset:3px}
+.head{padding:23px 27px 21px}
+.head p{padding-right:1em;max-width:880px}
+.key{font-size:12px;color:var(--weak);display:flex;gap:18px;align-items:center}
+.key i{width:13px;height:8px;display:inline-block;border-radius:2px;background:var(--past);margin-right:6px}
+.key span:last-child i{background:var(--bar)}
+.line{display:grid;grid-template-columns:minmax(0,2.05fr) minmax(80px,1.35fr) minmax(64px,.76fr) minmax(64px,.76fr) minmax(50px,.59fr);align-items:center;gap:17px}
+.row{border-top:1px solid var(--rule)}
+summary{padding:12px 27px;cursor:pointer;list-style:none}
+summary::-webkit-details-marker{display:none}
+summary:hover{background:var(--bg)}
+.cap{background:var(--bg);color:var(--weak);font-size:12px;font-weight:600;padding:9px 27px}
+.value{text-align:right;white-space:nowrap}
+.now{font-weight:620}
+.value sub{vertical-align:baseline;margin-left:3px;font-size:11px;color:var(--weak)}
+.title{font-size:14px;display:flex;gap:11px;align-items:baseline}
+.title:before{flex-shrink:0;content:"";display:inline-block;position:relative;top:-1px;width:6px;height:6px;border-right:1.8px solid var(--weak);border-top:1.8px solid var(--weak);transform:rotate(45deg)}
+[open] .title:before{transform:rotate(135deg);top:-3px}
+.visual{display:flex;flex-direction:column;gap:4px}
+.visual i{height:6px;border-radius:2px;background:var(--past);display:block;min-width:1px}
+.visual i+ i{background:var(--bar)}
+.delta{justify-self:end;text-align:center;font-weight:600;min-width:67px;color:var(--accent);font-size:13px;border-radius:6px;background:var(--state);padding:3px 6px}
+.delta.up{color:var(--raised);background:var(--warm)}
+.delta.flat{color:var(--weak);background:var(--bg)}
+.raw{padding:1px 30px 17px 44px;font-size:13px;color:var(--weak);overflow-wrap:anywhere}
+.raw span{display:inline-block;margin-right:24px}.raw b{color:var(--ink);font-weight:500;margin-right:6px}
+.foot{border-top:1px solid var(--rule);padding:13px 27px;color:var(--weak);font-size:12px}
+.why{margin:20px 0 12px;padding:19px 27px 22px;border-radius:17px;background:var(--panel);border:1px solid var(--rule)}
+.why h2{font-size:18px}
+.explain{display:grid;grid-template-columns:1fr 1fr;gap:14px 38px;margin-top:12px}
+.explain p{font-size:13px;color:var(--weak);line-height:1.85}
+.explain b{font-size:14px;display:block;color:var(--ink);margin-bottom:2px}
+footer{font-size:12px;color:var(--weak);flex-wrap:wrap;padding:10px 3px}
+a{color:var(--accent);text-decoration:underline;text-underline-offset:3px}
+section:focus-visible,summary:focus-visible{outline:2px solid var(--bar);outline-offset:-2px}
+@media(prefers-color-scheme:dark){
+:root{--bg:#111921;--ink:#edf5ff;--weak:#adc0d2;--rule:#2f4152;--panel:#192631;--bar:#38bca7;--accent:#75e5d4;--past:#7089a1;--state:#133f3c;--raised:#ffae8d;--warm:#482e27}}
+@media(max-width:790px){
+main{width:min(95%,690px)}
+.hero{padding:22px}
+.nums{gap:8px}
+.nums span b{display:block;margin:1px 0 0;font-size:12px}
+.line{grid-template-columns:minmax(125px,1.4fr) minmax(64px,.64fr) minmax(64px,.64fr) minmax(60px,.55fr);gap:10px}
+.visual,.cap div:nth-child(2){display:none}
+.head,summary,.cap,.foot,.why{padding-inline:17px}
+nav label{font-size:13px;padding:8px 12px}
+}
+@media(max-width:550px){
+body{font-size:14px}
+main{width:94%}
+header{min-height:64px}
+header .brand{font-size:14px}
+header small{font-size:11px}
+header .logo{width:26px;height:24px}
+.flex{flex-wrap:wrap}
+.hero{padding:20px}
+.hero .tag{display:none}
+.hero p{font-size:13px}
+.nums{display:flex;flex-direction:column;gap:12px;padding-top:16px;margin-top:16px}
+.nums>div{display:grid;grid-template-columns:1.35fr 1fr;align-items:center}
+.nums strong{font-size:24px;grid-row:2;margin:0}
+.nums em{font-size:12px}
+.nums span{grid-column:2;grid-row:1/3;text-align:right}
+.nums i{font-size:13px}
+nav{margin:15px 0 10px;gap:3px}
+nav label{font-size:13px;padding:7px 10px}
+.head,.why{padding:15px}
+.head h2{font-size:18px}
+.head p{padding:0}
+.key{display:none}
+.cap{display:none}
+.line:not(.cap){display:grid;grid-template-columns:1fr 1fr 68px;padding:12px 15px 15px;gap:6px 3px}
+.title{grid-column:1/-1;font-weight:550}
+.value{text-align:left}
+.value:before{content:"17  ";font-size:11px;color:var(--weak);margin-right:4px}
+.value.now:before{content:"18  "}
+.visual{display:grid;gap:3px;grid-area:3/1/4/4}
+.delta{font-size:12px}
+.raw{padding:0 15px 15px;font-size:12px}
+.explain{grid-template-columns:1fr;gap:14px}
+}
+@media print{nav,.pick,header,footer,.hero .tag{display:none}
+body,main{width:100%;background:white;color:black}
+section{display:block!important;break-inside:avoid;page-break-inside:avoid}
+.hero,.nums,summary,.why{break-inside:avoid}
+*{print-color-adjust:exact;-webkit-print-color-adjust:exact}
+}
+</style>
+<main>
+<header><div class="brand"><span class="logo" aria-hidden="true"><b></b><b></b><b></b></span>Windows 空间管理器</div><small>预览 17 → 18　·　2026.12.27</small></header>
+<div class="hero">
+<div class="flex"><h1>扫描与响应实测</h1><span class="tag">同一台电脑，隔离测试</span></div>
+<p>用相同数据比较两版耗时。百万条测试使用模拟文件记录，目录扫描只读取专门创建的测试文件。所有结果都来自本机。</p>
+<div class="nums"><div><em>百万条记录建索引</em><strong>19.63<i>s</i></strong><span>−51.3%<b>原 40.28 s</b></span></div>
+<div><em>百万条索引中新增文件</em><strong>297.7<i>ms</i></strong><span>−65.4%<b>原 861.6 ms</b></span></div>
+<div><em>大列表更新一个应用</em><strong>23.92<i>ms</i></strong><span>−67.7%<b>原 73.97 ms</b></span></div></div>
+</div>
+<input type="radio" name="type" class="pick" id="scene0" aria-controls="table0" aria-label="索引" checked>
+<input type="radio" name="type" class="pick" id="scene1" aria-controls="table1" aria-label="目录扫描">
+<input type="radio" name="type" class="pick" id="scene2" aria-controls="table2" aria-label="刷新与搜索">
+<input type="radio" name="type" class="pick" id="scene3" aria-controls="table3" aria-label="应用界面">
+<input type="radio" name="type" class="pick" id="scene4" aria-controls="table4" aria-label="重启与保存">
+<input type="radio" name="type" class="pick" id="scene5" aria-controls="table5" aria-label="同库查询">
+<nav aria-label="选择测试场景"><label for="scene0">索引</label>
+<label for="scene1">目录扫描</label>
+<label for="scene2">刷新与搜索</label>
+<label for="scene3">应用界面</label>
+<label for="scene4">重启与保存</label>
+<label for="scene5">同库查询</label></nav>
+<div class="tabs"><section id="table0" class="card0"><div class="head"><div class="flex"><h2>文件记录到可用索引</h2><div class="key"><span><i></i>预览 17</span><span><i></i>预览 18</span></div></div><p class="note">生成文件记录，再走实际写入、分类、硬链接去重、目录汇总、校验和保存流程。未计入真实整卷枚举。</p></div><div class="cap line"><div>点击项目查看各轮读数</div><div>逐项对照</div><div class="value">预览 17</div><div class="value">预览 18</div><div class="value">变化</div></div><details class="row"><summary class="line"><span class="title">100 万条 · 建立索引</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:48.725%"></i></span>
+<span class="value" aria-label="预览 17，40.28 s">40.28<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，19.63 s">19.63<sub>s</sub></span>
+<span class="delta down">−51.3%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 s　</div><span><b>预览 17</b>40.279 · 41.2615 · 39.7555</span><span><b>预览 18</b>19.5061 · 19.6261 · 19.7136</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · CPU 时间</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:47.884%"></i></span>
+<span class="value" aria-label="预览 17，38.77 s">38.77<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，18.56 s">18.56<sub>s</sub></span>
+<span class="delta down">−52.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 s　</div><span><b>预览 17</b>38.7656 · 39.625 · 38.0938</span><span><b>预览 18</b>18.5625 · 18.5 · 18.625</span></div></details><details class="row"><summary class="line"><span class="title">其中 · 写入与查找索引</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:43.758%"></i></span>
+<span class="value" aria-label="预览 17，18.01 s">18.01<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，7.88 s">7.88<sub>s</sub></span>
+<span class="delta down">−56.2%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 s　</div><span><b>预览 17</b>18.0116 · 18.5625 · 17.8157</span><span><b>预览 18</b>7.8815 · 7.8724 · 8.0395</span></div></details><details class="row"><summary class="line"><span class="title">其中 · 归属与汇总</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:52.345%"></i></span>
+<span class="value" aria-label="预览 17，20.86 s">20.86<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，10.92 s">10.92<sub>s</sub></span>
+<span class="delta down">−47.7%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 s　</div><span><b>预览 17</b>20.8563 · 21.3305 · 20.5843</span><span><b>预览 18</b>10.855 · 10.9952 · 10.9172</span></div></details><details class="row"><summary class="line"><span class="title">其中 · 总量核验</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:52.440%"></i></span>
+<span class="value" aria-label="预览 17，1,296.4 ms">1,296.4<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，679.8 ms">679.8<sub>ms</sub></span>
+<span class="delta down">−47.6%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>1349.436 · 1296.426 · 1287.726</span><span><b>预览 18</b>689.122 · 679.84 · 678.447</span></div></details><details class="row"><summary class="line"><span class="title">20 万条 · 大小与编号混合</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:27.916%"></i></span>
+<span class="value" aria-label="预览 17，14.03 s">14.03<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，3.92 s">3.92<sub>s</sub></span>
+<span class="delta down">−72.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 s　含零占用文件和 100 MiB 以上的文件。</div><span><b>预览 17</b>14.0264 · 13.9928 · 14.0619</span><span><b>预览 18</b>3.8688 · 3.9937 · 3.9156</span></div></details><details class="row"><summary class="line"><span class="title">10 万条 · 分布在 1 万个目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:57.818%"></i></span>
+<span class="value" aria-label="预览 17，5.99 s">5.99<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，3.46 s">3.46<sub>s</sub></span>
+<span class="delta down">−42.2%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 s　</div><span><b>预览 17</b>5.9879</span><span><b>预览 18</b>3.4621</span></div></details><details class="row"><summary class="line"><span class="title">21 万条 · 包含硬链接别名</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:49.215%"></i></span>
+<span class="value" aria-label="预览 17，8.55 s">8.55<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，4.21 s">4.21<sub>s</sub></span>
+<span class="delta down">−50.8%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 s　</div><span><b>预览 17</b>8.5522</span><span><b>预览 18</b>4.209</span></div></details><details class="row"><summary class="line"><span class="title">200 万条 · 建立索引</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:51.542%"></i></span>
+<span class="value" aria-label="预览 17，81.91 s">81.91<sub>s</sub></span>
+<span class="value now" aria-label="预览 18，42.22 s">42.22<sub>s</sub></span>
+<span class="delta down">−48.5%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 s　</div><span><b>预览 17</b>81.9129</span><span><b>预览 18</b>42.2193</span></div></details><details class="row"><summary class="line"><span class="title">200 万条 · 峰值工作集</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:76.890%"></i></span>
+<span class="value" aria-label="预览 17，183.9 MiB">183.9<sub>MiB</sub></span>
+<span class="value now" aria-label="预览 18，141.4 MiB">141.4<sub>MiB</sub></span>
+<span class="delta down">−23.1%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 MiB　从进程启动到重复刷新完成。包含测试代码。</div><span><b>预览 17</b>183.9</span><span><b>预览 18</b>141.4</span></div></details><details class="row"><summary class="line"><span class="title">200 万条 · 索引文件大小</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:95.975%"></i></span>
+<span class="value" aria-label="预览 17，552.6 MiB">552.6<sub>MiB</sub></span>
+<span class="value now" aria-label="预览 18，530.4 MiB">530.4<sub>MiB</sub></span>
+<span class="delta flat">−4.0%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 MiB　执行检查点后的索引主文件。未包含便携程序及快照。</div><span><b>预览 17</b>552.6445</span><span><b>预览 18</b>530.4023</span></div></details><div class="foot">展开任意一行可查看各次实测数据。s 为秒，ms 为毫秒，MiB 为 1,048,576 字节。</div></section>
+<section id="table1" class="card1"><div class="head"><div class="flex"><h2>真实创建的测试文件</h2><div class="key"><span><i></i>预览 17</span><span><i></i>预览 18</span></div></div><p class="note">前五项在自建 NTFS 目录预热后测三次，另用逐项打开文件的方式比对元数据。单目录超过 4,096 项会回到常规枚举。末两项走限定测试目录的完整更新流程。</p></div><div class="cap line"><div>点击项目查看各轮读数</div><div>逐项对照</div><div class="value">预览 17</div><div class="value">预览 18</div><div class="value">变化</div></div><details class="row"><summary class="line"><span class="title">8,192 个文件 · 混合目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:76.169%"></i></span>
+<span class="value" aria-label="预览 17，758.5 ms">758.5<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，577.7 ms">577.7<sub>ms</sub></span>
+<span class="delta down">−23.8%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>758.472 · 772.155 · 661.902</span><span><b>预览 18</b>617.246 · 577.718 · 470.296</span></div></details><details class="row"><summary class="line"><span class="title">4,096 个文件 · 512 个小目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:77.428%"></i></span>
+<span class="value" aria-label="预览 17，626.0 ms">626.0<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，484.7 ms">484.7<sub>ms</sub></span>
+<span class="delta down">−22.6%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>690.597 · 626.042 · 622.18</span><span><b>预览 18</b>564.401 · 408.041 · 484.73</span></div></details><details class="row"><summary class="line"><span class="title">2,560 个文件 · 深层目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:69.947%"></i></span>
+<span class="value" aria-label="预览 17，367.0 ms">367.0<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，256.7 ms">256.7<sub>ms</sub></span>
+<span class="delta down">−30.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>313.778 · 367.021 · 367.394</span><span><b>预览 18</b>253.366 · 256.72 · 267.695</span></div></details><details class="row"><summary class="line"><span class="title">15,360 个文件 · 单目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:74.080%"></i></span>
+<span class="value" aria-label="预览 17，741.3 ms">741.3<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，549.1 ms">549.1<sub>ms</sub></span>
+<span class="delta down">−25.9%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>1119.384 · 736.516 · 741.292</span><span><b>预览 18</b>549.15 · 564.364 · 547.804</span></div></details><details class="row"><summary class="line"><span class="title">18,000 个文件 · 单目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:76.814%"></i></span>
+<span class="value" aria-label="预览 17，993.7 ms">993.7<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，763.3 ms">763.3<sub>ms</sub></span>
+<span class="delta down">−23.2%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>993.653 · 993.056 · 996.28</span><span><b>预览 18</b>794.038 · 762.77 · 763.26</span></div></details><details class="row"><summary class="line"><span class="title">混合目录 · 仅读取及写入</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:99.689%"></i></span>
+<span class="value" aria-label="预览 17，410.8 ms">410.8<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，409.5 ms">409.5<sub>ms</sub></span>
+<span class="delta flat">−0.3%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>410.766 · 430.151 · 371.24</span><span><b>预览 18</b>420.491 · 409.489 · 346.844</span></div></details><details class="row"><summary class="line"><span class="title">深层目录 · 仅读取及写入</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:70.853%"></i></span>
+<span class="value" aria-label="预览 17，269.4 ms">269.4<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，190.9 ms">190.9<sub>ms</sub></span>
+<span class="delta down">−29.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>202.99 · 271.469 · 269.365</span><span><b>预览 18</b>186.548 · 190.852 · 213.217</span></div></details><details class="row"><summary class="line"><span class="title">12,288 个文件 · 首轮建立索引</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:87.211%"></i></span>
+<span class="value" aria-label="预览 17，791.1 ms">791.1<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，689.9 ms">689.9<sub>ms</sub></span>
+<span class="delta down">−12.8%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 ms　</div><span><b>预览 17</b>791.111</span><span><b>预览 18</b>689.937</span></div></details><details class="row"><summary class="line"><span class="title">加入 3 个文件后 · 再次完整核对</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:77.211%"></i></span>
+<span class="value" aria-label="预览 17，648.2 ms">648.2<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，500.5 ms">500.5<sub>ms</sub></span>
+<span class="delta down">−22.8%</span></summary>
+<div class="raw"><div>每版 1 次　·　单位 ms　</div><span><b>预览 17</b>648.196</span><span><b>预览 18</b>500.477</span></div></details><div class="foot">展开任意一行可查看各次实测数据。s 为秒，ms 为毫秒，MiB 为 1,048,576 字节。</div></section>
+<section id="table2" class="card2"><div class="head"><div class="flex"><h2>保存一个文件之后</h2><div class="key"><span><i></i>预览 17</span><span><i></i>预览 18</span></div></div><p class="note">前两项使用百万条索引和一个单独的测试目录。大目录样本在 12,288 个文件的基础上逐轮新增。CPU 时间按所有线程累计。</p></div><div class="cap line"><div>点击项目查看各轮读数</div><div>逐项对照</div><div class="value">预览 17</div><div class="value">预览 18</div><div class="value">变化</div></div><details class="row"><summary class="line"><span class="title">百万条索引 · 小目录新增文件</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:34.551%"></i></span>
+<span class="value" aria-label="预览 17，861.6 ms">861.6<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，297.7 ms">297.7<sub>ms</sub></span>
+<span class="delta down">−65.4%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>861.648 · 844.155 · 869.877</span><span><b>预览 18</b>287.397 · 299.618 · 297.704</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 相同通知再次到达</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:11.771%"></i></span>
+<span class="value" aria-label="预览 17，827.3 ms">827.3<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，97.38 ms">97.38<sub>ms</sub></span>
+<span class="delta down">−88.2%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>825.086 · 827.773 · 827.261</span><span><b>预览 18</b>96.284 · 97.381 · 98.737</span></div></details><details class="row"><summary class="line"><span class="title">大目录 · 新增文件</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:71.883%"></i></span>
+<span class="value" aria-label="预览 17，562.6 ms">562.6<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，404.4 ms">404.4<sub>ms</sub></span>
+<span class="delta down">−28.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>599.101 · 562.571 · 561.569</span><span><b>预览 18</b>411.397 · 397.796 · 404.391</span></div></details><details class="row"><summary class="line"><span class="title">大目录 · 新增时 CPU 时间</span>
+<span aria-hidden="true" class="visual"><i style="width:92.308%"></i><i style="width:100.000%"></i></span>
+<span class="value" aria-label="预览 17，562.5 ms">562.5<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，609.4 ms">609.4<sub>ms</sub></span>
+<span class="delta up">+8.3%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>593.75 · 562.5 · 562.5</span><span><b>预览 18</b>562.5 · 609.375 · 640.625</span></div></details><details class="row"><summary class="line"><span class="title">大目录 · 重复通知</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:61.736%"></i></span>
+<span class="value" aria-label="预览 17，562.7 ms">562.7<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，347.4 ms">347.4<sub>ms</sub></span>
+<span class="delta down">−38.3%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>562.676 · 575.913 · 561.875</span><span><b>预览 18</b>364.401 · 344.896 · 347.376</span></div></details><details class="row"><summary class="line"><span class="title">大目录 · 重复通知的 CPU 时间</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:100.000%"></i></span>
+<span class="value" aria-label="预览 17，562.5 ms">562.5<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，562.5 ms">562.5<sub>ms</sub></span>
+<span class="delta flat">0.0%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>562.5 · 593.75 · 500.0</span><span><b>预览 18</b>562.5 · 562.5 · 562.5</span></div></details><details class="row"><summary class="line"><span class="title">大目录 · 逐项读取复核</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:85.952%"></i></span>
+<span class="value" aria-label="预览 17，552.5 ms">552.5<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，474.9 ms">474.9<sub>ms</sub></span>
+<span class="delta down">−14.0%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>561.526 · 552.212 · 552.527</span><span><b>预览 18</b>480.802 · 465.814 · 474.907</span></div></details><details class="row"><summary class="line"><span class="title">大目录 · 逐项读取的 CPU 时间</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:80.556%"></i></span>
+<span class="value" aria-label="预览 17，562.5 ms">562.5<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，453.1 ms">453.1<sub>ms</sub></span>
+<span class="delta down">−19.4%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>546.875 · 562.5 · 562.5</span><span><b>预览 18</b>453.125 · 437.5 · 468.75</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 建库后首次读取摘要</span>
+<span aria-hidden="true" class="visual"><i style="width:78.058%"></i><i style="width:100.000%"></i></span>
+<span class="value" aria-label="预览 17，47.92 ms">47.92<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，61.38 ms">61.38<sub>ms</sub></span>
+<span class="delta up">+28.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　同一进程刚完成写入后首次读回，仅含本卷和 724 项汇总。独立进程的重启结果见快照页。</div><span><b>预览 17</b>47.916 · 47.451 · 48.465</span><span><b>预览 18</b>61.385 · 60.98 · 63.334</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 文件名只命中一项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:51.868%"></i></span>
+<span class="value" aria-label="预览 17，456.2 ms">456.2<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，236.6 ms">236.6<sub>ms</sub></span>
+<span class="delta down">−48.1%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>456.162 · 448.053 · 480.032</span><span><b>预览 18</b>232.766 · 273.664 · 236.604</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 打开顶层目录</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:66.640%"></i></span>
+<span class="value" aria-label="预览 17，201.0 ms">201.0<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，133.9 ms">133.9<sub>ms</sub></span>
+<span class="delta down">−33.4%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>205.674 · 198.427 · 200.954</span><span><b>预览 18</b>126.622 · 147.666 · 133.915</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 路径查找</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:32.580%"></i></span>
+<span class="value" aria-label="预览 17，72.16 ms">72.16<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，23.51 ms">23.51<sub>ms</sub></span>
+<span class="delta down">−67.4%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>72.16 · 71.854 · 72.572</span><span><b>预览 18</b>23.51 · 24.42 · 22.899</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 读取前 20 个媒体文件</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:92.771%"></i></span>
+<span class="value" aria-label="预览 17，15.74 ms">15.74<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，14.60 ms">14.60<sub>ms</sub></span>
+<span class="delta down">−7.2%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>15.742 · 15.581 · 17.129</span><span><b>预览 18</b>14.604 · 15.948 · 14.568</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 读取偏移 200 后的 20 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:70.704%"></i></span>
+<span class="value" aria-label="预览 17，8.50 ms">8.50<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，6.01 ms">6.01<sub>ms</sub></span>
+<span class="delta down">−29.3%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>8.503 · 8.239 · 8.521</span><span><b>预览 18</b>6.012 · 6.957 · 5.799</span></div></details><details class="row"><summary class="line"><span class="title">百万条索引 · 本地待核对目录筛选</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:21.395%"></i></span>
+<span class="value" aria-label="预览 17，499.7 ms">499.7<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，106.9 ms">106.9<sub>ms</sub></span>
+<span class="delta down">−78.6%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　只做本地筛选。未调用模型。</div><span><b>预览 17</b>499.746 · 502.632 · 497.956</span><span><b>预览 18</b>105.762 · 108.774 · 106.922</span></div></details><div class="foot">展开任意一行可查看各次实测数据。s 为秒，ms 为毫秒，MiB 为 1,048,576 字节。</div></section>
+<section id="table3" class="card3"><div class="head"><div class="flex"><h2>从切换分类到刷新列表</h2><div class="key"><span><i></i>预览 17</span><span><i></i>预览 18</span></div></div><p class="note">在不可见的独立 WPF 桌面运行，窗口为 1,200 × 720。原有 49 条应用与游戏登记，另加 1,600 或 480 个模拟应用。首帧取 WPF 渲染回调时间，预加载包含相邻区域。</p></div><div class="cap line"><div>点击项目查看各轮读数</div><div>逐项对照</div><div class="value">预览 17</div><div class="value">预览 18</div><div class="value">变化</div></div><details class="row"><summary class="line"><span class="title">增加 1,600 项 · 展开应用到首帧</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:58.598%"></i></span>
+<span class="value" aria-label="预览 17，80.19 ms">80.19<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，46.99 ms">46.99<sub>ms</sub></span>
+<span class="delta down">−41.4%</span></summary>
+<div class="raw"><div>每版 7 次　·　单位 ms　</div><span><b>预览 17</b>168.58 · 81.53 · 74.23 · 80.84 · 80.19 · 72.94 · 78.75</span><span><b>预览 18</b>161.65 · 46.54 · 48.78 · 48.67 · 46.68 · 46.09 · 46.99</span></div></details><details class="row"><summary class="line"><span class="title">增加 1,600 项 · 含相邻区域预加载</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:74.106%"></i></span>
+<span class="value" aria-label="预览 17，153.2 ms">153.2<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，113.5 ms">113.5<sub>ms</sub></span>
+<span class="delta down">−25.9%</span></summary>
+<div class="raw"><div>每版 7 次　·　单位 ms　</div><span><b>预览 17</b>246.23 · 151.5 · 153.2 · 157.39 · 146.98 · 146.97 · 156.34</span><span><b>预览 18</b>231.8 · 111.23 · 110.91 · 105.61 · 113.95 · 114.96 · 113.53</span></div></details><details class="row"><summary class="line"><span class="title">增加 1,600 项 · 刷新应用地图</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:49.278%"></i></span>
+<span class="value" aria-label="预览 17，30.46 ms">30.46<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，15.01 ms">15.01<sub>ms</sub></span>
+<span class="delta down">−50.7%</span></summary>
+<div class="raw"><div>每版 7 次　·　单位 ms　</div><span><b>预览 17</b>39.11 · 29.01 · 38.46 · 30.02 · 30.46 · 37.97 · 28.87</span><span><b>预览 18</b>16.84 · 13.87 · 13.18 · 15.01 · 15.17 · 12.47 · 15.47</span></div></details><details class="row"><summary class="line"><span class="title">增加 1,600 项 · 返回总览</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:63.590%"></i></span>
+<span class="value" aria-label="预览 17，73.25 ms">73.25<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，46.58 ms">46.58<sub>ms</sub></span>
+<span class="delta down">−36.4%</span></summary>
+<div class="raw"><div>每版 7 次　·　单位 ms　</div><span><b>预览 17</b>67.79 · 73.13 · 73.25 · 85.23 · 73.84 · 70.73 · 83.05</span><span><b>预览 18</b>49.06 · 46.9 · 46.58 · 46.64 · 46.09 · 45.97 · 45.84</span></div></details><details class="row"><summary class="line"><span class="title">增加 1,600 项 · 列表更新一项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:32.339%"></i></span>
+<span class="value" aria-label="预览 17，73.97 ms">73.97<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，23.92 ms">23.92<sub>ms</sub></span>
+<span class="delta down">−67.7%</span></summary>
+<div class="raw"><div>每版 6 次　·　单位 ms　</div><span><b>预览 17</b>101.867 · 73.89 · 86.62 · 73.321 · 74.057 · 71.937</span><span><b>预览 18</b>25.329 · 20.188 · 23.492 · 32.486 · 24.352 · 19.022</span></div></details><details class="row"><summary class="line"><span class="title">增加 480 项 · 展开应用到首帧</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:74.529%"></i></span>
+<span class="value" aria-label="预览 17，55.24 ms">55.24<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，41.17 ms">41.17<sub>ms</sub></span>
+<span class="delta down">−25.5%</span></summary>
+<div class="raw"><div>每版 7 次　·　单位 ms　</div><span><b>预览 17</b>145.21 · 58.82 · 55.23 · 58.22 · 55.24 · 54.44 · 55.15</span><span><b>预览 18</b>149.44 · 43.88 · 41.17 · 39.82 · 40.1 · 41.7 · 40.83</span></div></details><details class="row"><summary class="line"><span class="title">增加 480 项 · 刷新应用地图</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:48.223%"></i></span>
+<span class="value" aria-label="预览 17，12.94 ms">12.94<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，6.24 ms">6.24<sub>ms</sub></span>
+<span class="delta down">−51.8%</span></summary>
+<div class="raw"><div>每版 7 次　·　单位 ms　</div><span><b>预览 17</b>20.1 · 12.73 · 13.32 · 12.39 · 12.94 · 12.23 · 13.03</span><span><b>预览 18</b>16.14 · 6.99 · 6.18 · 6.02 · 8.17 · 6.18 · 6.24</span></div></details><details class="row"><summary class="line"><span class="title">增加 480 项 · 列表更新一项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:23.468%"></i></span>
+<span class="value" aria-label="预览 17，46.03 ms">46.03<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，10.80 ms">10.80<sub>ms</sub></span>
+<span class="delta down">−76.5%</span></summary>
+<div class="raw"><div>每版 6 次　·　单位 ms　</div><span><b>预览 17</b>59.683 · 42.45 · 48.249 · 48.153 · 43.917 · 42.394</span><span><b>预览 18</b>11.912 · 14.146 · 7.776 · 10.316 · 11.291 · 7.932</span></div></details><details class="row"><summary class="line"><span class="title">1,800 项数据 · 仅准备全盘总览</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:10.686%"></i></span>
+<span class="value" aria-label="预览 17，30.75 ms">30.75<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.29 ms">3.29<sub>ms</sub></span>
+<span class="delta down">−89.3%</span></summary>
+<div class="raw"><div>每版 6 次　·　单位 ms　</div><span><b>预览 17</b>27.868 · 32.689 · 29.156 · 32.337 · 27.235 · 35.676</span><span><b>预览 18</b>5.979 · 2.23 · 2.596 · 5.013 · 2.526 · 3.975</span></div></details><details class="row"><summary class="line"><span class="title">1,800 项数据 · 隐私过滤与 48 项详情</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:9.476%"></i></span>
+<span class="value" aria-label="预览 17，32.66 ms">32.66<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.09 ms">3.09<sub>ms</sub></span>
+<span class="delta down">−90.5%</span></summary>
+<div class="raw"><div>每版 6 次　·　单位 ms　</div><span><b>预览 17</b>27.203 · 39.643 · 29.822 · 35.492 · 28.498 · 38.966</span><span><b>预览 18</b>3.695 · 2.378 · 4.738 · 2.486 · 6.168 · 2.494</span></div></details><details class="row"><summary class="line"><span class="title">1,800 项数据 · 全部详情</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:43.278%"></i></span>
+<span class="value" aria-label="预览 17，31.50 ms">31.50<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，13.63 ms">13.63<sub>ms</sub></span>
+<span class="delta down">−56.7%</span></summary>
+<div class="raw"><div>每版 6 次　·　单位 ms　</div><span><b>预览 17</b>37.689 · 26.977 · 37.535 · 27.595 · 31.98 · 31.026</span><span><b>预览 18</b>11.39 · 17.886 · 12.366 · 14.902 · 19.251 · 11.575</span></div></details><div class="foot">展开任意一行可查看各次实测数据。s 为秒，ms 为毫秒，MiB 为 1,048,576 字节。</div></section>
+<section id="table4" class="card4"><div class="head"><div class="flex"><h2>首次读取与保存本地快照</h2><div class="key"><span><i></i>预览 17</span><span><i></i>预览 18</span></div></div><p class="note">每轮使用全新进程，读取旧版生成的同一组合成数据。以下不包含 SQLite 的首次连接和整个窗口的启动时间，也没有清空操作系统的文件缓存。</p></div><div class="cap line"><div>点击项目查看各轮读数</div><div>逐项对照</div><div class="value">预览 17</div><div class="value">预览 18</div><div class="value">变化</div></div><details class="row"><summary class="line"><span class="title">60 个应用 · 第一次读取</span>
+<span aria-hidden="true" class="visual"><i style="width:95.571%"></i><i style="width:100.000%"></i></span>
+<span class="value" aria-label="预览 17，55.71 ms">55.71<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，58.30 ms">58.30<sub>ms</sub></span>
+<span class="delta flat">+4.6%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>55.713 · 55.631 · 58.42</span><span><b>预览 18</b>58.295 · 59.043 · 57.615</span></div></details><details class="row"><summary class="line"><span class="title">480 个应用 · 第一次读取</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:99.961%"></i></span>
+<span class="value" aria-label="预览 17，106.7 ms">106.7<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，106.7 ms">106.7<sub>ms</sub></span>
+<span class="delta flat">0.0%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>111.696 · 106.091 · 106.701</span><span><b>预览 18</b>106.659 · 106.884 · 106.247</span></div></details><details class="row"><summary class="line"><span class="title">1,800 个应用 · 第一次读取</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:60.072%"></i></span>
+<span class="value" aria-label="预览 17，279.9 ms">279.9<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，168.2 ms">168.2<sub>ms</sub></span>
+<span class="delta down">−39.9%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>279.938 · 286.576 · 272.143</span><span><b>预览 18</b>170.595 · 163.147 · 168.163</span></div></details><details class="row"><summary class="line"><span class="title">60 个应用 · 第一次保存</span>
+<span aria-hidden="true" class="visual"><i style="width:56.508%"></i><i style="width:100.000%"></i></span>
+<span class="value" aria-label="预览 17，22.50 ms">22.50<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，39.82 ms">39.82<sub>ms</sub></span>
+<span class="delta up">+77.0%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>22.154 · 22.503 · 23.356</span><span><b>预览 18</b>39.455 · 41.868 · 39.823</span></div></details><details class="row"><summary class="line"><span class="title">480 个应用 · 第一次保存</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:61.315%"></i></span>
+<span class="value" aria-label="预览 17，79.62 ms">79.62<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，48.82 ms">48.82<sub>ms</sub></span>
+<span class="delta down">−38.7%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>80.899 · 79.621 · 78.38</span><span><b>预览 18</b>48.423 · 48.82 · 48.868</span></div></details><details class="row"><summary class="line"><span class="title">1,800 个应用 · 第一次保存</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:51.666%"></i></span>
+<span class="value" aria-label="预览 17，290.9 ms">290.9<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，150.3 ms">150.3<sub>ms</sub></span>
+<span class="delta down">−48.3%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>290.94 · 295.843 · 279.488</span><span><b>预览 18</b>147.067 · 152.492 · 150.317</span></div></details><details class="row"><summary class="line"><span class="title">1,800 个应用 · 再次读取</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:28.175%"></i></span>
+<span class="value" aria-label="预览 17，239.0 ms">239.0<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，67.33 ms">67.33<sub>ms</sub></span>
+<span class="delta down">−71.8%</span></summary>
+<div class="raw"><div>每版 3 次　·　单位 ms　</div><span><b>预览 17</b>238.959 · 238.269 · 244.341</span><span><b>预览 18</b>69.548 · 67.327 · 67.268</span></div></details><div class="foot">展开任意一行可查看各次实测数据。s 为秒，ms 为毫秒，MiB 为 1,048,576 字节。</div></section>
+<section id="table5" class="card5"><div class="head"><div class="flex"><h2>两版打开同一份索引</h2><div class="key"><span><i></i>预览 17</span><span><i></i>预览 18</span></div></div><p class="note">分别使用两版生成的 4 份测试库，交替安排两版的读取顺序。每版每库独立进程，首次调用单列，表中取随后 8 次的中位数。每页 20 项，核对三页顺序及路径命中。</p></div><div class="cap line"><div>点击项目查看各轮读数</div><div>逐项对照</div><div class="value">预览 17</div><div class="value">预览 18</div><div class="value">变化</div></div><details class="row"><summary class="line"><span class="title">100 万条 · 17 版库 · 恢复摘要</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:41.585%"></i></span>
+<span class="value" aria-label="预览 17，17.31 ms">17.31<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，7.20 ms">7.20<sub>ms</sub></span>
+<span class="delta down">−58.4%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 69.347 ms，预览 18 为 77.677 ms。</div><span><b>预览 17</b>19.01 · 17.197 · 17.174 · 17.413 · 17.215 · 18.991 · 17.685 · 16.817</span><span><b>预览 18</b>7.243 · 7.157 · 9.676 · 6.705 · 6.87 · 6.892 · 8.469 · 7.673</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 17 版库 · 媒体首页</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:38.161%"></i></span>
+<span class="value" aria-label="预览 17，4.22 ms">4.22<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，1.61 ms">1.61<sub>ms</sub></span>
+<span class="delta down">−61.8%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 14.046 ms，预览 18 为 12.231 ms。</div><span><b>预览 17</b>4.306 · 4.232 · 4.22 · 4.218 · 4.178 · 4.198 · 4.266 · 4.217</span><span><b>预览 18</b>1.611 · 1.613 · 1.609 · 1.638 · 1.588 · 1.583 · 1.627 · 1.605</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 17 版库 · 偏移 200 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:42.519%"></i></span>
+<span class="value" aria-label="预览 17，4.20 ms">4.20<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，1.79 ms">1.79<sub>ms</sub></span>
+<span class="delta down">−57.5%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 4.527 ms，预览 18 为 1.959 ms。</div><span><b>预览 17</b>4.149 · 4.279 · 4.342 · 4.195 · 4.144 · 4.172 · 4.239 · 4.206</span><span><b>预览 18</b>1.803 · 1.79 · 1.782 · 1.751 · 1.756 · 1.774 · 1.81 · 1.819</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 17 版库 · 偏移 8,000 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:79.137%"></i></span>
+<span class="value" aria-label="预览 17，6.32 ms">6.32<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，5.00 ms">5.00<sub>ms</sub></span>
+<span class="delta down">−20.9%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 6.365 ms，预览 18 为 5.070 ms。</div><span><b>预览 17</b>6.251 · 6.332 · 6.711 · 6.298 · 7.863 · 6.204 · 6.735 · 6.239</span><span><b>预览 18</b>4.952 · 4.962 · 4.938 · 4.956 · 5.033 · 5.081 · 5.357 · 5.158</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 17 版库 · 按路径查询</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:23.538%"></i></span>
+<span class="value" aria-label="预览 17，61.96 ms">61.96<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，14.58 ms">14.58<sub>ms</sub></span>
+<span class="delta down">−76.5%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 68.472 ms，预览 18 为 18.496 ms。</div><span><b>预览 17</b>62.692 · 61.915 · 61.905 · 61.827 · 63.469 · 62.004 · 62.016 · 61.676</span><span><b>预览 18</b>14.519 · 14.564 · 14.514 · 14.61 · 14.604 · 14.494 · 15.327 · 14.717</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 18 版库 · 恢复摘要</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:37.836%"></i></span>
+<span class="value" aria-label="预览 17，17.85 ms">17.85<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，6.75 ms">6.75<sub>ms</sub></span>
+<span class="delta down">−62.2%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 68.918 ms，预览 18 为 77.462 ms。</div><span><b>预览 17</b>18.494 · 18.38 · 18.481 · 17.321 · 17.157 · 19.325 · 17.301 · 16.924</span><span><b>预览 18</b>6.744 · 6.764 · 9.415 · 6.279 · 6.462 · 6.387 · 8.164 · 7.402</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 18 版库 · 媒体首页</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:38.562%"></i></span>
+<span class="value" aria-label="预览 17，4.24 ms">4.24<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，1.63 ms">1.63<sub>ms</sub></span>
+<span class="delta down">−61.4%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 14.359 ms，预览 18 为 12.364 ms。</div><span><b>预览 17</b>4.239 · 4.398 · 4.525 · 4.477 · 4.174 · 4.233 · 4.209 · 4.216</span><span><b>预览 18</b>1.623 · 1.675 · 1.603 · 1.647 · 1.591 · 1.624 · 1.643 · 1.749</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 18 版库 · 偏移 200 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:42.006%"></i></span>
+<span class="value" aria-label="预览 17，4.30 ms">4.30<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，1.80 ms">1.80<sub>ms</sub></span>
+<span class="delta down">−58.0%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 4.552 ms，预览 18 为 1.952 ms。</div><span><b>预览 17</b>4.39 · 4.433 · 4.673 · 4.366 · 4.169 · 4.205 · 4.228 · 4.202</span><span><b>预览 18</b>1.845 · 1.822 · 1.805 · 1.805 · 1.796 · 1.796 · 1.73 · 1.835</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 18 版库 · 偏移 8,000 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:80.586%"></i></span>
+<span class="value" aria-label="预览 17，6.39 ms">6.39<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，5.15 ms">5.15<sub>ms</sub></span>
+<span class="delta down">−19.4%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 6.274 ms，预览 18 为 5.089 ms。</div><span><b>预览 17</b>6.34 · 6.457 · 7.1 · 6.335 · 6.434 · 6.422 · 6.352 · 6.313</span><span><b>预览 18</b>5.142 · 5.133 · 5.169 · 5.12 · 5.635 · 5.152 · 5.172 · 5.125</span></div></details><details class="row"><summary class="line"><span class="title">100 万条 · 18 版库 · 按路径查询</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:23.993%"></i></span>
+<span class="value" aria-label="预览 17，61.81 ms">61.81<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，14.83 ms">14.83<sub>ms</sub></span>
+<span class="delta down">−76.0%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 67.324 ms，预览 18 为 18.394 ms。</div><span><b>预览 17</b>69.291 · 63.942 · 62.152 · 60.512 · 62.643 · 61.307 · 61.468 · 60.785</span><span><b>预览 18</b>14.729 · 14.811 · 14.763 · 14.671 · 15.014 · 14.86 · 14.849 · 14.898</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 17 版库 · 恢复摘要</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:40.650%"></i></span>
+<span class="value" aria-label="预览 17，17.56 ms">17.56<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，7.14 ms">7.14<sub>ms</sub></span>
+<span class="delta down">−59.3%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 68.610 ms，预览 18 为 77.449 ms。</div><span><b>预览 17</b>18.934 · 17.705 · 17.419 · 17.414 · 17.34 · 19.207 · 17.806 · 17.181</span><span><b>预览 18</b>7.219 · 7.059 · 9.567 · 6.661 · 6.678 · 6.786 · 8.416 · 7.349</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 17 版库 · 媒体首页</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:93.969%"></i></span>
+<span class="value" aria-label="预览 17，3.23 ms">3.23<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.03 ms">3.03<sub>ms</sub></span>
+<span class="delta down">−6.0%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 13.130 ms，预览 18 为 13.760 ms。</div><span><b>预览 17</b>3.378 · 3.269 · 3.222 · 3.186 · 3.178 · 3.228 · 3.287 · 3.188</span><span><b>预览 18</b>3.142 · 3.003 · 3.062 · 3.002 · 2.986 · 3.058 · 3.098 · 2.98</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 17 版库 · 偏移 200 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:96.866%"></i></span>
+<span class="value" aria-label="预览 17，3.37 ms">3.37<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.26 ms">3.26<sub>ms</sub></span>
+<span class="delta flat">−3.1%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 4.327 ms，预览 18 为 3.358 ms。</div><span><b>预览 17</b>3.366 · 3.315 · 3.383 · 3.29 · 3.366 · 3.294 · 3.377 · 3.44</span><span><b>预览 18</b>3.281 · 3.194 · 3.243 · 3.293 · 3.232 · 3.32 · 3.278 · 3.207</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 17 版库 · 偏移 8,000 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:99.277%"></i></span>
+<span class="value" aria-label="预览 17，5.33 ms">5.33<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，5.29 ms">5.29<sub>ms</sub></span>
+<span class="delta flat">−0.7%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 5.362 ms，预览 18 为 5.299 ms。</div><span><b>预览 17</b>5.304 · 5.244 · 5.373 · 5.225 · 5.46 · 6.243 · 5.29 · 5.346</span><span><b>预览 18</b>5.296 · 5.277 · 5.247 · 5.327 · 5.558 · 5.329 · 5.267 · 5.198</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 17 版库 · 按路径查询</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:21.685%"></i></span>
+<span class="value" aria-label="预览 17，13.97 ms">13.97<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.03 ms">3.03<sub>ms</sub></span>
+<span class="delta down">−78.3%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 18.882 ms，预览 18 为 7.029 ms。</div><span><b>预览 17</b>14.176 · 13.998 · 14.091 · 13.753 · 13.939 · 18.588 · 13.897 · 13.708</span><span><b>预览 18</b>2.998 · 3.156 · 3.014 · 3.056 · 3.055 · 2.996 · 2.973 · 3.044</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 18 版库 · 恢复摘要</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:39.429%"></i></span>
+<span class="value" aria-label="预览 17，17.56 ms">17.56<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，6.92 ms">6.92<sub>ms</sub></span>
+<span class="delta down">−60.6%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 63.332 ms，预览 18 为 76.622 ms。</div><span><b>预览 17</b>18.627 · 17.078 · 17.418 · 17.277 · 17.458 · 19.854 · 18.257 · 17.658</span><span><b>预览 18</b>6.903 · 6.943 · 9.201 · 6.232 · 6.183 · 6.429 · 8.097 · 7.044</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 18 版库 · 媒体首页</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:95.327%"></i></span>
+<span class="value" aria-label="预览 17，3.17 ms">3.17<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.02 ms">3.02<sub>ms</sub></span>
+<span class="delta flat">−4.7%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 12.949 ms，预览 18 为 14.179 ms。</div><span><b>预览 17</b>3.157 · 3.12 · 3.177 · 3.131 · 3.281 · 3.151 · 3.262 · 3.275</span><span><b>预览 18</b>3.092 · 3.028 · 3.047 · 3.035 · 3.0 · 3.006 · 3.01 · 2.972</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 18 版库 · 偏移 200 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:97.308%"></i></span>
+<span class="value" aria-label="预览 17，3.31 ms">3.31<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.22 ms">3.22<sub>ms</sub></span>
+<span class="delta flat">−2.7%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 3.478 ms，预览 18 为 3.476 ms。</div><span><b>预览 17</b>3.303 · 3.22 · 3.299 · 3.282 · 3.334 · 3.36 · 3.509 · 3.308</span><span><b>预览 18</b>3.337 · 3.216 · 3.196 · 3.197 · 3.234 · 3.217 · 3.234 · 3.141</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 18 版库 · 偏移 8,000 项</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:97.450%"></i></span>
+<span class="value" aria-label="预览 17，5.41 ms">5.41<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，5.27 ms">5.27<sub>ms</sub></span>
+<span class="delta flat">−2.6%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 5.363 ms，预览 18 为 5.372 ms。</div><span><b>预览 17</b>5.388 · 5.278 · 5.397 · 5.388 · 5.444 · 5.525 · 5.598 · 5.426</span><span><b>预览 18</b>5.438 · 5.227 · 5.19 · 5.182 · 5.218 · 5.44 · 5.32 · 5.361</span></div></details><details class="row"><summary class="line"><span class="title">20 万条混合 · 18 版库 · 按路径查询</span>
+<span aria-hidden="true" class="visual"><i style="width:100.000%"></i><i style="width:21.906%"></i></span>
+<span class="value" aria-label="预览 17，13.69 ms">13.69<sub>ms</sub></span>
+<span class="value now" aria-label="预览 18，3.00 ms">3.00<sub>ms</sub></span>
+<span class="delta down">−78.1%</span></summary>
+<div class="raw"><div>每版 8 次　·　单位 ms　首次调用另计，预览 17 为 17.871 ms，预览 18 为 6.913 ms。</div><span><b>预览 17</b>13.504 · 13.448 · 13.645 · 13.726 · 14.799 · 13.528 · 13.827 · 13.962</span><span><b>预览 18</b>3.052 · 2.923 · 2.905 · 3.014 · 3.2 · 3.007 · 2.989 · 2.891</span></div></details><div class="foot">展开任意一行可查看各次实测数据。s 为秒，ms 为毫秒，MiB 为 1,048,576 字节。</div></section></div>
+<div class="why">
+<h2>读数说明</h2>
+<div class="explain">
+<p><b>测试范围</b>Windows 10 22H2 x64，.NET Framework 4.8。百万条和混合分布各交替实测三轮。两百万条压力测试每版一轮。图中显示中位数，单次项目直接显示实测值。</p>
+<p><b>如何看变化</b>每行按较大值独立缩放。负数表示耗时或占用降低，正数表示增加。变化幅度小于 5% 用灰色标注。没有清空系统缓存，毫秒级小差异会受后台负载影响。</p>
+<p><b>目录扫描的收益</b>五种自建目录的全流程耗时下降 22.6% 至 30.1%。混合目录单看读取与写入只下降 0.3%，更多时间省在后续分类、汇总、核验与保存上。</p>
+<p><b>哪些场景开销增加</b>大目录新增文件的 CPU 时间增加 8.3%，百万条建库后首次读摘要多用约 13 毫秒，60 个应用的快照首次保存多用约 17 毫秒。各场景的上升项以橙色或灰色显示。</p>
+<p><b>完整扫描和局部刷新</b>空库首次扫描先写入记录，再建立查找索引。大目录最多两路读取属性。并发时总 CPU 时间可能上升，可在“设置” → “空间分析”开启“逐项读取文件属性”。没有自动提权或读取原始 MFT。</p>
+<p><b>正确性检查</b>新增、改名、删除、跨目录硬链接、取消恢复、预览 17 与 18 双向读写均已核对。程序内隐藏的项目在分页前过滤。测试没有使用个人磁盘内容、原有数据库或在线模型。</p>
+</div>
+</div>
+<footer><span>1.2.0-ui.preview.18　·　<a href="性能数据.csv" download>查看表格数据</a></span><span>参考 <a href="https://diskanalyzer.com/">WizTree</a> · <a href="https://github.com/windirstat/windirstat/issues/340">WinDirStat</a> · <a href="https://github.com/Byron/dua-cli">dua</a> · <a href="https://learn.microsoft.com/en-us/dotnet/standard/data/sqlite/interop">SQLite 互操作</a></span></footer>
+</main>
+</html>
