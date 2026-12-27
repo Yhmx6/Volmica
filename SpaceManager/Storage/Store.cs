@@ -144,7 +144,14 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         {
             Execute("INSERT OR REPLACE INTO meta(k,v) VALUES ($0,$1)", tx, key, value ?? "");
         }
-        public void Set(string key, string value) => Put(key, value, null);
+        // 交互热路径不可逐个按钮访问 SQLite。只缓存本实例的动效开关，成功写入后同步更新。
+        private bool? motionDisabled;
+        internal bool MotionDisabled=>motionDisabled??=Flag("disableMotion");
+        public void Set(string key, string value)
+        {
+            Put(key,value,null);
+            if(key=="disableMotion")motionDisabled=value=="1";
+        }
         public string Get(string key, string fallback = "") => (Scalar("SELECT v FROM meta WHERE k=$0", key) as string) ?? fallback;
         public bool Flag(string key, bool fallback = false) => Get(key, fallback ? "1" : "0") == "1";
         public void Toggle(string key, bool value) => Set(key, value ? "1" : "0");

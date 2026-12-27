@@ -55,6 +55,72 @@ namespace SpaceManager.Tests
                     Require(viewport.Width>paper.Width && viewport.Height>paper.Height);
                 }
             });
+            Case("GL04 • 旧玻璃设置保持原值，新滑杆逐级可逆，满档保存后仍为实色",()=>
+            {
+                var old=MapFinish.Read("{\"Mode\":\"sky\",\"Transparency\":27,\"Tint\":81}");
+                Require(old.Mode=="sky" && old.Transparency==27 && old.Tint==81 && old.Solid==0 && old.Vibrance==0);
+                var f=new MapFinish();
+                Require(f.OpacityPercent==50 && f.TintPercent==50 && f.Coating==1 && !f.Opaque);
+                for(int i=0;i<=100;i++)
+                {
+                    f.OpacityPercent=i;
+                    f.TintPercent=100-i;
+                    var copy=MapFinish.Read(Info.Json(f));
+                    Require(copy.OpacityPercent==i && copy.TintPercent==100-i && copy.Opaque==(i==100));
+                    Require(copy.Transparency==Math.Max(0,100-2*i) && copy.Tint==Math.Min(100,2*(100-i)));
+                }
+                f.TintPercent=100;
+                var saved=MapFinish.Read(Info.Json(f));
+                Require(saved.Opaque && saved.TintPercent==100);
+                Require(MapFinish.Read("{\"Mode\":\"sky\",\"Solid\":101}").Mode=="default");
+                Require(MapFinish.Read("{\"Mode\":\"sky\",\"Tint\":25,\"Vibrance\":50}").Mode=="default");
+            });
+            Case("GL05 • 深浅模式实色方块不透底，浓度独立控制着色",()=>
+            {
+                var f=new MapFinish{OpacityPercent=100};
+                foreach(bool dark in new[]{false,true})
+                foreach(int hue in new[]{0,30,60,120,160,190,210,233,265,300,330})
+                {
+                    var source=Frost.Paint(hue,.45,.45);
+                    int range=-1;
+                    foreach(int tint in new[]{0,25,50,75,100})
+                    {
+                        f.TintPercent=tint;
+                        var c=Frost.TileFill(source,dark,f);
+                        int span=Math.Max(c.R,Math.Max(c.G,c.B))-Math.Min(c.R,Math.Min(c.G,c.B));
+                        Require(c.A==255 && span>range,$"dark={dark}, hue={hue}, tint={tint}, color={c}, previous={range}");
+                        range=span;
+                    }
+                    Require(Frost.TileFill(source,dark,f)==source,$"dark={dark}, hue={hue}, icon color changed");
+                }
+            });
+            Case("GL06 • 图标主色来自可见像素，单色不偏蓝，多色不串色",()=>
+            {
+                var teal=System.Windows.Media.Color.FromRgb(4,202,155);
+                var black=System.Windows.Media.Colors.Black;
+                var white=System.Windows.Media.Colors.White;
+                var multi=new byte[]{0,0,255,0, 155,202,4,255, 0,0,255,165, 155,202,4,255, 255,255,255,255};
+                Require(Frost.DominantColor(multi)==teal);
+                Require(Frost.DominantColor(new byte[]{0,0,0,255, 255,255,255,0})==black);
+                Require(Frost.DominantColor(new byte[]{255,255,255,255, 80,80,80,10})==white);
+                Require(Frost.DominantColor(new byte[]{100,0,0,0})==null);
+                Require(Frost.DarkInk(teal) && Frost.DarkInk(white) && !Frost.DarkInk(black));
+            });
+            Case("GL07 • 八个分类的满档配色独立，深浅模式均保留文字对比度",()=>
+            {
+                foreach(bool dark in new[]{false,true})
+                {
+                    var colors=new System.Collections.Generic.HashSet<System.Windows.Media.Color>();
+                    foreach(string category in new[]{Kind.Game,Kind.Media,Kind.Project,Kind.App,Kind.Archive,Kind.Downloads,Kind.Docs,Kind.System})
+                    {
+                        var glass=CategoryGlass.For(category,dark);
+                        var c=glass.SolidColor;
+                        double l=Frost.Luminance(c),label=Frost.Luminance(glass.Amount.Color);
+                        double ratio=(Math.Max(l,label)+.05)/(Math.Min(l,label)+.05);
+                        Require(colors.Add(c) && Frost.DarkInk(c)!=dark && ratio>=4.5,$"{category} dark={dark} contrast={ratio}");
+                    }
+                }
+            });
         }
     }
 }

@@ -34,6 +34,22 @@ namespace SpaceManager.Tests
                 }
                 Require(Math.Abs(total-w*h)<.002,"总面积");
             }
+            Case("VM08 • 同级切换方向、抬升与回程时长",()=>{
+                foreach(PageId id in Enum.GetValues(typeof(PageId)))
+                {
+                    var (x,y,ms)=MainWindow.PagePath(PageId.Home,id);
+                    Require(Math.Abs(x)<=20 && Math.Abs(y)<=10 && ms>=160 && ms<=220);
+                }
+                Require(MainWindow.PagePath(PageId.Files,PageId.Apps).x>0);
+                Require(MainWindow.PagePath(PageId.Apps,PageId.Files).x<0);
+                Require(MainWindow.PagePath(PageId.Files,PageId.Home).x<0);
+                Require(MainWindow.PagePath(PageId.Home,PageId.Settings).y>0);
+                Require(MainWindow.PagePath(PageId.Personalization,PageId.Apps).y<0);
+            });
+            Case("VM09 • 应用开关、系统减少动画和高对比度分别独立生效",()=>{
+                for(int i=0;i<8;i++)
+                    Require(MainWindow.CanAnimate((i&1)!=0,(i&2)!=0,(i&4)!=0)==(i==3));
+            });
             Case("VM01 • 总览各类保留净面积次序，连续缩放不换走最大项",()=>{
                 var nodes=new long?[]{1064,541,295,288,170,77,64,31}.Select(Item).ToArray();
                 var layout=new OverviewLayout();

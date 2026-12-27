@@ -147,7 +147,7 @@ namespace SpaceManager
             lineTemplate = Listing.ItemTemplate;
             Order.ItemsSource = new[] { "文件夹优先", "大小降序", "最近修改", "名称升序", "名称降序", "大小升序", "最早修改", "按扩展名" };
             Order.SelectedIndex = 0;
-            searchDelay.Tick += (s, e) => { searchDelay.Stop(); FilterFiles(); };
+            searchDelay.Tick += (s, e) => { searchDelay.Stop(); FilterFiles(); if(!reading)host.ShowResults(Listing); };
             initialized = true;
             // 旧版 fileMap 不再作为可选布局，已有卡片偏好仍会保留。
             if (host.Db.Flag("tiles",false))
@@ -236,10 +236,29 @@ namespace SpaceManager
             }
             catch (Exception ex) { host.Alert("核算失败", ex); }
         }
+        private int folderVisit;
+        internal void Suspend()
+        {
+            folderVisit++;
+            loading?.Cancel();
+            loading=null;
+            reading=false;
+            searchDelay.Stop();
+            FinishPick(true);
+        }
+        internal bool Resume()
+        {
+            if(host.PendingFolder!=null || current=="" || Listing.ItemsSource==null || unavailable ||
+                source.Any(x=>x.Measured) || Listing.Visibility!=Visibility.Visible)return false;
+            DropBar();
+            // 同一目录复核时保留已有行，旧身份不能用来操作文件。复核失败仍禁用列表。
+            _=GoAsync(current,false,folderDepth,currentId,currentKey,quiet:true);
+            return true;
+        }
         internal void PrivacyChanged()
         {
             if(!initialized)return;
-            loading?.Cancel();
+            Suspend();
             history.Clear();future.Clear();
             if(host.Privacy.Path(currentId,current,currentKey))
             {
@@ -251,6 +270,7 @@ namespace SpaceManager
         }
         public void Reload()
         {
+            folderVisit++;
             DropBar();
             if (host.PendingFolder is { } target)
             {
@@ -282,21 +302,27 @@ namespace SpaceManager
                 _ = RefreshHere(false);
                 return;
             }
-            string first = host.Data.Volumes.FirstOrDefault(v => v.Supported)?.Root;
-            var next = current;
-            if (next == "")
-                next = host.IsTest ? host.Db.DirectoryPath : host.Db.Get("lastFolder");
-            if (!host.IsTest && !string.IsNullOrEmpty(next))
+            if(host.IsTest){Go(host.Db.DirectoryPath,false);return;}
+            RestoreFolder(folderVisit);
+        }
+        private async void RestoreFolder(int ticket)
+        {
+            var first=host.Data.Volumes.FirstOrDefault(v=>v.Supported);
+            string last=host.Db.Get("lastFolder"),volume=host.Db.Get("lastFolderVolume");
+            bool candidate=!string.IsNullOrWhiteSpace(last) && !host.Privacy.Path(volume,last);
+            reading=true;
+            ShowNote("正在读取目录…");
+            // 上次浏览的卷可能已断开。只在线程池核对路径和卷，不带入资料库、控件或可变快照。
+            bool valid=candidate && await Task.Run(()=>
             {
-                try { if (Ntfs.VolumeAt(next).Id != host.Db.Get("lastFolderVolume")) next = ""; }
-                catch { next = ""; }
-            }
-            if (string.IsNullOrWhiteSpace(next) || host.Privacy.Path(host.Db.Get("lastFolderVolume"),next) || !Ntfs.SafeParents(next, out _) || !Directory.Exists(next))
-                next = first;
-            if (!string.IsNullOrEmpty(next))
-                Go(next, false);
-            else
-                ShowNote("没有找到在线的本机 NTFS 卷。");
+                try{return Ntfs.VolumeAt(last).Id==volume && Ntfs.SafeParents(last,out _) && Directory.Exists(last);}
+                catch(Exception ex) when(Discovery.Recoverable(ex)){return false;}
+            });
+            if(ticket!=folderVisit)return;
+            reading=false;
+            if(valid)_=GoAsync(last,false,0,volume);
+            else if(first!=null)_=GoAsync(first.Root,false,0,first.Id);
+            else ShowNote("没有找到在线的本机 NTFS 卷。");
         }
         public void Tick()
         {
@@ -425,6 +451,8 @@ namespace SpaceManager
                 }
                 string caption = v.Name + "  " + (string.IsNullOrEmpty(v.Label) ? "本地磁盘" : v.Label);
                 string free = Info.Bytes(v.Available) + " 可用";
+                var state=(caption,free,width,Appearance.Skin,Desk.Dark);
+                if(b.Content is StackPanel prior && Equals(prior.Tag,state))continue;
                 double iconSize=compact?17:21;
                 var icon = new ToolGlyph { Symbol = ToolSymbol.Drive, Width = iconSize, Height = iconSize, Foreground = Ui.DriveColor(v.Name) };
                 var name = Ui.Text(width >= 250 ? caption : v.Name, "SectionTitle", "Ink", 13);
@@ -432,12 +460,13 @@ namespace SpaceManager
                 var detail = Ui.Text(free, "Hint", "Sub", 12);
                 detail.MaxWidth = compact?width-68:91;
                 b.Content = Ui.Row(icon, name.Gap(0, 0, compact?4:8, compact?6:9), detail);
+                ((FrameworkElement)b.Content).Tag=state;
                 b.Help(caption + "  ·  " + free + "\n点击或拖入所选项，选择目标文件夹");
                 System.Windows.Automation.AutomationProperties.SetName(b, "移动到 " + caption);
             }
         }
         internal void Go(string path, bool remember = true, int depth = 0) => _ = GoAsync(path,remember,depth);
-        internal async Task GoAsync(string path, bool remember = true, int depth = 0, string expectedVolume = null, string expectedKey = null,int direction=0)
+        internal async Task GoAsync(string path, bool remember = true, int depth = 0, string expectedVolume = null, string expectedKey = null,int direction=0,bool quiet=false)
         {
             if (!initialized)
                 return;
@@ -447,6 +476,7 @@ namespace SpaceManager
                 host.Toast("请输入本机盘符开头的文件夹路径。", true);
                 return;
             }
+            folderVisit++;
             loading?.Cancel();
             FinishPick(true);
             var prior=CurrentSpot();
@@ -462,10 +492,13 @@ namespace SpaceManager
             var tags = host.Db.TaggedFiles().ToDictionary(x => x.Entity, Info.CI);
             reading = true;
             Listing.IsEnabled = false;
-            Listing.UnselectAll();
+            if(!quiet)
+            {
+                Listing.UnselectAll();
+                ShowNote("正在读取目录…");
+                Listing.Visibility = Visibility.Hidden;
+            }
             ChangeSelection();
-            ShowNote("正在读取目录…");
-            Listing.Visibility = Visibility.Hidden;
             try
             {
                 var visibility=host.Privacy;
@@ -536,6 +569,18 @@ namespace SpaceManager
                 }, token);
                 if (token.IsCancellationRequested || loading != cts)
                     return;
+                if(quiet && source.Count==result.input.Count && source.Zip(result.input,(a,b)=>
+                    a.Identity==b.Identity && a.Path==b.Path && a.Tags==b.Tags && a.Stamp==b.Stamp &&
+                    a.Length==b.Length && a.Marker==b.Marker && a.Folder==b.Folder && a.Link==b.Link &&
+                    a.Protected==b.Protected && a.Preview?.Changed==b.Preview?.Changed).All(equal=>equal))
+                {
+                    reading=false;
+                    Listing.IsEnabled=true;
+                    if(lastFilter!=(Search.Text,Order.SelectedIndex))FilterFiles();
+                    else ChangeSelection();
+                    host.Db.ObserveTagLocations(result.relocated);
+                    return;
+                }
                 if(restore!=null)
                 {
                     if(direction<0){history.Pop();future.Push(prior);}
@@ -609,12 +654,14 @@ namespace SpaceManager
             FileMessage.Text = text;
             FileEmpty.Visibility = Visibility.Visible;
         }
+        private (string query,int order) lastFilter;
         private void FilterFiles()
         {
             if (!initialized || reading)
                 return;
             FinishPick(true);
             var previous=new HashSet<FileRow>(Selected());
+            lastFilter=(Search.Text,Order.SelectedIndex);
             string query = Search.Text.Trim();
             var filtered = source.Where(f => query.Length == 0 || f.Name.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0 || f.Tags.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
             var list = (Order.SelectedIndex switch
@@ -760,8 +807,10 @@ namespace SpaceManager
             catch { }
             var original=Ntfs.Same(path,current);
             if (!original) host.Toast("原目录已移除，返回最近的父目录。");
-            await GoAsync(path,false,folderDepth,id,original?currentKey:null);
-            if (unavailable || reading || currentId!=id || !Ntfs.Same(current,path)) return;
+            var read=GoAsync(path,false,folderDepth,id,original?currentKey:null);
+            int ticket=folderVisit;
+            await read;
+            if (ticket!=folderVisit || unavailable || reading || currentId!=id || !Ntfs.Same(current,path)) return;
             if (measured && original && !host.Busy) await MeasureAsync(true);
             if (notify) host.DirectoryRefreshed(id,path);
         }
@@ -1121,9 +1170,7 @@ namespace SpaceManager
         }
         public void Dispose()
         {
-            FinishPick(true);pickScroll.Stop();
-            searchDelay.Stop();
-            loading?.Cancel();
+            Suspend();pickScroll.Stop();
             GC.SuppressFinalize(this);
         }
     }

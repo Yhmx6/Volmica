@@ -13,6 +13,7 @@ namespace SpaceManager
         private bool navigationOpen;
         private bool keyboardNavigation;
         private ClockGroup navigationClock;
+        private double animatedWidth;
 
         private void PrepareNavigation()
         {
@@ -100,6 +101,8 @@ namespace SpaceManager
             double target=navigationOpen?full:HomeNav.Width;
             double start=NavigationTray.Width;
             double opacity=NavigationTail.Opacity;
+            if(animate && navigationClock!=null && animatedWidth==target)return;
+            animatedWidth=target;
             StopNavigation();
             double distance=Math.Abs(start-target);
             bool play=animate && distance>.1 && MotionEnabled;
@@ -110,7 +113,7 @@ namespace SpaceManager
             KeyboardNavigation.SetTabNavigation(NavigationTail,navigationOpen?KeyboardNavigationMode.Continue:KeyboardNavigationMode.None);
             if(!play)return;
             double portion=Math.Min(1,distance/Math.Max(1,full-HomeNav.Width));
-            double ms=(navigationOpen?252:186)*(.46+.54*Math.Sqrt(portion));
+            double ms=(navigationOpen?212:174)*(.46+.54*Math.Sqrt(portion));
             var duration=TimeSpan.FromMilliseconds(ms);
             IEasingFunction ease=navigationOpen
                 ? new CubicEase{EasingMode=EasingMode.EaseOut}

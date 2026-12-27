@@ -116,6 +116,8 @@ namespace SpaceManager
             Slide.Stop();
             Reveal.Stop();
             Board.Background=Host?.Wallpaper.Visibility==Visibility.Visible ? Brushes.Transparent : Desk.Paper;
+            // 自定义壁纸不再覆盖深色标题渐变，路径文字沿用窗口符号的局部阴影。
+            Trail.Effect=MapCaption.Effect=Host?.WindowButtons.Effect;
             foreach(var label in Trail.Children.OfType<TextBlock>())
                 if(ReferenceEquals(label.Foreground,Usage.Foreground))label.Foreground=Desk.Dim;
                 else if(comparison.Visibility==Visibility.Visible)label.Foreground=Desk.Ink;
@@ -164,6 +166,12 @@ namespace SpaceManager
                 symbol.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"Accent");
             int count=VisualTreeHelper.GetChildrenCount(visual);
             for(int i=0;i<count;i++)RedrawTheme(VisualTreeHelper.GetChild(visual,i));
+        }
+        internal void Suspend()
+        {
+            Slide.Stop();Reveal.Stop();Zoom.Stop();EndCarry(Carry);
+            delay.Stop();refit.Stop();frostTimer.Stop();EndResize();
+            readingDirectory?.Cancel();CancelChunk();StopObjectPage();
         }
         internal void Reload()=>ReloadMap(true);
         private void ReloadMap(bool animate)
@@ -279,7 +287,7 @@ namespace SpaceManager
                     .Where(r=>r.FullText.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0)
                     .OrderByDescending(r=>r.Bytes).ThenBy(r=>r.Name).Select(r=>SpaceLeaf.FromApp(r,true)).ToList();
             }
-            Map.Bind(data,Level,tail,matches,key,animate && !GlassArt.Active && !Host.IsTest && !Host.Db.Flag("disableMotion") && SystemParameters.ClientAreaAnimation);
+            Map.Bind(data,Level,tail,matches,key,animate && !GlassArt.Active && !Host.IsTest && Host.MotionEnabled);
             tail=Map.Remainder!=null;
             if(Diffused.Opacity!=1)UpdateGlass();
             UpdateTrail();

@@ -24,6 +24,7 @@ namespace SpaceManager
             }
         }
         internal readonly double Hue,Sat;
+        internal readonly Color? IconColor;
         private readonly bool hasPigment;
         internal readonly bool FollowIcon,Compact;
         private readonly bool multicolor;
@@ -52,6 +53,47 @@ namespace SpaceManager
             return Color.FromArgb(alpha,Channel(l+a*(2*Tone(h/360+1d/3)-1)),
                 Channel(l+a*(2*Tone(h/360)-1)), Channel(l+a*(2*Tone(h/360-1d/3)-1)));
         }
+        // 在现有图标样本上分组，取占比高、有识别度的一组。返回组内真实像素，
+        // 避免把多色标志平均成灰褐色。单色图标没有彩色候选时仍然使用原来的黑、白或灰。
+        internal static Color? DominantColor(byte[] bgra)
+        {
+            int Bucket(int i)=>(bgra[i]>>5) | ((bgra[i+1]>>5)<<3) | ((bgra[i+2]>>5)<<6);
+            var weights=new int[512];
+            int best=-1;
+            for(int i=0;i<bgra.Length;i+=4)
+            {
+                int a=bgra[i+3];
+                if(a<96)continue;
+                int r=bgra[i+2],g=bgra[i+1],b=bgra[i];
+                int range=Math.Max(r,Math.Max(g,b))-Math.Min(r,Math.Min(g,b));
+                int bin=Bucket(i);
+                weights[bin]+=a*(1+range*range/1024);
+                if(best<0 || weights[bin]>weights[best])best=bin;
+            }
+            if(best<0)return null;
+            int choice=-1;
+            for(int i=0;i<bgra.Length;i+=4)
+            {
+                if(bgra[i+3]<96 || Bucket(i)!=best)continue;
+                if(choice<0 || bgra[i+3]>bgra[choice+3])choice=i;
+                if(bgra[i+3]==255)break;
+            }
+            return Color.FromRgb(bgra[choice+2],bgra[choice+1],bgra[choice]);
+        }
+        internal static double Luminance(Color c)=>.2126*c.ScR+.7152*c.ScG+.0722*c.ScB;
+        // 黑字、白字与底色的对比度在相对亮度约 0.179 时相等。
+        internal static bool DarkInk(Color c)=>Luminance(c)>.179;
+        internal static Color TileFill(Color target,bool dark,MapFinish finish)
+        {
+            double solid=finish.Solid*.01, boost=finish.Vibrance*.01;
+            // 不透明度只增补底色。浓度拉满直接使用目标颜色，不统一改写图标的色相或明度。
+            double dye=.56*boost*(1-solid);
+            double cover=solid+dye;
+            if(cover==0)return Colors.Transparent;
+            double chroma=(solid*(.38*finish.Tint*.01+.62*boost)+dye)/cover;
+            var neutral=dark?Color.FromRgb(56,56,56):Color.FromRgb(230,230,230);
+            return Glass.Blend(neutral,target,chroma,Channel(cover));
+        }
         internal Frost(ImageSource image, Color fallback, bool followIcon = false,bool compact=false)
         {
             FollowIcon = followIcon;
@@ -66,12 +108,13 @@ namespace SpaceManager
                 try
                 {
                     if(!compact)blur=new double[N*N*3];
-                    int extent=compact?10:N;
+                    int extent=compact && !followIcon?10:N;
                     var scaled=new TransformedBitmap(bitmap,new ScaleTransform((double)extent/bitmap.PixelWidth,(double)extent/bitmap.PixelHeight));
                     var small=new FormatConvertedBitmap(scaled,PixelFormats.Bgra32,null,0);
                     int width=small.PixelWidth,height=small.PixelHeight;
                     var pixels=new byte[width*height*4];
                     small.CopyPixels(pixels,width*4,0);
+                    if(followIcon)IconColor=DominantColor(pixels);
                     for(int y=0;y<extent;y++)for(int x=0;x<extent;x++)
                     {
                         int i=(Math.Min(y,height-1)*width+Math.Min(x,width-1))*4,j=(y*N+x)*3;
@@ -178,7 +221,8 @@ namespace SpaceManager
             var point = new Point(.84, 1.12);
             double level = dark && Hue >= 44 && Hue <= 182 ? .44 : .54;
             double rayHue = FollowIcon ? Hue : Hue + (dark ? 14 : -13);
-            var color = Paint(rayHue, Math.Min(.99, Sat * 1.36), level, (byte)(multicolor ? 15 : dark ? 51 : 42));
+            var color = IconColor ?? Paint(rayHue, Math.Min(.99, Sat * 1.36), level);
+            color.A=(byte)(multicolor ? 15 : dark ? 51 : 42);
             var ray = new RadialGradientBrush(color, Color.FromArgb(0, color.R, color.G, color.B))
             {
                 Center = point, GradientOrigin = point, RadiusX = .83, RadiusY = .42
@@ -194,29 +238,17 @@ namespace SpaceManager
         {
             Point start = new Point(.19, -.02), end = new Point(.63, 1.04);
             const double axis = .34;
-            if (!hasPigment)
+            var tone=IconColor ?? (dark?Color.FromRgb(220,231,250):Color.FromRgb(42,55,78));
+            Color Dye(double t)
             {
-                bool separate = dark ? darkShare > .58 : lightShare > .58;
-                Color Neutral(byte a) => dark ? Color.FromArgb(a, 220, 231, 250) : Color.FromArgb(a, 42, 55, 78);
-                var pane = new LinearGradientBrush(Neutral(separate ? (byte)41 : (byte)6), Neutral(14), start, end);
-                pane.GradientStops.Add(new GradientStop(Neutral(separate ? (byte)63 : (byte)10), axis));
-                pane.GradientStops.Add(new GradientStop(Neutral(separate ? (byte)28 : (byte)11), .66));
-                pane.Freeze();
-                return pane;
-            }
-
-            double chroma = Math.Min(.99, Sat * 1.43);
-            Color Dye(double hue, double t)
-            {
-                double light = dark ? (hue >= 44 && hue <= 182 ? .286 : .38) : .467;
-                double glint = Clip(1 - Math.Abs(axis - t) * 2.55);
-                light += dark ? .024 * (1 - t) + (darkShare > .68 ? .08 : .012) * glint : .043 * glint;
-                return Paint(hue, chroma, light, (byte)(dark ? 40 + t * 31 : 28 + t * 28));
+                var ink=tone;
+                ink.A=(byte)(dark ? 40+t*31 : 28+t*28);
+                return ink;
             }
             if (!multicolor)
             {
-                var pane = new LinearGradientBrush(Dye(Hue, 0), Dye(Hue, 1), start, end);
-                pane.GradientStops.Add(new GradientStop(Dye(Hue, axis), axis));
+                var pane = new LinearGradientBrush(Dye(0), Dye(1), start, end);
+                pane.GradientStops.Add(new GradientStop(Dye(axis), axis));
                 pane.Freeze();
                 return pane;
             }
@@ -225,11 +257,10 @@ namespace SpaceManager
             for (int k = 0; k < N*N; k++)
             {
                 int i = k * 3;
-                var spot = new Swatch(Clip(.44 + blur[i]), Clip(.44 + blur[i+1]), Clip(.44 + blur[i+2]));
-                double strength = spot.Sat * (1 - Math.Abs(2 * spot.Light - 1));
-                double t = (.2 * (k % N) + .8 * (k / N) + .5) / N;
-                var baseColor = Dye(Hue, t);
-                var sample = Glass.Blend(baseColor, Dye(spot.Hue, t), .95 * strength / (.074 + strength), 255);
+                // 多色图标在玻璃档保留各区域的原色方向，满档只使用主色。
+                var local=Color.FromRgb(Channel(.44+blur[i]),Channel(.44+blur[i+1]),Channel(.44+blur[i+2]));
+                double range=Math.Max(local.R,Math.Max(local.G,local.B))-Math.Min(local.R,Math.Min(local.G,local.B));
+                var sample=Glass.Blend(tone,local,range/(range+17),255);
                 field[i] = sample.B;
                 field[i+1] = sample.G;
                 field[i+2] = sample.R;

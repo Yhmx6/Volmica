@@ -169,7 +169,7 @@ namespace SpaceManager
             Ui.Btn("新建合集",()=>host.NameShelf(null,Activate),"Primary",ToolSymbol.Add).Gap(16).AddTo(start);
             SizeChanged+=(s,e)=>Adapt();
             filter.TextChanged+=(s,e)=>ShowShelfList();
-            find.TextChanged+=(s,e)=>{offset=0;Fill();};
+            find.TextChanged+=(s,e)=>{offset=0;Fill();host.ShowResults(content);};
             Unloaded+=(s,e)=>{if(host.Current!=PageId.Collections || !IsLoaded)Stop();};
             Loaded+=(s,e)=>{if(Selected?.Count>0 && members.Count==0 && !Loading)ShowSelection();};
         }
@@ -202,7 +202,14 @@ namespace SpaceManager
             box.Focus();box.SelectAll();
         }
         public void Tick(){}
-        private void Stop(){loading?.Cancel();loading=null;}
+        internal void Stop(){loading?.Cancel();loading=null;}
+        internal bool CanResume()
+        {
+            if(Loading || Selected?.Count>0 && members.Count==0)return false;
+            // 成员的卷、路径和身份由快照及索引决定，单独核对本机合集清单的增删改。
+            var current=host.Db.Collections();
+            return list.Select(x=>(x.Id,x.Changed,x.Count,x.Name)).SequenceEqual(current.Select(x=>(x.Id,x.Changed,x.Count,x.Name)));
+        }
         internal void Activate(string id)
         {
             showShelves=false;active=id;host.Db.Set("selectedCollection",id??"");offset=0;filter.Clear();find.Clear();Reload();
@@ -300,12 +307,13 @@ namespace SpaceManager
                     return result;
                 },source.Token);
                 if(loading!=source || host.Current!=PageId.Collections || active!=chosen.Id)return;
+                if(data!=host.Data){Reload();return;}
                 loading=null;BindMembers(next);
             }
             catch(OperationCanceledException){}
             catch(Exception e)
             {
-                if(source!=loading)return;
+                if(source!=loading || host.Current!=PageId.Collections)return;
                 count.Text="位置待核对";content.Children.Clear();
                 var state=new StackPanel{VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,MaxWidth=440};
                 Ui.Text("无法核对成员","SectionTitle").AddTo(state).TextAlignment=TextAlignment.Center;

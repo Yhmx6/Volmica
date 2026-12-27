@@ -43,6 +43,7 @@ namespace SpaceManager
         }
         public void Reload()
         {
+            if(personalization && night!=null)return;
             double y = scroll.VerticalOffset;
             sections.Children.Clear();
             if (personalization)
@@ -59,7 +60,7 @@ namespace SpaceManager
             Link(general,"隐私空间",host.ShowPrivateSpace,hint:"查看或移出在本程序中隐藏的项目。");
             Check(general, "专业模式", "expertView", "显示文件身份与详细计量。");
             Link(general, "核对应用与游戏图标", () => _ = host.CheckArtwork(), hint: "查看原图、来源和缺失项。自动匹配只使用本机图标。");
-            Link(general, "使用统计", () => host.Navigate(PageId.Stats), "Windows",
+            Link(general, "使用统计", () => host.RequestPage(PageId.Stats), "Windows",
                 "只读当前账户的使用历史。累计前台时间可能包含空闲。");
             var excluded = host.Prefs.Values.Where(x => x.Excluded && !host.Privacy.Owner(x.Id)).ToList();
             if (excluded.Count > 0)
@@ -204,7 +205,7 @@ namespace SpaceManager
         {
             if (syncing) return;
             host.Try(apply);
-            SyncAppearance();
+            if(themes[(int)Appearance.Skin].IsChecked!=true || (Desk.Dark?night:light).IsChecked!=true)SyncAppearance();
         }
 
         internal void SyncAppearance()

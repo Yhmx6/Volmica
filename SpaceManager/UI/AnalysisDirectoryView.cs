@@ -246,6 +246,7 @@ namespace SpaceManager
                 VisiblePage=page;
                 TrailForAnalysis();
                 PaintPage(frame,page,!quiet);
+                if(!quiet && frame.Mode=="search")Host.ShowResults(ReadingArea);
             }
             catch(OperationCanceledException){}
             catch(Exception ex)

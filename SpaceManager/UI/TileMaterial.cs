@@ -117,21 +117,45 @@ namespace SpaceManager
     internal sealed partial class SpaceTile
     {
         private GelSurface gel;
+        private PressFeedback contact;
+        private MainWindow pressureHost;
+        private void EndPressure()
+        {
+            if(pressureHost==null)return;
+            pressureHost.ResetToolbar-=EndPressure;
+            pressureHost=null;
+            Unloaded-=ReleasePressure;
+            BeginAnimation(PressDepthProperty,null);
+            ClearValue(PressDepthProperty);
+        }
+        private void ReleasePressure(object sender,RoutedEventArgs e)=>EndPressure();
+        private double iconPlate;
         private static readonly DependencyProperty PressDepthProperty = DependencyProperty.Register(
             "PressDepth", typeof(double), typeof(SpaceTile), new FrameworkPropertyMetadata(0d,FrameworkPropertyMetadataOptions.AffectsRender));
         protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs args)
         {
             base.OnPropertyChanged(args);
-            if(args.Property!=IsPressedProperty || !IsLoaded || Line)return;
-            if(Appearance.Skin!=SkinKind.Gel || !SystemParameters.ClientAreaAnimation ||
-               SystemParameters.HighContrast || Window.GetWindow(this) is not MainWindow window || window.Db.Flag("disableMotion"))return;
+            if((args.Property!=IsPressedProperty && args.Property!=IsMouseOverProperty) || !IsLoaded || Line)return;
+            if(Appearance.Skin!=SkinKind.Gel)
+            {
+                (contact??=new PressFeedback(this,true)).Aim(IsMouseOver,IsPressed);
+                return;
+            }
+            if(args.Property!=IsPressedProperty || Window.GetWindow(this) is not MainWindow window || !window.MotionEnabled)return;
             bool down=(bool)args.NewValue;
+            if(pressureHost==null)
+            {
+                pressureHost=window;
+                window.ResetToolbar+=EndPressure;
+                Unloaded+=ReleasePressure;
+            }
             var anim=new DoubleAnimationUsingKeyFrames {FillBehavior=FillBehavior.Stop};
             void Frame(double target, int time) => anim.KeyFrames.Add(new EasingDoubleKeyFrame(target,
                 KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(time)),new QuadraticEase{EasingMode=EasingMode.EaseOut}));
             Frame((double)GetValue(PressDepthProperty),0);
             if(down) Frame(1,74);
             else { Frame(-.36,81); Frame(.09,145); Frame(0,206); }
+            if(!down)anim.Completed+=(s,e)=>{if(!IsPressed)EndPressure();};
             SetValue(PressDepthProperty,down?1.0:0.0);
             BeginAnimation(PressDepthProperty,anim,HandoffBehavior.SnapshotAndReplace);
         }
@@ -159,6 +183,7 @@ namespace SpaceManager
         private void Material(DrawingContext dc,Rect r,double radius,double ppd,bool plain,
             out SolidColorBrush primary,out SolidColorBrush secondary,out SolidColorBrush icon)
         {
+            iconPlate=0;
             primary=Brushes.White;
             secondary=Brush("#F3F8FF");
             icon=primary;
@@ -191,7 +216,7 @@ namespace SpaceManager
                 double hue=frost.Hue;
                 double sat=Math.Min(.81,frost.Sat*(soft?1.04:.92));
                 double luminance=sat<.25?.33:hue>=50 && hue<=175?.37:.435;
-                pigment=Frost.Paint(hue,sat,luminance+(soft?.04:0));
+                pigment=frost.IconColor??Frost.Paint(hue,sat,luminance+(soft?.04:0));
             }
             if(soft)
             {
@@ -214,7 +239,7 @@ namespace SpaceManager
             // 以图标的漫射颜色轻染底面，文字不经过纹理或光学位移。
             var finish=MapFinish.For(this);
             double strength=finish==null?1:finish.Coating*finish.Tint*.01;
-            if (!Overview && !plain && !compact && logo!=null && frost != null && !frost.FollowIcon)
+            if (finish?.Opaque!=true && !Overview && !plain && !compact && logo!=null && frost != null && !frost.FollowIcon)
             {
                 dc.PushClip(new RectangleGeometry(r,radius,radius));
                 dc.PushOpacity(strength*(Desk.Dark ? .066 : .068));
@@ -223,7 +248,7 @@ namespace SpaceManager
                 dc.Pop();
             }
             lens ??= new GlassLens();
-            var colorLayer=GlassArt.Active && !Overview && !plain ? frost?.Pigment(Desk.Dark) : null;
+            var colorLayer=GlassArt.Active && finish?.Opaque!=true && !Overview && !plain ? frost?.Pigment(Desk.Dark) : null;
             // 滚动分带已经在视口层折射底图，静态面板使用自己的坐标。密集总览共享不带采样缓存的矢量边缘。
             var lightField=compact || CanvasOwner?.Expanded!=null?null:CanvasOwner?.Field;
             var sample=Spot.Square;
@@ -237,10 +262,19 @@ namespace SpaceManager
                 dc.Pop();
             }
             primary = Desk.Ink;
-            secondary = crystal?.Amount ?? (colorLayer != null
+            secondary = crystal?.Amount ?? (colorLayer != null || finish?.Opaque==true
                 ? Brush(Desk.Dark ? "#EFF3FF" : "#1A283D")
                 : Brush(Desk.Dark ? "#D1D7E5" : "#374353"));
             icon=crystal?.Icon ?? primary;
+            // 保留图标原色，按混合后的板面亮度选择文字颜色。浅色图标可在深色主题中使用黑字。
+            if(!Overview && finish!=null && lens.Fill.A>0)
+            {
+                var paper=Desk.Dark?Color.FromRgb(45,54,70):Color.FromRgb(226,232,244);
+                double coverage=finish.Coating*lens.Fill.A/255;
+                var face=Glass.Blend(paper,lens.Fill,coverage,255);
+                iconPlate=Math.Min(1,coverage*finish.Vibrance*.017);
+                primary=secondary=icon=Frost.DarkInk(face)?Brushes.Black:Brushes.White;
+            }
         }
     }
 }

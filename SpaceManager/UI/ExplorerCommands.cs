@@ -42,9 +42,10 @@ namespace SpaceManager
         private void RestoreScroll(FileSpot spot)
         {
             if(spot==null)return;
+            int ticket=folderVisit;
             _=Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>
             {
-                if(!reading && Ntfs.Same(current,spot.Path) && currentKey==spot.Key)Ui.FindChild<ScrollViewer>(Listing)?.ScrollToVerticalOffset(spot.Scroll);
+                if(ticket==folderVisit && !reading && Ntfs.Same(current,spot.Path) && currentKey==spot.Key)Ui.FindChild<ScrollViewer>(Listing)?.ScrollToVerticalOffset(spot.Scroll);
             }));
         }
         private void TogglePick(object sender,RoutedEventArgs e)

@@ -20,8 +20,8 @@ namespace SpaceManager.Tests
                     }
                 }
                 Require(DriveSlide.Progress(-1)==0 && before==1);
-                Require(DriveSlide.Duration==500 && DriveSlide.Progress(175)==.5 && DriveSlide.Progress(350)==1);
-                Require(DriveSlide.Progress(226)<.8 && DriveSlide.Contact(267,1,0,144,110).IsIdentity);
+                Require(DriveSlide.Duration==350 && DriveSlide.Progress(140)==.5 && DriveSlide.Progress(280)==1);
+                Require(DriveSlide.Progress(181)<.8 && DriveSlide.Contact(205,1,0,144,110).IsIdentity);
             });
             Case("SL02 • 左右碰撞次序互为镜像，压缩幅度受限，末帧回到原位",()=>{
                 foreach(double x in new[]{0,.3,.5,1})
@@ -34,7 +34,7 @@ namespace SpaceManager.Tests
                         var b=DriveSlide.Contact(ms,-1,1-x,width,96);
                         Require(Math.Abs(a.M11-b.M11)<1e-9 && Math.Abs(a.OffsetX+b.OffsetX+(a.M11-1)*width)<1e-6);
                         Require(Math.Abs(a.M11-1)<.04 && Math.Abs(a.M22-1)<.02);
-                        if(ms<=268 || ms>=DriveSlide.Duration)Require(a.IsIdentity);
+                        if(ms<=206 || ms>=DriveSlide.Duration)Require(a.IsIdentity);
                         pressed|=a.M11<1;rebounded|=a.M11>1;
                     }
                     Require(pressed && rebounded);

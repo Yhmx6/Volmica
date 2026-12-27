@@ -476,7 +476,9 @@ namespace SpaceManager
                 var bounds=box;
                 bounds.Offset(SummaryBox.X,SummaryBox.Y);
                 radius=GlassArt.Corner(box);
-                otherLens.Draw(dc,box,radius,px,Brush("#677698").Color,bounds,Field,true,OtherUsed.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
+                var summaryTone=CategorySummary?CategoryGlass.For(Group.Name,Desk.Dark).SolidColor:
+                    Brush(Desk.Dark?"#384B65":"#B3C6DB").Color;
+                otherLens.Draw(dc,box,radius,px,summaryTone,bounds,Field,true,OtherUsed.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
                 tint=ink;
             }
             if(active)dc.DrawRoundedRectangle(null,Outline(contrast?ink:Desk.Focus,2),box,radius,radius);
@@ -523,7 +525,7 @@ namespace SpaceManager
                 var bounds=r;
                 bounds.Offset(Free.X,Free.Bottom-h);
                 double curve=GlassArt.Corner(r);
-                freeLens.Draw(dc,r,curve,px,Brush("#4F7C99").Color,bounds,Field,true,freeInfo.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
+                freeLens.Draw(dc,r,curve,px,Brush(Desk.Dark?"#275264":"#A4CCD2").Color,bounds,Field,true,freeInfo.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
             }
             else
             {

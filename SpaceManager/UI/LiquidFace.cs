@@ -92,6 +92,13 @@ namespace SpaceManager
             nameof(SharedSurface),typeof(bool),typeof(LiquidFace),new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
         public bool SharedSurface { get=>(bool)GetValue(SharedSurfaceProperty);set=>SetValue(SharedSurfaceProperty,value); }
         private PointerReflection light;
+        private PressFeedback contact;
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs e)
+        {
+            base.OnPropertyChanged(e);
+            if(e.Property==PressedProperty && IsLoaded && !SharedSurface && Ui.Parent<GlassTray>(this)==null)
+                (contact??=new PressFeedback(this,false)).Aim(false,Pressed);
+        }
 
         protected override void OnMouseMove(MouseEventArgs e)
         {

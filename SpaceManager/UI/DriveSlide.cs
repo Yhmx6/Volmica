@@ -130,19 +130,19 @@ namespace SpaceManager
         internal void Start()
         {
             if(!active)return;
-            elapsed.Reset();
+            elapsed.Restart();
             CompositionTarget.Rendering-=Frame;
             CompositionTarget.Rendering+=Frame;
         }
 
         // 新旧画面始终相接。前程平滑加速，抵达时留出一段短促的回弹时间。
-        internal const double Travel=350;
+        internal const double Travel=280;
         private sealed class SlideEase : IEasingFunction
         {
             public double Ease(double normalizedTime) => Progress(normalizedTime * Travel);
         }
         internal static readonly IEasingFunction Ease = new SlideEase();
-        private const double FirstImpact=268, Spread=48, Settle=184;
+        private const double FirstImpact=206, Spread=32, Settle=112;
         internal const double Duration=FirstImpact+Spread+Settle;
         internal static double ForDistance(double fraction) =>
             Math.Max(112, Travel*Math.Sqrt(Math.Max(0,Math.Min(1,fraction))));
@@ -165,8 +165,7 @@ namespace SpaceManager
         }
         private void Frame(object sender,EventArgs e)
         {
-            // 第一次排版和纹理准备不占用行程时间。位置以首个合成帧为起点。
-            if(!elapsed.IsRunning)elapsed.Start();
+            // 内容切换和盘签都已提交。首轮布局计入行程，避免低频回调额外延长尾段。
             double ms=elapsed.Elapsed.TotalMilliseconds*Travel/TravelTime;
             if(!active || ms>=Duration || !screen.Space.IsVisible){Stop();return;}
             Pose(ms);

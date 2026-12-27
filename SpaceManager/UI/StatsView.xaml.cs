@@ -48,6 +48,7 @@ namespace SpaceManager
         }
         public void FocusSearch(){UsageFind.Focus();UsageFind.SelectAll();}
         public void Tick(){}
+        internal void Suspend()=>generation++;
         public void Reload()=>RefreshSystem(false);
         internal async void RefreshSystem(bool force=true)
         {
@@ -58,7 +59,7 @@ namespace SpaceManager
             Refresh.IsEnabled=Export.IsEnabled=Leaders.IsEnabled=false;
             try{
                 await host.LoadHistory(force);
-                if(current!=generation)return;
+                if(current!=generation || host.Current!=PageId.Stats)return;
                 Apply();
                 // 手工更改图标或主题后，列表顺序可能完全相同，仍要更新当前可见的图片。
                 RefreshImages(null);
@@ -72,6 +73,7 @@ namespace SpaceManager
             Hint.Visibility = Ui.Show(UsageFind.Text.Length == 0);
             ClearSearch.Visibility = Ui.Show(UsageFind.Text.Length > 0);
             Apply(true);
+            host.ShowResults(Leaders);
         }
         private void ClearFind(object sender, RoutedEventArgs e)
         {

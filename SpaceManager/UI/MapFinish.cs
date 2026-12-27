@@ -20,6 +20,21 @@ namespace SpaceManager
         public int Transparency;
         public int Tint=100;
         public int Shine=100;
+        // 两条滑杆的前半程沿用旧配方，未调节时精确保留历史配置（含奇数百分比）。
+        // 后半程只增加实色底和饱和度，旧版读到的仍是它支持的玻璃参数。
+        public int Solid;
+        public int Vibrance;
+        internal int OpacityPercent
+        {
+            get=>(100-Transparency+Solid+1)/2;
+            set { Transparency=Math.Max(0,100-2*value); Solid=Math.Max(0,2*value-100); }
+        }
+        internal int TintPercent
+        {
+            get=>(Tint+Vibrance+1)/2;
+            set { Tint=Math.Min(100,2*value); Vibrance=Math.Max(0,2*value-100); }
+        }
+        internal bool Opaque=>Solid==100;
         internal BitmapSource Picture;
         internal bool HasPicture=>Mode=="picture" && Picture!=null;
         internal double Coating=>(100-Transparency)*.01;
@@ -42,7 +57,9 @@ namespace SpaceManager
                 if(f==null || f.Mode is not ("default" or "color" or "sky" or "dawn" or "forest" or "picture") ||
                    f.Color==null || !System.Text.RegularExpressions.Regex.IsMatch(f.Color,@"\A#[0-9a-fA-F]{6}\z") ||
                    f.Blur<0 || f.Blur>48 || f.FrostLevel<0 || f.FrostLevel>100 || f.Transparency<0 || f.Transparency>100 ||
-                   f.Tint<0 || f.Tint>100 || f.Shine<0 || f.Shine>100)return new MapFinish();
+                   f.Tint<0 || f.Tint>100 || f.Shine<0 || f.Shine>100 ||
+                   f.Solid<0 || f.Solid>100 || f.Solid>0 && f.Transparency!=0 ||
+                   f.Vibrance<0 || f.Vibrance>100 || f.Vibrance>0 && f.Tint!=100)return new MapFinish();
                 if(f.Mode!="picture")f.Path="";
                 return f;
             }
@@ -157,14 +174,11 @@ namespace SpaceManager
             // 玻璃透明度只减弱板面着色和散射，底图及板间缝隙不跟着增白或变暗。
             veil.Background=FrostedPaper.At(Desk.Dark,100);
             veil.Opacity=finish.Veil;
-            // 自选背景可能和路径、窗口按钮同色。只在标题区域补一层亮度保护。
-            bool protect=header && (photo || finish.Mode=="color");
+            // 仅浅色模式保留标题保护。深色壁纸和方块取光都不叠加顶部渐变。
+            bool protect=header && !Desk.Dark && (photo || finish.Mode=="color");
             titleVeil.Visibility=Ui.Show(protect);
-            if(protect)
-            {
-                string rgb=Desk.Dark?"111B30":"F6FAFF";
-                titleVeil.Background=Appearance.Gradient(90,(0,"#E0"+rgb),(.55,"#D8"+rgb),(.66,"#AC"+rgb),(1,"#00"+rgb));
-            }
+            titleVeil.Background=protect ? Appearance.Gradient(90,(0,"#E0F6FAFF"),(.55,"#D8F6FAFF"),
+                (.66,"#ACF6FAFF"),(1,"#00F6FAFF")) : null;
             photoSource=photo;
             diffuse=null;
         }
@@ -271,18 +285,24 @@ namespace SpaceManager
             var value=finish.Copy();
             if(value.Mode!="picture"){value.Path="";value.Picture=null;}
             Db.Set(MapFinish.Key,Info.Json(value));
-            ResetToolbar?.Invoke();
+            StopTransitions();
+            PreparePaper();
             MapStyle=value;
             RefreshBackdrop();
             if(views.TryGetValue(PageId.Home,out var view))((HomeView)view).Surface.ThemeChanged();
+            BlendPaper(false);
         }
-        private void RefreshBackdrop()
+        private void RefreshBackdrop(bool preview=true)
         {
             bool show=!SystemParameters.HighContrast && (GlassArt.Active || MapStyle.Mode!="default");
             Wallpaper.Visibility=Ui.Show(show);
+            // 浅色照片上的白色窗口符号只需一圈局部阴影。
+            if(show && Desk.Dark && (MapStyle.HasPicture || MapStyle.Mode=="color"))
+                WindowButtons.Effect??=new DropShadowEffect{ShadowDepth=0,BlurRadius=3,Opacity=.95};
+            else WindowButtons.Effect=null;
             if(show)Wallpaper.Apply(MapStyle,true,!immersive);
             if(RelationHost.Content is RelationBoard board)board.RefreshPaper();
-            if(Current==PageId.Personalization && views.TryGetValue(PageId.Personalization,out var view))
+            if(preview && views.TryGetValue(PageId.Personalization,out var view))
                 ((SettingsView)view).SyncFinish();
         }
     }

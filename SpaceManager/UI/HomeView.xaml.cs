@@ -44,10 +44,47 @@ namespace SpaceManager
             host.Header(PageId.Apps,DriveScroll);
             host.Header(PageId.Apps,ListBar,true);
             SetupLiveView();
-            filterDelay.Tick += (s, e) => { filterDelay.Stop(); if (IsVisible) { scroll.Clear(); RenderRows(false); } };
+            filterDelay.Tick += (s, e) => { filterDelay.Stop(); if (IsVisible && !IsMap) { scroll.Clear(); RenderRows(false); host.ShowResults(Rows); } };
             resizeDelay.Tick += (s, e) => { resizeDelay.Stop(); if (IsVisible) { ApplySizes(); RevealSelectedDrive(); RefreshDriveNumbers(); } };
             changing = false;
         }
+        private (string scope,string kind,string order,string query) listState;
+        private bool reorderNeeded,interruptedMap;
+        internal void Suspend()
+        {
+            if(IsMap)
+            {
+                interruptedMap=Surface.LoadingObjects || Surface.Map.Expanded?.Reading==true;
+                Surface.Suspend();
+            }
+            else SaveListSpot();
+            filterDelay.Stop();
+            resizeDelay.Stop();
+            settle.Stop();
+            affected.Clear();
+        }
+        internal bool Resume()
+        {
+            if(IsMap)
+            {
+                if(interruptedMap || Surface.Analysis!=null || Surface.Searching || Surface.Comparing ||
+                    Surface.Level!="" && Surface.Map.Group?.Name!=Surface.Level)return false;
+                ApplySizes();
+                Surface.RefreshNumbers();
+            }
+            else
+            {
+                if(Rows.ItemsSource==null || reorderNeeded || listState!=(ActiveVolume,Limit,Sorting,FindBox.Text.Trim()))return false;
+                ApplySizes();
+                DriveScroll.Visibility=Ui.Show(host.Data.Volumes.Count>0);
+                UpdateHistoryStatus();
+                ExploreDrive.Visibility=Ui.Show(host.Data.Drive(ActiveVolume)?.Supported==true && ActualWidth>780);
+                if(lastDriveWidth!=host.ActualWidth)RefreshDriveNumbers();
+                else foreach(UIElement tab in Disks.Children)tab.InvalidateVisual();
+            }
+            return true;
+        }
+        private double lastDriveWidth;
         public void Reload()
         {
             if(host.Data.Drive(ActiveVolume)==null)host.Scope="";
@@ -75,8 +112,11 @@ namespace SpaceManager
             UpdateHistoryStatus();
             bool reorder=false;
             foreach(AppRow row in Rows.Items)reorder|=row.UpdateUsage(host.History,host.Prefs);
-            if(reorder && Sorting is "按最近记录" or "按使用时长" && host.Current==PageId.Apps)
-                RenderRows();
+            if(reorder && Sorting is "按最近记录" or "按使用时长")
+            {
+                reorderNeeded=true;
+                if(host.Current==PageId.Apps)RenderRows();
+            }
         }
         public void Tick() { }
         public void FocusSearch()
@@ -157,7 +197,7 @@ namespace SpaceManager
             }
             DriveScroll.Visibility = Visibility.Visible;
             Disks.Children.Clear();Disks.ColumnDefinitions.Clear();
-            var width=host.ActualWidth;
+            var width=lastDriveWidth=host.ActualWidth;
             double unit=VolumeScreen.TabWidth(width), allWidth=VolumeScreen.AllWidth(width);
             // 不让横向滚动条挤掉盘签的计量线。放得下时全部展开，放不下时按总览的三盘一组切换。
             double room=Math.Min(560,Math.Max(178,width-(width<720?418:width<760?450:536)));
@@ -267,7 +307,7 @@ namespace SpaceManager
             ApplySizes();
             if(IsMap)
             {
-                lastScope="";Surface.Reload();return;
+                Surface.Reload();return;
             }
             if(Software && !host.History.Loaded && !host.History.Loading)_=host.LoadHistory();
             UpdateHistoryStatus();
@@ -282,6 +322,8 @@ namespace SpaceManager
             string vol=ActiveVolume;
             var drive=host.Data.Drive(vol);
             var items=prepared??For(vol);
+            listState=(vol,Limit,Sorting,FindBox.Text.Trim());
+            reorderNeeded=false;
             string caption=Kind.Display(Limit);
             UpdateListActions();
             System.Windows.Automation.AutomationProperties.SetName(Start,Software?"扫描应用":drive!=null?"扫描本盘":"扫描全部磁盘");

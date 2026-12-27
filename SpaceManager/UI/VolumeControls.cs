@@ -60,10 +60,10 @@ namespace SpaceManager
             var disk=Drive;
             if(disk?.Supported==true)
             {
-                Host.OpenFiles(disk.Root,true,disk.Id);
+                Host.RequestPage(PageId.Files,()=>Host.PendingFolder=(disk.Root,true,disk.Id,true,null,null,null,null));
                 return;
             }
-            Host.OpenFiles("",true);
+            Host.RequestPage(PageId.Files,()=>Host.PendingFolder=("",true,null,true,null,null,null,null));
             Host.Toast("当前盘不可浏览，已打开文件整理。请选择在线 NTFS 磁盘。");
         }
         private void BuildControls()

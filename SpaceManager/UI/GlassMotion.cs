@@ -13,26 +13,30 @@ namespace SpaceManager
     {
         // 测试夹具按需打开真实时间线，普通离屏截图和无动效模式均直接呈现最终布局。
         internal bool TestTimeline {get;set;}
-        internal bool MotionEnabled => !SystemParameters.HighContrast && !Db.Flag("disableMotion") &&
-            (IsTest ? TestTimeline : SystemParameters.ClientAreaAnimation);
+        internal static bool CanAnimate(bool enabled,bool clientAnimation,bool highContrast)=>
+            enabled && clientAnimation && !highContrast;
+        internal bool MotionEnabled => CanAnimate(!Db.MotionDisabled,
+            IsTest ? TestTimeline : SystemParameters.ClientAreaAnimation,SystemParameters.HighContrast);
         internal bool SelectorMotion => (GlassArt.Active || GelPane.Active) && MotionEnabled;
         internal bool GlassMotion => GlassArt.Active && MotionEnabled;
 
         internal event Action ResetToolbar;
         internal void MotionPreferenceChanged()
         {
-            ResetToolbar?.Invoke();
             FitNavigation(false);
-            if(!MotionEnabled)Wheel.Stop();
+            if(!MotionEnabled){StopTransitions();Wheel.Stop();}
+            else ResetToolbar?.Invoke();
             if (!GlassMotion)
             {
                 EndFade();
                 notice.Stop();
                 PageSelection.Refresh();
                 if (views.TryGetValue(PageId.Stats, out var stats)) ((StatsView)stats).Summary.Refresh();
+                if (views.TryGetValue(PageId.Jobs, out var jobs)) ((JobsView)jobs).FilterRail.Refresh();
                 if (views.TryGetValue(PageId.Home, out var home))
                 {
                     var screen = ((HomeView)home).Surface;
+                    screen.Map.Layer?.Stop();
                     screen.Reveal.Stop();
                     screen.Slide.Stop();
                     screen.Zoom.Stop();
@@ -44,15 +48,24 @@ namespace SpaceManager
         }
 
         private readonly Arrival pageArrival=new Arrival(), notice=new Arrival();
-        internal void EndFade()=>pageArrival.Stop();
+        internal void EndFade()
+        {
+            pageArrival.Stop();
+            railArrival.Stop();
+            actionArrival.Stop();
+            titleArrival.Stop();
+        }
         internal void FadeView(UIElement target)
         {
             EndFade();
             if(!MotionEnabled || target==null)return;
-            bool drawer=target==Drawer, side=drawer && Drawer.HorizontalAlignment==HorizontalAlignment.Right;
-            // 页内更换只轻抬内容。侧栏沿它进入的方向移动，模态表单与底部提示独立响应。
-            pageArrival.Begin(target,side?18:0,side?0:drawer?12:7,drawer?211:166,
-                drawer?.65:.81,drawer && !side?SheetShadow:null);
+            if(target==Drawer)
+            {
+                bool side=Drawer.HorizontalAlignment==HorizontalAlignment.Right;
+                pageArrival.Begin(target,side?23:0,side?0:6,side?236:194,side?.73:.80,
+                    side?null:SheetShadow,side?1:.97);
+            }
+            else pageArrival.Begin(target,0,6,166,.84);
         }
     }
 
@@ -60,37 +73,52 @@ namespace SpaceManager
     {
         private ClockGroup timeline;
         private UIElement content,shadow;
+        private Transform transform;
         private TranslateTransform shift;
+        private Action completed;
         private double restingOpacity;
         private bool initialValue;
         internal bool Playing => timeline!=null;
+        internal Vector Offset=>shift==null?new Vector():new Vector(shift.X,shift.Y);
 
-        internal void Begin(UIElement target,double x,double y,int duration,double initial,UIElement mirror=null)
+        internal void Begin(UIElement target,double x,double y,int duration,double initial,UIElement mirror=null,double scale=1,
+            bool outgoing=false,Action done=null)
         {
             Stop();
             if(target.ReadLocalValue(UIElement.RenderTransformProperty)!=DependencyProperty.UnsetValue ||
                target.RenderTransform?.Value.IsIdentity==false)return;
+            completed=done;
             content=target;
             shadow=mirror;
             restingOpacity=content.Opacity;
             initialValue=content.ReadLocalValue(UIElement.OpacityProperty)==DependencyProperty.UnsetValue;
+            if(!initialValue)initial=1;
+            double alpha=outgoing?0:restingOpacity;
             if(initialValue)content.Opacity=initial*restingOpacity;
-            else initial=1; // 页面自带透明度或绑定时只平移，不覆盖已有属性来源。
-            shift=new TranslateTransform(x,y);
-            content.RenderTransform=shift;
+            shift=new TranslateTransform(outgoing?0:x,outgoing?0:y);
+            var zoom=scale==1?null:new ScaleTransform(scale,scale);
+            transform=zoom==null?(Transform)shift:new TransformGroup{Children={zoom,shift}};
+            content.RenderTransform=transform;
             content.IsVisibleChanged+=VisibilityChanged;
-            if(shadow!=null)shadow.RenderTransform=shift;
+            if(shadow!=null)shadow.RenderTransform=transform;
             var time=TimeSpan.FromMilliseconds(duration);
             DoubleAnimation Ease(double from,double to,double portion=1)=>new DoubleAnimation(
                 from,to,TimeSpan.FromMilliseconds(duration*portion)){
                     EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}};
             // 先写入场值，再让 WPF 从下一次合成开始计时。静止很久时上一次合成可能已经过去数秒。
-            var group=new ParallelTimeline{Duration=time,Children={Ease(initial*restingOpacity,restingOpacity,.76),Ease(x,0),Ease(y,0)}};
+            var group=new ParallelTimeline{Duration=time,Children={
+                Ease(initial*restingOpacity,alpha,outgoing?1:.76),Ease(shift.X,outgoing?x:0),Ease(shift.Y,outgoing?y:0)}};
+            if(zoom!=null)group.Children.Add(Ease(scale,1));
             var clock=timeline=group.CreateClock();
             clock.Completed+=(s,e)=>{if(clock==timeline)Stop();};
             content.ApplyAnimationClock(UIElement.OpacityProperty,(AnimationClock)clock.Children[0]);
             shift.ApplyAnimationClock(TranslateTransform.XProperty,(AnimationClock)clock.Children[1]);
             shift.ApplyAnimationClock(TranslateTransform.YProperty,(AnimationClock)clock.Children[2]);
+            if(zoom!=null)
+            {
+                zoom.ApplyAnimationClock(ScaleTransform.ScaleXProperty,(AnimationClock)clock.Children[3]);
+                zoom.ApplyAnimationClock(ScaleTransform.ScaleYProperty,(AnimationClock)clock.Children[3]);
+            }
         }
 
         private void VisibilityChanged(object sender,DependencyPropertyChangedEventArgs e)
@@ -106,11 +134,13 @@ namespace SpaceManager
             content.IsVisibleChanged-=VisibilityChanged;
             if(initialValue)content.ClearValue(UIElement.OpacityProperty);
             content.ApplyAnimationClock(UIElement.OpacityProperty,null);
-            if(content.RenderTransform==shift)content.ClearValue(UIElement.RenderTransformProperty);
-            if(shadow?.RenderTransform==shift)shadow.ClearValue(UIElement.RenderTransformProperty);
+            if(content.RenderTransform==transform)content.ClearValue(UIElement.RenderTransformProperty);
+            if(shadow?.RenderTransform==transform)shadow.ClearValue(UIElement.RenderTransformProperty);
             content=shadow=null;
-            shift=null;
+            shift=null;transform=null;
             prior.Controller?.Remove();
+            var callback=completed;completed=null;
+            callback?.Invoke();
         }
     }
 

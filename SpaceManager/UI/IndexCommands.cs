@@ -323,7 +323,12 @@ namespace SpaceManager
                 else if(completed.Any(v => v.CheckNote != "")) Toast("已发布可读范围，监听有缺口。请在扫描报告查看需要补充核对的卷。",true);
                 else Toast("已核对 "+string.Join("、",completed.Select(x=>x.Name))+"。"+(all?"不支持或离线的位置见扫描报告。":""));
             }
-            if(Current==PageId.Home)Home.Surface.UpdateStatus();
+            if(Current==PageId.Home)
+            {
+                Home.Surface.UpdateStatus();
+                if(request.Manual && published.Count>0 && failures.Count==0)
+                    ShowResults(Home.Surface.Map.freeInfo);
+            }
         }
     }
 }

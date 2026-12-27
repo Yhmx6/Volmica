@@ -51,7 +51,7 @@ namespace SpaceManager
             {
                 var r=new Rect(pad+i*(width+gap),pad,width,ActualHeight-2*pad);
                 var glass=CategoryGlass.For(kinds[i],Desk.Dark);
-                lenses[i].Draw(dc,r,Math.Min(18,r.Height*.21),scale,glass.Accent,r,Paper?.Lighting,true,crystal:glass,finish:Draft);
+                lenses[i].Draw(dc,r,Math.Min(18,r.Height*.21),scale,glass.Accent,r,Draft.Opaque?null:Paper?.Lighting,true,crystal:glass,finish:Draft);
                 double size=Math.Min(34,Math.Min(width*.46,r.Height*(label?.37:.53)));
                 CategoryMark.Draw(dc,kinds[i],new Point(r.X+width*.5,r.Y+r.Height*(label?.37:.5)),size,glass.Icon);
                 if(label)MapPaint.Write(dc,kinds[i],r.X,r.Y+r.Height*.73,r.Width,13.5,Desk.Ink,scale,MapPaint.Strong,TextAlignment.Center);
@@ -138,8 +138,8 @@ namespace SpaceManager
             }
             blur=Row("背景模糊",48,x=>f.Blur=x,()=>f.Blur,"");
             Row("磨砂强度",100,x=>f.FrostLevel=x,()=>f.FrostLevel).ToolTip="调节背景的柔化程度和玻璃表面的散射。";
-            Row("玻璃透明度",100,x=>f.Transparency=x,()=>f.Transparency).ToolTip="0% 是标准玻璃。向右拖动可透出更多背景，文字下方保留明暗保护。";
-            Row("色彩浓度",100,x=>f.Tint=x,()=>f.Tint).ToolTip="只调整玻璃的染色，图标保留原色。";
+            Row("方块不透明度",100,x=>f.OpacityPercent=x,()=>f.OpacityPercent).ToolTip="向右拖动可减少透出的壁纸。50% 是标准玻璃，100% 完全不透底。";
+            Row("色彩浓度",100,x=>f.TintPercent=x,()=>f.TintPercent).ToolTip="50% 是标准染色。两项都拉满时，分类显示实色，应用沿用图标主色。";
             Row("边缘高光",100,x=>f.Shine=x,()=>f.Shine).ToolTip="调整方块的银边和指针反光。调到 0% 可关闭。";
             void Switch(bool custom)
             {

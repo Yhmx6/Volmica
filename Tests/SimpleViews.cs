@@ -101,7 +101,12 @@ namespace SpaceManager.Tests
                     var controls=Descendants<Slider>(win.PaneContent).ToList();
                     Eq(controls.Count,5);
                     Eq(controls[1].Value,(double)original.FrostLevel);
+                    Eq(AutomationProperties.GetName(controls[2]),"方块不透明度");
+                    Eq(AutomationProperties.GetName(controls[3]),"色彩浓度");
                     controls[1].Value=44;
+                    controls[2].Value=controls[3].Value=100;
+                    var draft=Descendants<MapFinishSample>(win.PaneContent).Single().Draft;
+                    Require(draft.Opaque && draft.TintPercent==100 && draft!=original);
                     win.HideDrawer();Require(win.MapStyle==original);
                     win.SaveMapStyle(restored);
                     Require(win.Db.Get(MapFinish.Key)==Info.Json(restored));

@@ -6,7 +6,7 @@ namespace SpaceManager
     // 只用于总览的分类。玻璃色与系统统计色、应用图标取色分开，切换明暗不改原始颜色。
     internal sealed class CategoryGlass
     {
-        internal readonly Color Accent;
+        internal readonly Color Accent,SolidColor;
         internal readonly SolidColorBrush Icon;
         internal readonly DrawingGroup Mark;
         internal readonly bool Dark;
@@ -15,9 +15,10 @@ namespace SpaceManager
         internal readonly RadialGradientBrush Bloom;
         private readonly DrawingGroup light;
 
-        private CategoryGlass(string kind, Color accent, Color lit, Color center, Color depth, Color secondary, bool dark)
+        private CategoryGlass(string kind, Color accent, Color solid, Color lit, Color center, Color depth, Color secondary, bool dark)
         {
             Accent=accent;
+            SolidColor=solid;
             Color Mix(Color a,Color b,double amount,byte opacity=255)=>Glass.Blend(a,b,amount,opacity);
             SolidColorBrush Solid(Color c)
             {
@@ -81,29 +82,29 @@ namespace SpaceManager
             return image;
         }
 
-        // 透射色、入射面、主体、暗部、出光角。各色相独立标定，黄橙与青绿保留更深的文字背景。
+        // 每类分别指定浅色实色、深色实色、玻璃亮部、中间色、暗部和边角反光。
         private sealed class Pair
         {
             internal readonly CategoryGlass Night,Day;
-            internal Pair(string kind, string hue,string lit,string center,string depth,string secondary)
+            internal Pair(string kind, string day,string night,string lit,string center,string depth,string secondary)
             {
-                var color=MapPaint.Brush(hue).Color;
+                var color=MapPaint.Brush(day).Color;
                 var a=MapPaint.Brush(lit).Color;
                 var b=MapPaint.Brush(center).Color;
                 var c=MapPaint.Brush(depth).Color;
                 var edge=MapPaint.Brush(secondary).Color;
-                Night=new CategoryGlass(kind,color,a,b,c,edge,true);
-                Day=new CategoryGlass(kind,color,a,b,c,edge,false);
+                Night=new CategoryGlass(kind,color,MapPaint.Brush(night).Color,a,b,c,edge,true);
+                Day=new CategoryGlass(kind,color,color,a,b,c,edge,false);
             }
         }
-        private static readonly Pair Apps=new Pair(Kind.App,"#37B9FF","#246DAC","#123F73","#061C3B","#01C9ED");
-        private static readonly Pair SystemDisk=new Pair(Kind.System,"#96AFD0","#515D79","#273549","#111827","#7ECFFF");
-        private static readonly Pair Project=new Pair(Kind.Project,"#738AFF","#4A62CE","#293C88","#171F4E","#886AFF");
-        private static readonly Pair Game=new Pair(Kind.Game,"#A47AFF","#8957D1","#4A3186","#241747","#586BFF");
-        private static readonly Pair Video=new Pair(Kind.Media,"#FF9F4E","#CE592D","#943B22","#501A20","#FF745D");
-        private static readonly Pair Transfer=new Pair(Kind.Downloads,"#1ED0E6","#08758F","#084E67","#072838","#388DFF");
-        private static readonly Pair Backup=new Pair(Kind.Archive,"#39DDB3","#0E7D63","#085344","#082C2B","#67DB86");
-        private static readonly Pair Document=new Pair(Kind.Docs,"#E58BE9","#AB55AD","#72316D","#3B183D","#FF729B");
+        private static readonly Pair Apps=new Pair(Kind.App,"#45CFB3","#087567","#19AB9C","#126F68","#073931","#63D9B4");
+        private static readonly Pair SystemDisk=new Pair(Kind.System,"#A7B6C9","#4D5B75","#788AA3","#414E65","#1D2739","#96BBDD");
+        private static readonly Pair Project=new Pair(Kind.Project,"#78A7F6","#2B60AF","#538CDE","#294F95","#132E58","#71AAFF");
+        private static readonly Pair Game=new Pair(Kind.Game,"#BAA5FA","#654FB5","#9278DA","#503D90","#2C2158","#9980EE");
+        private static readonly Pair Video=new Pair(Kind.Media,"#FF947D","#B84442","#E96857","#993A3D","#571C2A","#FFB072");
+        private static readonly Pair Transfer=new Pair(Kind.Downloads,"#56C4E1","#106E8A","#228EAF","#175978","#0B3349","#55D7E0");
+        private static readonly Pair Backup=new Pair(Kind.Archive,"#F1B855","#91570C","#D59433","#825122","#482812","#F6C164");
+        private static readonly Pair Document=new Pair(Kind.Docs,"#F393BD","#A44876","#C65A8A","#853361","#4B2040","#EC80A0");
 
         internal static CategoryGlass For(string kind,bool dark)
         {

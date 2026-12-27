@@ -504,6 +504,8 @@ namespace SpaceManager
         }
         private ImageSource rim;
         private Brush surface,reflection,wash;
+        private SolidColorBrush tileFill;
+        internal Color Fill=>tileFill?.Color??Colors.Transparent;
         private (Rect area,GlassField field,CategoryGlass crystal) face;
         private (Color tint, bool dark, bool large, bool layered) washKey;
         private (Rect area, double radius, double scale, Color tint, bool night, GlassField field, CategoryGlass crystal) cache;
@@ -518,6 +520,8 @@ namespace SpaceManager
             double shine=(finish?.Shine??100)*.01;
             double side=Math.Min(r.Width,r.Height);
             bool optical=side>=36;
+            bool opaque=finish?.Opaque==true;
+            if(opaque)field=null;
             bool changed=face.field!=field || face.crystal!=crystal || !resizing && face.area!=area;
             bool filter=finish!=null && finish.Transparency!=0;
             bool fadeImage=filter && !finish.HasPicture;
@@ -530,7 +534,7 @@ namespace SpaceManager
                 if(fadeImage)dc.Pop();
             }
             else surface=null;
-            double protection=GuardFor(finish,dark,field!=null || projected);
+            double protection=opaque?0:GuardFor(finish,dark,field!=null || projected);
             if(protection>0)dc.DrawRoundedRectangle(finishLight.Guard.At(protection),null,r,radius,radius);
             if(filter)dc.PushOpacity(finish.Coating);
             if(optical && r.Left>=1.55 && r.Top>=1.55 && !pressed)
@@ -540,14 +544,14 @@ namespace SpaceManager
                 dc.DrawRoundedRectangle(null,finishLight.Contact,contact,radius,radius);
             }
             // 磨砂程度与染色分开。减少色彩浓度时，背景的柔光仍能透过。
-            if(optical && frost>0)
+            if(!opaque && optical && frost>0)
             {
                 var fog=finishLight.Scatter.At(frost*frost*(crystal!=null?.50:large?.58:.67));
                 dc.DrawRoundedRectangle(fog,null,r,radius,radius);
             }
-            bool dye=finish!=null && finish.Tint!=100;
+            bool dye=!opaque && finish!=null && finish.Tint!=100;
             if(dye)dc.PushOpacity(finish.Tint*.01);
-            if(crystal!=null)
+            if(!opaque && crystal!=null)
             {
                 // 分类使用独立的透射色，不叠加给工具条和中性方块准备的灰阶层。
                 dc.DrawRoundedRectangle(crystal.Body,null,r,radius,radius);
@@ -559,7 +563,7 @@ namespace SpaceManager
                     dc.DrawRoundedRectangle(reflection,null,r,radius,radius);
                 }
             }
-            else
+            else if(!opaque)
             {
                 var kind = (tint, dark, large, field != null);
                 if (wash == null || washKey != kind)
@@ -581,6 +585,17 @@ namespace SpaceManager
             }
             if(changed)face=(area,field,crystal);
             if(dye)dc.Pop();
+            if(finish!=null && (finish.Solid>0 || finish.Vibrance>0))
+            {
+                var fill=Frost.TileFill(crystal?.SolidColor??tint,dark,finish);
+                if(tileFill==null || tileFill.Color!=fill)
+                {
+                    tileFill=new SolidColorBrush(fill);
+                    tileFill.Freeze();
+                }
+                dc.DrawRoundedRectangle(tileFill,null,r,radius,radius);
+            }
+            else tileFill=null;
             if(optical)
             {
                 if(frost>0)dc.DrawRoundedRectangle(Grain.At(frost*frost*.32),null,r,radius,radius);
@@ -621,7 +636,7 @@ namespace SpaceManager
             }
             if(shine<1)dc.PushOpacity(shine);
             // 改变窗口大小时仅复用尺寸相近的折射图。矢量反光始终跟随真实外形。
-            if(rim!=null && (!resizing || cache.night==dark && cache.crystal==crystal &&
+            if(rim!=null && (!opaque || cache.field==null) && (!resizing || cache.night==dark && cache.crystal==crystal &&
                 r.Width>cache.area.Width*.80 && r.Width<cache.area.Width*1.25 &&
                 r.Height>cache.area.Height*.80 && r.Height<cache.area.Height*1.25))dc.DrawImage(rim,r);
             var silver=r;

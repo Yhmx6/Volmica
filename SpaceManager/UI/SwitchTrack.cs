@@ -30,11 +30,15 @@ namespace SpaceManager
             Height = 25;
             SetResourceReference(TintProperty, "SwitchOn");
             Unloaded += (s, e) => Settle();
+            IsVisibleChanged+=(s,e)=>{if(!IsVisible)Settle();};
         }
 
         private AnimationClock motion;
+        private MainWindow owner;
         internal void Settle()
         {
+            if(owner!=null)owner.ResetToolbar-=Settle;
+            owner=null;
             var previous=motion;
             motion=null;
             SetValue(PositionProperty,On==true ? 1d : 0d);
@@ -54,6 +58,7 @@ namespace SpaceManager
                 return;
             }
             // 第一帧合成之前也保持当前位置。中途反向时不先提交旧终点或新终点。
+            if(view.owner==null){view.owner=host;host.ResetToolbar+=view.Settle;}
             var previous=view.motion;
             view.SetValue(PositionProperty,from);
             var move = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(86+83*Math.Abs(to-from)))

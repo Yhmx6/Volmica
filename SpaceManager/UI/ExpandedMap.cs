@@ -179,7 +179,8 @@ namespace SpaceManager
             base.OnRender(dc);
             Projected=false;
             if(stopped || !GlassArt.Active || Window.GetWindow(this) is not MainWindow window ||
-                !window.Wallpaper.IsVisible || window.MapStyle.Transparency==100 && !window.MapStyle.HasPicture)return;
+                !window.Wallpaper.IsVisible || window.MapStyle.Opaque ||
+                window.MapStyle.Transparency==100 && !window.MapStyle.HasPicture)return;
             var canvas=Ui.Parent<DiskCanvas>(this);
             var paper=window.Wallpaper;
             var source=paper.GetLighting(canvas?.Resizing==true);

@@ -174,18 +174,31 @@ namespace SpaceManager
             }
             else if (logo != null && visualEntry == null && logo.Width > 0 && logo.Height > 0)
             {
-                double scale = Math.Min(size, 60) / Math.Max(logo.Width, logo.Height);
-                double width = logo.Width * scale, height = logo.Height * scale;
-                // 仅在单色标识与底色接近时，在图标下方给出渐消托光。原图保持原色与比例。
-                bool darkPaper=Appearance.Skin==SkinKind.Gilt ? Paper()%2==0 : Desk.Dark;
-                var backing=OriginalAppArt ? frost?.IconLight(darkPaper) : null;
-                if(backing==null && !Overview && !Tail && !SystemParameters.HighContrast)
-                    backing=IconContrast.Support(logo,darkPaper);
-                if(backing!=null)
+                double side=Math.Min(size,60);
+                // 图标与实色方块同色时，在原有图标范围内留一圈中性底，避免轮廓融入底色。
+                if(OriginalAppArt && iconPlate>0 && frost?.IconColor is Color tone)
                 {
-                    double reach=Math.Min(Math.Max(width,height)*.82,Math.Min(x,y));
-                    if(reach>0)dc.DrawEllipse(backing,null,new Point(x,y),reach,reach);
+                    double radius=side*.24;
+                    var plate=new Rect(x-side*.5,y-side*.5,side,side);
+                    dc.PushOpacity(iconPlate);
+                    dc.DrawRoundedRectangle(Frost.Luminance(tone)>.70?Brush("#172030"):Brushes.White,null,plate,radius,radius);
+                    dc.Pop();
+                    side*=1-.22*iconPlate;
                 }
+                else
+                {
+                    bool darkPaper=Appearance.Skin==SkinKind.Gilt ? Paper()%2==0 : Desk.Dark;
+                    var backing=OriginalAppArt ? frost?.IconLight(darkPaper) : null;
+                    if(backing==null && !Overview && !Tail && !SystemParameters.HighContrast)
+                        backing=IconContrast.Support(logo,darkPaper);
+                    if(backing!=null)
+                    {
+                        double reach=Math.Min(side*.82,Math.Min(x,y));
+                        if(reach>0)dc.DrawEllipse(backing,null,new Point(x,y),reach,reach);
+                    }
+                }
+                double scale=side/Math.Max(logo.Width,logo.Height);
+                double width=logo.Width*scale,height=logo.Height*scale;
                 dc.DrawImage(logo, new Rect(Math.Round((x - width * .5) * ppd) / ppd,
                     Math.Round((y - height * .5) * ppd) / ppd, width, height));
             }
@@ -248,7 +261,9 @@ namespace SpaceManager
                 if (Muted && !hover && !Linked) dc.Pop();
                 return;
             }
+            if(contact!=null)dc.PushTransform(contact.Scale);
             DrawStorage(dc,width,height,ppd,active);
+            if(contact!=null)dc.Pop();
             if (Muted && !hover && !Linked) dc.Pop();
         }
     }

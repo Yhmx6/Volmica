@@ -11,7 +11,8 @@ namespace SpaceManager
         internal static ImageSource Draw(SkinKind skin, bool dark,MapFinish wallpaper=null)
         {
             int slot = dark ? 1 : 0;
-            bool standard=wallpaper==null || wallpaper.Mode=="default" || SystemParameters.HighContrast;
+            bool standard=wallpaper==null || SystemParameters.HighContrast || wallpaper.Mode=="default" &&
+                (skin!=SkinKind.Glass || wallpaper.Transparency==0 && wallpaper.Tint==100 && wallpaper.Solid==0 && wallpaper.Vibrance==0);
             if (standard && cache[(int)skin, slot] is DrawingImage prior) return prior;
             var drawing = new DrawingGroup();
             using (var dc = drawing.Open())
@@ -44,9 +45,22 @@ namespace SpaceManager
                     double radius = System.Math.Min(5, r.Height * .2);
                     var rim = Gradient(63, (0, dark ? "#CCDAFBFF" : "#BA8AB9DE"),
                         (.42, dark ? "#4D6296BC" : "#536490BA"), (1, dark ? "#866FB8DE" : "#709DCAE4"));
-                    dc.DrawRoundedRectangle(surface.Body, null, r, radius, radius);
-                    dc.DrawRoundedRectangle(surface.Bloom, null, r, radius, radius);
-                    dc.DrawRoundedRectangle(surface.Reflection(region), new Pen(rim, .7), r, radius, radius);
+                    var finish=standard?null:wallpaper;
+                    double strength=finish==null?1:finish.Coating*finish.Tint*.01;
+                    if(finish?.Opaque!=true)
+                    {
+                        if(strength<1)dc.PushOpacity(strength);
+                        dc.DrawRoundedRectangle(surface.Body, null, r, radius, radius);
+                        dc.DrawRoundedRectangle(surface.Bloom, null, r, radius, radius);
+                        dc.DrawRoundedRectangle(surface.Reflection(region), null, r, radius, radius);
+                        if(strength<1)dc.Pop();
+                    }
+                    if(finish!=null && (finish.Solid>0 || finish.Vibrance>0))
+                    {
+                        var fill=new SolidColorBrush(Frost.TileFill(surface.SolidColor,dark,finish)){Opacity=finish.Coating};
+                        dc.DrawRoundedRectangle(fill,null,r,radius,radius);
+                    }
+                    dc.DrawRoundedRectangle(null, new Pen(rim, .7), r, radius, radius);
                     CategoryMark.Draw(dc, surface, center, size);
                 }
                 Tile(Kind.Game, new Rect(4, 16, 111, 43), 23);

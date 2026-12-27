@@ -124,6 +124,9 @@ namespace SpaceManager
         }
         private void RefreshArtwork(HashSet<string> owners)
         {
+            fresh.Remove(PageId.Home);
+            fresh.Remove(PageId.Apps);
+            fresh.Remove(PageId.Stats);
             if(Current==PageId.Apps)
                 foreach(AppRow row in Home.Rows.Items)
                 {

@@ -51,7 +51,7 @@ namespace SpaceManager
             {
                 if(backing!=null){backing=null;InvalidateVisual();}
                 tiles.Clear();
-                if(Window.GetWindow(map) is MainWindow owner && owner.Wallpaper.IsVisible)
+                if(Window.GetWindow(map) is MainWindow owner && owner.Wallpaper.IsVisible && !owner.MapStyle.Opaque)
                 {
                     var point=TranslatePoint(origin,owner.Wallpaper);
                     field=owner.Wallpaper.GetLighting(map.Resizing)?.At(point,field);

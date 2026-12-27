@@ -328,6 +328,8 @@ namespace SpaceManager
 
     internal sealed partial class Store
     {
+        private int jobVersion;
+        internal int JobVersion=>System.Threading.Volatile.Read(ref jobVersion);
         public void SaveJob(WorkPlan job)
         {
             job.Updated = DateTime.UtcNow.Ticks;
@@ -349,6 +351,7 @@ namespace SpaceManager
                 Execute("INSERT INTO jobs(id,stamp,state,doc) VALUES ($0,$1,$2,$3) ON CONFLICT(id) DO UPDATE SET state=$2,doc=$3", tx, job.Id, job.Started, meta, body);
                 Execute("DELETE FROM jobparts WHERE job=$0", tx, job.Id);
             });
+            System.Threading.Interlocked.Increment(ref jobVersion);
         }
         public void SaveStep(WorkPlan job, PlanItem item)
         {
@@ -362,12 +365,13 @@ namespace SpaceManager
 UNION SELECT job FROM jobparts",r=>ids.Add(r.GetString(0)));
             return ids;
         }
-        public List<JobHeader> Jobs(int limit = 250)
+        internal List<string> JobStates(int limit)
         {
-            var list = new List<JobHeader>();
-            Query("SELECT state FROM jobs ORDER BY stamp DESC LIMIT $0", r => list.Add(Info.Read<JobHeader>(r.GetString(0))), limit);
+            var list=new List<string>();
+            Query("SELECT state FROM jobs ORDER BY stamp DESC LIMIT $0",r=>list.Add(r.GetString(0)),limit);
             return list;
         }
+        public List<JobHeader> Jobs(int limit = 250)=>JobStates(limit).ConvertAll(s=>Info.Read<JobHeader>(s));
         public WorkPlan Job(string id)
         {
             lock (gate)

@@ -78,6 +78,7 @@
  <Border Name="Frame" BorderBrush="{DynamicResource Edge_C3D2E1}" BorderThickness="1" Background="{DynamicResource Base}">
  <Grid>
   <local:MapBackdrop x:Name="Wallpaper" Visibility="Collapsed"/>
+  <Grid x:Name="PriorPaper" IsHitTestVisible="False" Visibility="Collapsed"/>
   <Grid>
    <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid Panel.ZIndex="1">
@@ -87,9 +88,11 @@
      </Style.Triggers></Style></Grid.Style>
      <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
      <Grid x:Name="NavigationSlot" HorizontalAlignment="Left" VerticalAlignment="Center">
+      <Grid x:Name="LocationLayer" IsHitTestVisible="False">
       <TextBlock x:Name="PageLocation" FontFamily="{DynamicResource HeadingFont}" FontWeight="SemiBold"
                  Foreground="{DynamicResource Ink}" FontSize="15" HorizontalAlignment="Left" VerticalAlignment="Center"
                  IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+      </Grid>
       <Border Width="{Binding ActualWidth,ElementName=NavigationIsland}" Height="{Binding ActualHeight,ElementName=NavigationIsland}"
               HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" CornerRadius="{DynamicResource BarRadius}"
               Background="{DynamicResource IslandShadow}" Margin="0,4,0,-4"/>
@@ -123,13 +126,16 @@
      </StackPanel>
      </local:GlassTray>
      </Grid>
+     <Border x:Name="PagePending" IsHitTestVisible="False" Height="2" Background="{DynamicResource Accent}"
+             CornerRadius="1" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="4,0,0,2"
+             Width="{Binding ActualWidth,ElementName=NavigationIsland}" Visibility="Collapsed"/>
      <Grid Grid.Column="1" x:Name="PageBar" Margin="5,0" ClipToBounds="True"/>
      <local:GlassTray x:Name="ActionsTray" Grid.Column="2" shell:WindowChrome.IsHitTestVisibleInChrome="True" Style="{StaticResource RailGroup}" Visibility="Collapsed">
       <StackPanel x:Name="PageActions" Orientation="Horizontal" VerticalAlignment="Center"/>
      </local:GlassTray>
     </Grid>
    </Grid>
-   <ContentControl Grid.Row="1" Name="ContentArea" Margin="29,10,29,20" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
+   <local:PageDeck Grid.Row="1" x:Name="ContentArea" Margin="29,10,29,20" Focusable="False"/>
    <local:GlassTray Grid.Row="2" x:Name="ProgressArea" Style="{StaticResource RailGroup}" Padding="0" Margin="13,0,13,9" Visibility="Collapsed">
     <Grid Margin="14,3,5,3" MinHeight="32">
      <Grid.ColumnDefinitions>
@@ -156,14 +162,17 @@
      <Button x:Name="Maxi" Content="&#xE922;" Click="MaximizeClick" Height="52" Style="{StaticResource WindowButton}" ToolTip="最大化" AutomationProperties.Name="最大化"/>
      <Button x:Name="Quit" Tag="Close" Content="&#xE8BB;" Click="CloseClick" Height="52" Style="{StaticResource WindowButton}" ToolTip="关闭" AutomationProperties.Name="关闭"/>
     </StackPanel>
+  <Canvas x:Name="Departure" Margin="0,52,0,0" IsHitTestVisible="False" ClipToBounds="True" Visibility="Collapsed">
+   <Image x:Name="PriorPanel" IsHitTestVisible="False" Stretch="Fill"/>
+  </Canvas>
   <Grid x:Name="Shade" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,52,0,0" KeyboardNavigation.TabNavigation="Cycle" FocusManager.IsFocusScope="True">
    <Border Background="{DynamicResource ModalWash}" MouseLeftButtonDown="CloseShade"/>
-   <Border x:Name="SheetShadow" IsHitTestVisible="False" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
+   <Border x:Name="SheetShadow" RenderTransformOrigin=".5,.5" IsHitTestVisible="False" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
            Width="{Binding ActualWidth,ElementName=Drawer}" Height="{Binding ActualHeight,ElementName=Drawer}"
            Margin="16,10,16,18" Background="{DynamicResource ModalShadow}" CornerRadius="{Binding CornerRadius,ElementName=Drawer}">
     <Border.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="7" Color="{DynamicResource ShadowColor}" Opacity="0.27"/></Border.Effect>
    </Border>
-   <local:GlassSheet x:Name="Drawer" Width="440" HorizontalAlignment="Right" Background="{DynamicResource DialogSurface}" BorderBrush="{DynamicResource PanelEdge}" BorderThickness="1,0,0,0">
+   <local:GlassSheet x:Name="Drawer" RenderTransformOrigin=".5,.5" Width="440" HorizontalAlignment="Right" Background="{DynamicResource DialogSurface}" BorderBrush="{DynamicResource PanelEdge}" BorderThickness="1,0,0,0">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Border BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1" Padding="21,12,15,12">

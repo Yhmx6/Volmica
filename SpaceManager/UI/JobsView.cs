@@ -4,6 +4,7 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Threading.Tasks;
 
 namespace SpaceManager
 {
@@ -27,7 +28,7 @@ namespace SpaceManager
                 FilterRail.Select(Status.SelectedItem as TabItem);
                 if (!resetting) Fill();
             };
-            Find.TextChanged += (s, e) => { if (!resetting) Fill(); };
+            Find.TextChanged += (s, e) => { if (!resetting) { Fill();host.ShowResults(Rows); } };
             FilterRail.Select(Status.SelectedItem as TabItem);
             Fit();
         }
@@ -38,10 +39,39 @@ namespace SpaceManager
             Find.Focus();
             Find.SelectAll();
         }
-        public void Reload()
+        private int version=-1,request;
+        internal void Suspend()=>request++;
+        internal bool UpToDate=>version==host.Db.JobVersion;
+        public async void Reload()
         {
-            records = host.Db.Jobs(500);
-            Fill();
+            int ticket=++request;
+            int readVersion=host.Db.JobVersion;
+            try
+            {
+                // 查询限定 500 条。只把已复制的字符串交给后台解析，连接和控件均留在调用线程。
+                var states=host.Db.JobStates(500);
+                List<JobHeader> Parse()=>states.ConvertAll(s=>Info.Read<JobHeader>(s));
+                List<JobHeader> next;
+                if(states.Count<48)next=Parse();
+                else
+                {
+                    Count.Text="正在读取…";
+                    version=-1;
+                    next=await Task.Run(Parse);
+                    if(ticket!=request || host.Current!=PageId.Jobs)return;
+                    if(readVersion!=host.Db.JobVersion){Reload();return;}
+                }
+                records=next;
+                version=readVersion;
+                Publish(true);
+            }
+            catch(Exception error) when(error is not OutOfMemoryException)
+            {
+                if(ticket!=request || host.Current!=PageId.Jobs)return;
+                version=-1;
+                Count.Text="读取失败";
+                host.Alert("未能更新操作记录",error);
+            }
         }
         private void ClearClick(object sender, RoutedEventArgs args)
         {
@@ -85,8 +115,10 @@ namespace SpaceManager
                 host.JobDetail(job);
             });
         }
-        private void Fill()
+        private void Fill()=>Publish(false);
+        private void Publish(bool preserve)
         {
+            string selected=preserve?(Rows.SelectedItem as JobLine)?.Id:null;
             string query = Find.Text.Trim();
             int filter = Status.SelectedIndex;
             var lines = new List<JobLine>();
@@ -101,7 +133,8 @@ namespace SpaceManager
                 lines.Add(line);
             }
             Rows.ItemsSource = lines;
-            Ui.FindChild<ScrollViewer>(Rows)?.ScrollToTop();
+            if(selected!=null)Rows.SelectedItem=lines.FirstOrDefault(x=>x.Id==selected);
+            if(!preserve)Ui.FindChild<ScrollViewer>(Rows)?.ScrollToTop();
             Placeholder.Visibility = Ui.Show(Find.Text.Length == 0);
             Clear.Visibility = Ui.Show(Find.Text.Length > 0);
             Surface.Visibility = Ui.Show(lines.Count != 0);

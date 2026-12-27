@@ -28,12 +28,13 @@ namespace SpaceManager
             var updated=Privacy.Update(Db,Data,item,remove);
             if(updated==Privacy)return;
             Privacy=updated;
+            InvalidatePages();
             // 数据及扫描结果完整保留。停止可能显示旧图像的转场，再重建当前视图。
-            EndFade();
+            StopTransitions();
             if(views.TryGetValue(PageId.Home,out var map))
                 ((HomeView)map).Surface.PrivacyChanged();
             if(views.TryGetValue(PageId.Files,out var files))((FilesView)files).PrivacyChanged();
-            if(Current is PageId.Home or PageId.Apps or PageId.Settings)Reload();
+            Reload();
             if(remove)ShowPrivateSpace();
             Toast(remove?"已恢复显示":"已隐藏，可在“设置”里的“隐私空间”移出。");
         }

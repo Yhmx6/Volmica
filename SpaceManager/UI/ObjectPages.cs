@@ -66,7 +66,7 @@ namespace SpaceManager
             Map.Automatic=true;
             Map.ExpandedLayout=fitAll;
             Map.FitAll=fitAll;
-            bool effects=motion && !fitAll && !GlassArt.Active && !Host.IsTest && !Host.Db.Flag("disableMotion") && SystemParameters.ClientAreaAnimation;
+            bool effects=motion && !fitAll && !GlassArt.Active && !Host.IsTest && Host.MotionEnabled;
             void Ready(bool ready=true)
             {
                 waitingForPage=!ready;
