@@ -1,3 +1,11 @@
+# Volmica · 1.2.0-ui.preview.23
+
+2026-12-28 · Windows 10 / 11 x64 通用预发布
+
+- 便携版与安装版共用同一个主程序。保留 Win10 22H2 下限、现有资料库和安装身份。Win11 分支加入系统圆角、明暗边框及自绘最大化按钮的贴靠适配。
+- 在 Win10 22H2 x64 上通过 58 项无窗口检查与 9 组隔离模拟。程序未签名，Windows 11 和安装流程待实测。
+- [预览 23 下载与校验](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.23) · [验证范围](Docs/验证范围.md) · [使用指南](Docs/使用指南.md)
+
 # Volmica · 1.2.0-ui.preview.22
 
 2026-12-27 · Windows x64 便携预发布

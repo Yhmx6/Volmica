@@ -19,7 +19,9 @@
 >
 > [源码公开，限非商业使用](LICENSE.txt)　·　PolyForm Noncommercial 1.0.0
 
-[**下载 Volmica 预览 22 · 便携版**](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.22/Volmica-1.2.0-ui.preview.22-win10-x64-portable.zip)　·　[**13 秒动效与切页对照**](https://yhmx6.github.io/Volmica/motion.html)　·　[**观看 84 秒功能演示**](https://yhmx6.github.io/Volmica/)　·　[原版 34 秒](https://yhmx6.github.io/Volmica/#short)　·　[实拍图册](https://yhmx6.github.io/Volmica/#overview)　·　[性能对照](https://yhmx6.github.io/Volmica/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
+**预览 23 · Windows 10 / 11 x64**　[便携版 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.23/Volmica-1.2.0-ui.preview.23-win-x64-portable.zip)　·　[安装包 EXE](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.23/Volmica-1.2.0-ui.preview.23-win-x64-setup.exe)　·　[校验文件](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.23/SHA256SUMS.txt)　·　[版本说明](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.23)
+
+[**13 秒动效与切页对照**](https://yhmx6.github.io/Volmica/motion.html)　·　[**观看 84 秒功能演示**](https://yhmx6.github.io/Volmica/)　·　[原版 34 秒](https://yhmx6.github.io/Volmica/#short)　·　[实拍图册](https://yhmx6.github.io/Volmica/#overview)　·　[性能对照](https://yhmx6.github.io/Volmica/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
 
 [![浅色玻璃主题下的全部磁盘总览](Docs/images/p18-overview.webp)](https://yhmx6.github.io/Volmica/#overview)
 
@@ -50,11 +52,13 @@
 
 大目录新增文件时的累计 CPU 时间增加了 8.3%，刚建库后首次读取摘要与小快照首次保存也有额外开销。[逐轮读数](https://yhmx6.github.io/Volmica/性能对照.html)　·　[方法与边界](Docs/扫描性能与回归验证.md)
 
-### 使用 Volmica 预览 22
+### 使用 Volmica 预览 23
 
 从预览 21 起，主程序更名为 `Volmica.exe`。原有的资料库路径、索引身份和单实例机制保持兼容。演示视频与性能数据沿用更名前的版本。
 
-1. Windows 10 22H2 x64，.NET Framework 4.8。下载[未签名的便携预览版](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.22)，完整解压到新的可写目录，保留 `portable.mode`。
+预览 23 面向 Windows 10 22H2 和 Windows 11，共用一份 x64 程序。Windows 11 分支增加系统圆角、明暗边框和最大化按钮贴靠适配。Windows 11 仍待实测。安装包仅完成编译和打包检查，尚未实测安装、升级或卸载。建议先试便携版。
+
+1. 下载[便携版](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.23/Volmica-1.2.0-ui.preview.23-win-x64-portable.zip)，核对 [SHA-256](https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.23/SHA256SUMS.txt)，完整解压到新的可写目录，保留 `portable.mode`。
 2. 从托盘退出旧版，运行 `Volmica.exe`。便携版在程序旁的 `Data` 保存数据。请保留原目录及数据备份。
 3. 选择本机 NTFS 磁盘后开始扫描。F5 更新，F1 打开离线使用说明。点左上角「…」进入个性化和设置。
 4. 右击具体项目可移入隐私空间，仅在当前资料库中隐藏。原文件仍在原位，未加密。可在设置中移出。
