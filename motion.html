@@ -1,6 +1,6 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>预览 20 · 切页与动效 · Windows 空间管理器</title>
+<title>预览 20 · 切页与动效 · Volmica</title>
 <style>
 :root{--bg:#f6f8fa;--ink:#102136;--soft:#506075;--rule:#d6dfe6;--tone:#006865;--old:#91a9c4;--pad:clamp(16px,5vw,60px);color-scheme:light dark}
 @media(prefers-color-scheme:dark){:root{--bg:#101720;--ink:#edf5ff;--soft:#b6c5d8;--rule:#37485a;--tone:#57ded1;--old:#7993ba}}
@@ -11,7 +11,7 @@ nav{display:flex;flex-wrap:wrap;gap:7px;margin:18px 0 6px}button{cursor:pointer;
 table{width:100%;text-align:right;border-collapse:collapse;margin:14px 0;font-size:15px}td,th{border-bottom:1px solid var(--rule);padding:10px 5px}th{text-align:left;font-weight:500}thead td{font-size:13px;color:var(--soft)}.bars td:nth-child(2){width:54%}i{height:7px;display:block;background:var(--old);border-radius:9px;margin:4px 0}i+i{background:var(--tone)}.stats{display:grid;grid-template-columns:repeat(3,1fr);margin:22px 0 26px;gap:16px}.stats span{font-size:14px;color:var(--soft)}strong{display:block;font-size:clamp(19px,3.6vw,38px);font-weight:600;line-height:1.35;color:var(--ink)}footer{display:flex;gap:18px;flex-wrap:wrap}
 @media(max-width:620px){.stats{grid-template-columns:1fr;gap:8px}.stats span{display:flex;justify-content:space-between;align-items:center}.bars td:nth-child(2){width:30%}td,th,thead td{font-size:12px;padding:9px 3px}h2{font-size:21px}body{font-size:15px}}
 </style></head>
-<body><header><b>Windows 空间管理器</b><span>预览 20　/　WPF · x64</span></header>
+<body><header><b>Volmica</b><span>预览 20 实测　/　WPF · x64</span></header>
 <h1>切回原页，接着刚才的位置看</h1>
 <p>同一组模拟数据，连续走过 8 个工作区。预览 20 复用已访问页的控件和列表，文件页在重新核对目录时保留已有内容。下列计时取自隔离窗口站内的 WPF 回调。</p>
 <div class="stats"><span>返回页首帧中位数 · 毫秒<strong>29.43 → 2.57</strong></span><span>返回页第 95 百分位 · 毫秒<strong>59.69 → 6.45</strong></span><span>90 次导航反馈 ≤ 50 毫秒<strong>63 → 90 次</strong></span></div>
@@ -29,5 +29,5 @@ table{width:100%;text-align:right;border-collapse:collapse;margin:14px 0;font-si
 <p>预览 20 共保留 7 棵页面控件树，总览和应用共用一棵。第 50 次到第 500 次，托管堆变化 +47.0 KiB。短时测试无法排除长期泄漏。</p></section>
 <section><h2>切换磁盘的节奏</h2><p>6 次往返计时中，预览 19 的中位数为 557.8 毫秒，预览 20 为 389.3 毫秒。新版的 350 毫秒时间线包括最后的轻微回弹。实际观察到的结束时间还受布局、回调间隔和检测轮询影响。</p><p>首次展开应用分类仍有等待，首个绘制回调在 144.3 毫秒，后两次分别在 44.1 和 41.1 毫秒。展开动画本身设为 304 毫秒。</p></section><section><h2>怎样理解这些数字</h2><p>1200 × 720 DIP，浅色玻璃，3 块模拟磁盘，49 项登记，48 条模拟历史。初始总览和示例图标均已载入。文件页只访问全新测试库目录。首帧采用 CompositionTarget.Rendering 回调，不包含输入设备、桌面合成和显示器扫描输出的延迟。每版一轮，单次差值受系统负载影响。</p>
 <p>在“设置”中关闭“界面动效”即可跳过转场。系统减少动画与高对比度的组合通过逻辑测试，未改动本机系统设置。</p></section>
-<footer><a href="https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0-ui.preview.20">下载预览 20</a><a href="./">功能演示</a><a href="page-switches.csv">逐次计时</a><a href="page-memory.csv">内存采样</a><a href="motion.mp4">打开视频</a><a href="https://github.com/Yhmx6/windows-space-manager/blob/v1.2.0-ui.preview.20/Docs/使用指南.md">使用指南</a></footer>
+<footer><a href="https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.21">下载 Volmica 预览 21</a><a href="./">功能演示</a><a href="page-switches.csv">逐次计时</a><a href="page-memory.csv">内存采样</a><a href="motion.mp4">打开视频</a><a href="https://github.com/Yhmx6/Volmica/blob/v1.2.0-ui.preview.21/Docs/使用指南.md">使用指南</a></footer>
 <script>const video=document.querySelector('video');document.querySelectorAll('button[data-t]').forEach(b=>b.onclick=()=>{video.currentTime=Number(b.dataset.t);video.play().catch(()=>{});});</script></body></html>
