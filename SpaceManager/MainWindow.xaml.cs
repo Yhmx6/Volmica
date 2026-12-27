@@ -104,8 +104,9 @@ namespace SpaceManager
             Background=Desk.Paper;
             nav = new[] { HomeNav, FilesNav, StatsNav, AppsShortcut, JobsNav, SetNav, CollectionsNav, PersonalNav };
             var max = SystemParameters.WorkArea;
-            MinWidth = Math.Min(840, Math.Max(620, max.Width - 14));
-            MinHeight = Math.Min(545, Math.Max(410, max.Height - 14));
+            var minimum = DesktopWindows.Minimum(max.Size, DesktopWindows.ModernFrame);
+            MinWidth = minimum.Width;
+            MinHeight = minimum.Height;
             Width = Math.Max(MinWidth, Math.Min(1320, max.Width * .92));
             Height = Math.Max(MinHeight, Math.Min(854, max.Height * .92));
             toastTimer.Tick += (s, e) => HideToast();
@@ -124,11 +125,23 @@ namespace SpaceManager
                 Icons.SetScale(e.NewDpi.PixelsPerDip);
                 if(initialized)RefreshArtwork(null);
             };
+            ConfigureDesktopFrame();
+            if (DesktopWindows.ModernFrame)
+            {
+                Maxi.PreviewMouseMove += CaptionMove;
+                Maxi.PreviewMouseLeftButtonUp += CaptionRelease;
+                Maxi.LostMouseCapture += (_, _) => CancelCaptionPress();
+            }
             source?.AddHook(Notifications);
             Icons.Invalidated+=OnArtworkInvalidated;
         }
         private IntPtr Notifications(IntPtr hwnd, int message, IntPtr w, IntPtr l, ref bool handled)
         {
+            if (DesktopWindows.ModernFrame && !shuttingDown)
+            {
+                var result = CaptionMessage(hwnd, message, w, l, ref handled);
+                if (handled) return result;
+            }
             if (message == 0x0024 && l != IntPtr.Zero) // WM_GETMINMAXINFO
                 WorkArea.SetMaximum(hwnd,l);
             if (message is 0x001A or 0x007E or 0x02E0 or 0x0047) // 工作区、显示器、DPI 或窗口位置
@@ -556,6 +569,7 @@ namespace SpaceManager
             PreparePaper();
             InvalidatePages();
             Appearance.Apply(skin, dark);
+            RefreshFrameColor();
             RefreshBackdrop(false);
             StyleNavigation();
             Background = Desk.Paper;
@@ -849,6 +863,7 @@ namespace SpaceManager
             }
             CancelQuestion();StopSpaceTool();StopSheet();CloseBoard(false);
             shuttingDown = true;
+            CancelCaptionPress();
             Icons.Invalidated-=OnArtworkInvalidated;
             checkingCapacity?.Cancel();
 

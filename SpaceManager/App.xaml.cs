@@ -16,9 +16,9 @@ namespace SpaceManager
         protected override void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
-            if (Environment.OSVersion.Version.Major < 10 || Environment.OSVersion.Version.Build < 19045 || !Environment.Is64BitProcess)
+            if (!DesktopWindows.CanStart(DesktopWindows.Current, Environment.Is64BitProcess))
             {
-                MessageBox.Show("此版本面向 Windows 10 22H2（19045）及以上的 64 位系统。", Info.Title, MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("请使用 Windows 10 22H2（19045）或 Windows 11 的 x64 环境。", Info.Title, MessageBoxButton.OK, MessageBoxImage.Information);
                 Shutdown(2);
                 return;
             }

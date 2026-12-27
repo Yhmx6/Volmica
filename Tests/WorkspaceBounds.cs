@@ -19,27 +19,71 @@ namespace SpaceManager.Tests
         [DllImport("dwmapi.dll")]
         private static extern int DwmGetWindowAttribute(IntPtr hwnd, int attr, out TestRect rect, int size);
 
+        private static void DesktopChecks()
+        {
+            Case("OS01 • 系统下限、64 位与共用版本号", () =>
+            {
+                Require(!DesktopWindows.CanStart(new Version(6, 3, 9600), true));
+                Require(!DesktopWindows.CanStart(new Version(10, 0, 19044), true));
+                foreach (int build in new[] { 19045, 21999, 22000, 22631, 26100, 26200 })
+                {
+                    var version = new Version(10, 0, build);
+                    Require(DesktopWindows.CanStart(version, true));
+                    Require(!DesktopWindows.CanStart(version, false));
+                    Eq(DesktopWindows.HasModernFrame(version), build >= 22000);
+                }
+                Require(!DesktopWindows.TryFrame(IntPtr.Zero, true, true));
+            });
+            Case("OS02 • Win10 窗口尺寸不变，Win11 可用紧凑布局", () =>
+            {
+                Eq(DesktopWindows.Minimum(new Size(1920, 1040), false), new Size(840, 545));
+                Eq(DesktopWindows.Minimum(new Size(1366, 720), true), new Size(620, 455));
+                Eq(DesktopWindows.Minimum(new Size(820, 460), false), new Size(806, 446));
+                Eq(DesktopWindows.Minimum(new Size(820, 460), true), new Size(620, 446));
+            });
+            Case("OS03 • 副屏上的负坐标按有符号值拆解", () =>
+            {
+                Eq(DesktopWindows.Coordinates(new IntPtr(unchecked((int)0xffb0f880))), new Point(-1920, -80));
+                Eq(DesktopWindows.Coordinates(new IntPtr(0x0020ffff)), new Point(-1, 32));
+                Eq(DesktopWindows.Coordinates(new IntPtr(0x01800100)), new Point(256, 384));
+            });
+            Case("OS04 • 窄窗与普通窗口的最大化按钮不抢相邻区域", () =>
+            {
+                foreach (int width in new[] { 35, 46 })
+                {
+                    var button = new Size(width, 52);
+                    Require(DesktopWindows.InButton(new Point(0, 0), button));
+                    Require(DesktopWindows.InButton(new Point(width - .1, 51.9), button));
+                    foreach (var point in new[] { new Point(-.1, 0), new Point(width, 0), new Point(1, -1), new Point(0, 52) })
+                        Require(!DesktopWindows.InButton(point, button));
+                }
+            });
+        }
+        private static void WorkAreaChecks()
+        {
+            Case("WA00 • 负坐标与四边任务栏、自动隐藏及已预留边界",()=>
+            {
+                var r=new WorkArea.Box{Left=-1920,Top=-80,Right=0,Bottom=1000};
+                var margin=new WorkArea.Box{Left=-1875,Top=-40,Right=-41,Bottom=940};
+                Eq(WorkArea.Fit(r,margin,_=>true),margin);
+                foreach(uint side in new uint[]{0,1,2,3})
+                {
+                    var a=WorkArea.Fit(r,r,i=>i==side);
+                    Eq(a.Width,r.Width-(side%2==0?2:0));Eq(a.Height,r.Height-(side%2==1?2:0));
+                    Eq(a.Left,r.Left+(side==0?2:0));Eq(a.Top,r.Top+(side==1?2:0));
+                }
+            });
+        }
         // 只操作测试进程的窗口，保持后台，不发送桌面键鼠输入。
         private static void WorkspaceBounds()
         {
+            WorkAreaChecks();
             var app=IsolatedApp();
             var db=new Store(Dir("工作区边界"));
             var seed=ReferenceData();AttachPreviewIcons(seed);db.SaveSnapshot(seed);
             var w=QAWindow(db);
             try
             {
-                Case("WA00 • 负坐标与四边任务栏、自动隐藏及已预留边界",()=>
-                {
-                    var r=new WorkArea.Box{Left=-1920,Top=-80,Right=0,Bottom=1000};
-                    var margin=new WorkArea.Box{Left=-1875,Top=-40,Right=-41,Bottom=940};
-                    Eq(WorkArea.Fit(r,margin,_=>true),margin);
-                    foreach(uint side in new uint[]{0,1,2,3})
-                    {
-                        var a=WorkArea.Fit(r,r,i=>i==side);
-                        Eq(a.Width,r.Width-(side%2==0?2:0));Eq(a.Height,r.Height-(side%2==1?2:0));
-                        Eq(a.Left,r.Left+(side==0?2:0));Eq(a.Top,r.Top+(side==1?2:0));
-                    }
-                });
                 var hwnd=new WindowInteropHelper(w).Handle;
                 foreach(var display in Forms.Screen.AllScreens)
                 {

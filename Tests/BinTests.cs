@@ -26,7 +26,7 @@ namespace SpaceManager.Tests
             }
             finally { Marshal.ReleaseComObject(parent); Marshal.ReleaseComObject(op); }
         }
-        private static void BinTests()
+        private static void RecycleDecisionChecks()
         {
             Case("T33 • 禁止永久删除与中止回调", () =>
             {
@@ -41,6 +41,10 @@ namespace SpaceManager.Tests
                 a.Received = true;
                 Require(!SystemBin.Decide(unchecked((int)0x80004005), false, a).Confirmed);
             });
+        }
+        private static void BinTests()
+        {
+            RecycleDecisionChecks();
             Case("T32 • 系统 Shell 回收并恢复独立样本", () =>
             {
                 string dir = Dir("回收恢复");

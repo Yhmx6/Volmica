@@ -7,7 +7,12 @@ Unicode true
 
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\YHMX.SpaceManager"
 !define APP "Volmica"
-!define VERSION "1.2.0"
+!ifndef VERSION
+ !define VERSION "1.2.0"
+!endif
+!ifndef PAYLOAD
+ !define PAYLOAD "dist\volmica-payload"
+!endif
 !define ICON "SpaceManager\Assets\App.ico"
 !ifndef OUTPUT_EXE
  !define OUTPUT_EXE "dist\Volmica-安装.exe"
@@ -23,7 +28,7 @@ SetCompressor /SOLID zlib
 SetOverwrite on
 ShowInstDetails show
 ShowUninstDetails show
-BrandingText "YHMX  /  Windows 10 x64"
+BrandingText "YHMX  /  Windows 10 + 11 x64"
 VIProductVersion "1.2.0.0"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP}"
 VIAddVersionKey /LANG=2052 "CompanyName" "YHMX"
@@ -64,7 +69,7 @@ Function .onInit
  ReadRegStr $0 HKLM "SOFTWARE\Microsoft\Windows NT\CurrentVersion" "CurrentBuildNumber"
  IntCmp $0 19045 winOK tooOld winOK
  tooOld:
-  MessageBox MB_OK|MB_ICONSTOP "此版本面向 Windows 10 22H2（系统版本 19045）及以上。" /SD IDOK
+  MessageBox MB_OK|MB_ICONSTOP "请使用 Windows 10 22H2（19045）或 Windows 11 的 x64 环境。" /SD IDOK
   SetErrorLevel 2
   Abort
  winOK:
@@ -133,13 +138,13 @@ Section "安装"
  !insertmacro NotRunning "程序仍在运行或目录不可写。请从托盘彻底退出后重试。"
  ClearErrors
  SetOutPath "$INSTDIR"
- File "dist\volmica-payload\Volmica.exe"
- File "dist\volmica-payload\Volmica.exe.config"
- File "dist\volmica-payload\*.dll"
- File "dist\volmica-payload\使用说明.html"
- File "dist\volmica-payload\LICENSE.txt"
+ File "${PAYLOAD}\Volmica.exe"
+ File "${PAYLOAD}\Volmica.exe.config"
+ File "${PAYLOAD}\*.dll"
+ File "${PAYLOAD}\使用说明.html"
+ File "${PAYLOAD}\LICENSE.txt"
  SetOutPath "$INSTDIR\ThirdParty"
- File "dist\volmica-payload\ThirdParty\*.txt"
+ File "${PAYLOAD}\ThirdParty\*.txt"
  SetOutPath "$INSTDIR"
  WriteUninstaller "$INSTDIR\卸载Volmica.exe"
  IfErrors writeFailed

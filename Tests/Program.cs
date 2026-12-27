@@ -34,6 +34,11 @@ namespace SpaceManager.Tests
                     }
                     Require(!ToolMarks.IsManager(LocalClassifier.ManagerId,"Volmica Helper"));
                 });
+                DesktopChecks();
+                WorkAreaChecks();
+                SystemHistoryTests();
+                RecycleDecisionChecks();
+                Case("OS05 • 商店图标仅使用应用标识", CheckShellIds);
                 NtfsBatchChecks();
                 ExpandedLayoutChecks();
                 OneScreenChecks();

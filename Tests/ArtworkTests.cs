@@ -12,6 +12,12 @@ namespace SpaceManager.Tests
 {
     internal static partial class Program
     {
+        private static void CheckShellIds()
+        {
+            Require(ShellArtwork.IsId("Demo.Reader_0123456789abc!App"));
+            foreach(string unsafeId in new[]{@"X:\Desktop\File","https://example.invalid/a!b","a!b!c","!App","Reader!","App!../bad"})
+                Require(!ShellArtwork.IsId(unsafeId));
+        }
         private static void ArtworkTests()
         {
             var app=IsolatedApp();
@@ -97,9 +103,7 @@ namespace SpaceManager.Tests
                 });
                 Case("ART-06 • 商店应用仅按本机包标识取图，拒绝路径与网址",()=>
                 {
-                    Require(ShellArtwork.IsId("Demo.Reader_0123456789abc!App"));
-                    foreach(string unsafeId in new[]{@"X:\Desktop\File","https://example.invalid/a!b","a!b!c","!App","Reader!","App!../bad"})
-                        Require(!ShellArtwork.IsId(unsafeId));
+                    CheckShellIds();
                     string variant=Path.Combine(path,"StoreLogo.scale-200.png");
                     File.Copy(art1,variant);
                     var fallback=new Installed{Name="不存在的包",Id="fake-store",PackageFamily="Demo.Offline_0123456789abc",IconPath=Path.Combine(path,"StoreLogo.png")};
