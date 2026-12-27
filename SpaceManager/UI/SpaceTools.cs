@@ -30,14 +30,14 @@ namespace SpaceManager
     {
         private readonly MainWindow w;
         private string mode,scope;
-        private int threshold=2,page;
+        private int threshold=2;
+        private double scrollY;
         private string filter="";
         private readonly string[] modes={"growth","large","folders","move","archives","duplicates","projects","pending","former"};
         private readonly string[] labels={"空间变化","大文件","大文件夹","可迁移资料","安装包和归档","重复内容核对","项目与依赖","归属待核实","旧安装目录核对"};
         private readonly long[] minimum={1L<<20,10L<<20,100L<<20,1L<<30,10L<<30};
         private StackPanel results;
         private CancellationTokenSource loading;
-        private const int PageSize=12;
         private int serial;
         internal SpaceTools(MainWindow host,string start,string disk)
         {
@@ -57,7 +57,7 @@ namespace SpaceManager
         }
         private void Switch(string next)
         {
-            mode=next;page=0;filter="";
+            mode=next;scrollY=0;filter="";
             if(mode is "projects" or "pending" or "former")threshold=0;
             Open();
         }
@@ -74,37 +74,33 @@ namespace SpaceManager
                 w.ShowSpaceToolPanel(this,body,Ui.Btn("查看全部磁盘",()=>{scope=VolumeScreen.EveryDisk;Open();},"Primary"));
                 return;
             }
-            if(mode=="more")
+            var top=new DockPanel().Gap(0,12).AddTo(body);
+            var update=LibraryUi.Tool(ToolSymbol.Refresh,"重新读取","重新读取最新索引，不发起扫描",()=>{scrollY=0;Open();});
+            DockPanel.SetDock(update,Dock.Right);update.Gap(0,0,6).AddTo(top);
+            var choices=new Grid().AddTo(top);
+            ComboBox AddChoice(string label,string[] values,int index,double weight)
             {
-                Ui.Explanation("选择一种分析方式。所有结果都用于核对，打开分析不会移动或删除文件。","Body","Sub",14).Gap(0,14).AddTo(body);
-                for(int k=0;k<modes.Length;k++)
-                {
-                    string key=modes[k];
-                    var line=new StackPanel();
-                    Ui.Text(labels[k],"SectionTitle","Ink",15).AddTo(line);
-                    Ui.Explanation(Description(key)).Gap(3).AddTo(line);
-                    var go=Ui.Btn(labels[k],()=>Switch(key),"Quiet").Gap(2).AddTo(body);
-                    go.HorizontalContentAlignment=HorizontalAlignment.Stretch;go.Content=Ui.Pair(line,Ui.Glyph("\uE76C",13));
-                }
-                results=new StackPanel().AddTo(body);
-                w.ShowSpaceToolPanel(this,body,Ui.Btn("关闭",w.HideDrawer));
+                int slot=choices.ColumnDefinitions.Count;
+                choices.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(weight,GridUnitType.Star)});
+                var choice=Choice(label,values,index,double.NaN);
+                Grid.SetColumn(choice,slot);choice.Gap(0,0,slot>0?7:0).AddTo(choices);
+                return choice;
+            }
+            var types=AddChoice("分析方式",labels,Array.IndexOf(modes,mode),1);
+            types.Help(Description(mode));
+            var disks=AddChoice("分析磁盘",new[]{"全部在线磁盘"}.Concat(volumes.Select(v=>v.Name+"  "+Desk.Label(v))).ToArray(),id,1.1);
+            disks.Help(disks.SelectedItem?.ToString());
+            var sizes=mode=="growth"?null:AddChoice("最小占用",minimum.Select(x=>"至少 "+Info.Bytes(x)).ToArray(),threshold,.94);
+            results=new StackPanel().AddTo(body);
+            w.ShowSpaceToolPanel(this,body,null);
+            types.SelectionChanged+=(s,e)=>{if(types.SelectedIndex>=0)Switch(modes[types.SelectedIndex]);};
+            disks.SelectionChanged+=(s,e)=>{if(disks.SelectedIndex<0)return;scope=disks.SelectedIndex==0?VolumeScreen.EveryDisk:volumes[disks.SelectedIndex-1].Id;scrollY=0;Open();};
+            if(sizes!=null)sizes.SelectionChanged+=(s,e)=>{if(sizes.SelectedIndex<0)return;threshold=sizes.SelectedIndex;scrollY=0;Open();};
+            if(!volumes.Any())
+            {
+                EmptyArt.Message(EmptySubject.Offline,"没有可分析的在线磁盘","接入可用磁盘后重新打开空间分析。").Gap(42).AddTo(results);
                 return;
             }
-            var top=new WrapPanel().AddTo(body);
-            var types=Choice("分析方式",labels,Array.IndexOf(modes,mode),151).Gap(0,6,0,8).AddTo(top);
-            var disks=Choice("分析磁盘",new[]{"全部在线磁盘"}.Concat(volumes.Select(v=>v.Name+"  "+Desk.Label(v))).ToArray(),id,165).Gap(0,6,0,8).AddTo(top);
-            var sizes=Choice("最小占用",minimum.Select(x=>"至少 "+Info.Bytes(x)).ToArray(),threshold,135).Gap(0,6,0,8).AddTo(top);
-            sizes.Visibility=Ui.Show(mode!="growth");
-            var update=Ui.Btn("重新读取",()=>{page=0;Open();},"Link").Gap(0,6).AddTo(top);
-            update.ToolTip="读取最新已完成的索引。要重新扫描磁盘，请在概览按 F5。";
-            Ui.Explanation(Description(mode),"Hint","Sub",13).Gap(4,10).AddTo(body);
-            results=new StackPanel().AddTo(body);
-            var foot=Ui.Pair(Ui.Btn("全部分析",()=>Switch("more"),"Link"),Ui.Btn("返回概览",w.HideDrawer));
-            w.ShowSpaceToolPanel(this,body,foot);
-            types.SelectionChanged+=(s,e)=>{if(types.SelectedIndex>=0)Switch(modes[types.SelectedIndex]);};
-            disks.SelectionChanged+=(s,e)=>{if(disks.SelectedIndex<0)return;scope=disks.SelectedIndex==0?VolumeScreen.EveryDisk:volumes[disks.SelectedIndex-1].Id;page=0;Open();};
-            sizes.SelectionChanged+=(s,e)=>{if(sizes.SelectedIndex<0)return;threshold=sizes.SelectedIndex;page=0;Open();};
-            if(!volumes.Any()){Ui.Explanation("暂无可分析的在线磁盘。").AddTo(results);return;}
             if(mode=="growth"){LoadChanges(volumes);return;}
             LoadItems();
         }
@@ -143,80 +139,159 @@ namespace SpaceManager
                 var result=await Task.Run(()=>verify?w.Index.ResolveDuplicates(snap,candidates,ct,progress):w.Index.Insights(snap,diskId,tab,lower,ct),ct);
                 ct.ThrowIfCancellationRequested();
                 if(ticket!=serial)return;
-                results.Children.Clear();
-                if(result.Notes.Count>0)Ui.Explanation(string.Join("　",result.Notes),"Hint","Sub",12).Gap(3,7).AddTo(results);
-                if(result.Included==0)
-                {
-                    Ui.Explanation("还没有可用的扫描结果。请先扫描所选磁盘。","Body","Ink",15).Gap(15).AddTo(results);
-                    Ui.Btn("开始扫描",()=>{w.HideDrawer();if(scope==VolumeScreen.EveryDisk)_=w.RefreshAll();else _=w.RefreshDisk(w.Data.Drive(scope));},"Primary").Gap(10).AddTo(results);
-                    return;
-                }
-                if(result.Limited)
-                    Ui.Explanation("已按每盘大小取前 "+(mode=="duplicates"?3000:mode=="move"?1000:500)+" 项，再应用筛选。结果未覆盖全部文件。","Hint").Gap(2,6).AddTo(results);
-                if(mode=="duplicates"&&!verify)
-                {
-                    var same=result.Items.GroupBy(x=>x.Logical).Where(g=>g.Count()>1).SelectMany(g=>g).ToList();
-                    Ui.Text(same.Count+" 个同长度候选","SectionTitle","Ink",17).Gap(16).AddTo(results);
-                    Ui.Explanation("最多将读取 "+Info.Bytes(same.Sum(x=>x.Logical))+"。匹配时使用完整 SHA-256。不同位置的相同内容可能仍被不同项目引用，任何副本都不会自动选中。","Body","Sub",13).Gap(6,10).AddTo(results);
-                    if(same.Any())Ui.Btn("确认在本机比对 "+same.Count+" 个文件",()=>LoadItems(true,result),"Primary").Gap(0,10).AddTo(results);
-                    if(same.Count>0)
-                    {
-                        Ui.Explanation("将读取的候选文件（可滚动查看所有位置）").Gap(4,5).AddTo(results);
-                        var preview=new ListBox{ItemsSource=same.Select(x=>Info.Bytes(x.Logical,2)+"    "+x.Path).ToArray(),MaxHeight=310};
-                        AutomationProperties.SetName(preview,"候选文件完整清单");
-                        ScrollViewer.SetHorizontalScrollBarVisibility(preview,ScrollBarVisibility.Auto);preview.AddTo(results);
-                    }
-                    return;
-                }
-                ShowItems(result);
+                result.Items.RemoveAll(row=>w.Privacy.Owner(row.Owner,row.Volume) || w.Privacy.Path(row.Volume,row.Path,row.Key));
+                DisplayInsights(result,verify);
             }
             catch(Exception ex)
             {
                 if(ticket!=serial)return;
                 results.Children.Clear();
-                Ui.Explanation(ct.IsCancellationRequested?"已取消，没有更改文件。":"无法完成分析。"+Info.ShortError(ex),"Body","Sub").Gap(8).AddTo(results);
+                Ui.Explanation(ct.IsCancellationRequested?"已取消，没有更改文件。":"无法完成分析。"+Info.ShortError(ex),
+                    "Body",ct.IsCancellationRequested?"Sub":"Red").Gap(8).AddTo(results);
+                Ui.Btn("重新读取索引",()=>Open(),"Quiet").Gap(8).AddTo(results);
             }
             finally{if(loading==cancel)loading=null;}
         }
+        private void DisplayInsights(InsightResult result,bool verify)
+        {
+            results.Children.Clear();
+            if(result.Notes.Count>0)
+                Ui.Explanation(string.Join("　",result.Notes),"Hint","Sub",12.5).Gap(1,8).AddTo(results);
+            if(result.Included==0)
+            {
+                var scan=Ui.Btn("开始扫描",()=>{
+                    w.HideDrawer();
+                    if(scope==VolumeScreen.EveryDisk)w.RequestScan();
+                    else _=w.RefreshDisk(w.Data.Drive(scope));
+                },"Primary");
+                EmptyArt.Message(EmptySubject.Scan,"暂无扫描结果","请先扫描所选磁盘。",scan).Gap(38,12).AddTo(results);
+                return;
+            }
+            if(result.Limited)
+            {
+                int limit=mode=="duplicates"?3000:mode=="move"?1000:500;
+                Ui.Explanation("每盘仅取最大的 "+limit+" 项再筛选，未覆盖全部文件。","Hint","Sub",12.5).Gap(1,9).AddTo(results);
+            }
+            if(mode=="duplicates" && !verify)
+            {
+                PreviewDuplicates(result);
+                return;
+            }
+            ShowItems(result);
+        }
+
+        private void PreviewDuplicates(InsightResult result)
+        {
+            var same=result.Items.GroupBy(x=>x.Logical).Where(g=>g.Count()>1).SelectMany(g=>g).ToList();
+            if(same.Count==0)
+            {
+                EmptyArt.Message(EmptySubject.Search,"没有同长度候选","当前条件下没有可进一步比对的文件。").Gap(35).AddTo(results);
+                return;
+            }
+            var title=Ui.Text(same.Count+" 个同长度候选","SectionTitle","Ink",17);
+            var amount=Ui.Text("最多读取 "+Info.Bytes(same.Sum(x=>x.Logical)),"Body","Sub",13);
+            Ui.Pair(title,amount).Gap(6,8).AddTo(results);
+            Ui.Explanation("确认后才会在本机读取下面的文件，用完整 SHA-256 比对。文件不会上传或自动选中。内容相同的副本也可能被不同项目引用。","Body","Sub",13).Gap(0,10).AddTo(results);
+            var preview=new ListBox{
+                ItemsSource=same.Select(x=>new{Location=x.Path,Amount=Info.Bytes(x.Logical,2)}).ToArray(),
+                ItemTemplate=(DataTemplate)w.FindResource("ComparisonCandidate")
+            };
+            AutomationProperties.SetName(preview,"候选文件完整清单");
+            Ui.FitListHeight(w,preview,399,72,328);
+            preview.AddTo(results);
+            Ui.Btn("确认在本机比对 "+same.Count+" 个文件",()=>LoadItems(true,result),"Primary").Gap(13).AddTo(results);
+        }
+
+        internal static List<InsightItem> MatchingItems(InsightResult data,string filter)=>
+            data.Items.Where(x=>string.IsNullOrEmpty(filter) ||
+                (x.Path+" "+x.Title+" "+x.Role+" "+x.Category+" "+x.Group).IndexOf(filter,StringComparison.OrdinalIgnoreCase)>=0).ToList();
+
         private void ShowItems(InsightResult data)
         {
-            string summary=mode=="duplicates"?data.Sets+" 组内容相同  ·  已校验 "+data.Compared+" 份  ·  "+Info.Bytes(data.CheckedBytes):
-                data.Items.Count.ToString("N0")+" 项   ·   "+data.Included+" 块盘";
-            if(data.Skipped>0)summary+="  ·  跳过 "+data.Skipped+" 项";
-            var search=Ui.Edit(filter,"在结果中筛选名称、路径或类型");search.Width=208;search.ToolTip="筛选结果中的名称、路径或类型";
-            var opts=Ui.Row(Ui.Text("筛选","Hint").Gap(0,0,0,7),search);
-            Ui.Pair(Ui.Explanation(summary,"Body","Ink",14),opts).Gap(4,9).AddTo(results);
+            string warning=mode switch
+            {
+                "pending"=>"归属未确认，不能据此判断已卸载或可以删除。",
+                "former"=>"仅供核对，登记变化不代表已卸载或可以删除。",
+                "move"=>"迁移前需预览，部分项目素材移动后需重新关联。",
+                "archives"=>"分卷文件应成套保留。",
+                _=>""
+            };
+            if(data.Items.Count!=0 && warning!="")
+                Ui.Explanation(warning,"Hint","Sub",12.5).Gap(0,9).AddTo(results);
+            if(mode=="duplicates")
+            {
+                string verified=data.Sets+" 组相同内容   ·   已校验 "+data.Compared+" 份   ·   "+Info.Bytes(data.CheckedBytes);
+                Ui.Explanation(verified,"Body","Ink",14).Gap(0,9).AddTo(results);
+            }
+            var bar=new DockPanel();
+            var count=One("",13,"Sub");
+            count.VerticalAlignment=VerticalAlignment.Center;
+            var search=Ui.Edit(filter,"在结果中筛选名称、路径或类型");
+            search.Help("筛选名称、路径或类型");
+            var field=LibraryUi.Search(search,"筛选名称、路径或类型");
+            field.Width=211;
+            field.Gap(0,0,0,12).AddTo(bar);
+            count.AddTo(bar);
+            bar.Gap(0,9).AddTo(results);
             var list=new StackPanel().AddTo(results);
-            var pager=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center}.Gap(8).AddTo(results);
+
             void Display()
             {
-                list.Children.Clear();pager.Children.Clear();
-                var rows=data.Items.Where(x=>string.IsNullOrEmpty(filter) ||
-                    (x.Path+" "+x.Title+" "+x.Role+" "+x.Category+" "+x.Group).IndexOf(filter,StringComparison.OrdinalIgnoreCase)>=0).ToList();
-                page=Math.Min(Math.Max(0,(rows.Count-1)/PageSize),page);
-                if(rows.Count==0)Ui.Explanation(filter!=""?"没有匹配的项目。":mode=="duplicates"?"未发现符合条件的相同内容。":"当前范围没有符合条件的项目。可切换磁盘或降低大小下限。","Body","Sub",14).Gap(14).AddTo(list);
-                foreach(var x in rows.Skip(page*PageSize).Take(PageSize))
+                list.Children.Clear();
+                var rows=MatchingItems(data,filter);
+                count.Text=(filter!=""?rows.Count+" / ":"")+data.Items.Count.ToString("N0")+" 项"+
+                    (data.Skipped>0?"  ·  跳过 "+data.Skipped+" 项":"");
+                count.Help(count.Text+" · "+data.Included+" 块磁盘\n"+Description(mode));
+                if(rows.Count==0)
                 {
-                    var b=Ui.Btn(x.Name,()=>ItemDetails(x),"Quiet").Gap(1).AddTo(list);
-                    b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-                    b.ToolTip=x.Path;
-                    var label=new StackPanel();One(x.Name,14).AddTo(label);
-                    One((x.Group!=null?x.Group+"  ·  ":"")+x.Path,12,"Dim").Gap(3).AddTo(label);
-                    string status=x.Kept?"保留":mode=="former"?"仅核对":x.Protected?"只读":mode=="move"?"选目标盘":!string.IsNullOrWhiteSpace(x.Role)?x.Role:"查看";
-                    var right=Ui.Row(One(Info.Bytes(x.Size,2),14).Gap(0,0,12,9),Ui.Glyph("\uE76C",11,"Dim"));
-                    var role=One(status,12,"Sub");role.MaxWidth=104;
-                    var tail=Ui.Row(role,right);
-                    b.Content=Ui.Pair(label,tail);
-                    Ui.Line().Gap(0).AddTo(list);
+                    string title=filter!=""?"没有匹配的项目":mode=="duplicates"?"未发现相同内容":"暂无符合条件的项目";
+                    EmptyArt.Message(EmptySubject.Search,title,"可调整筛选、磁盘或大小下限。").Gap(28,10).AddTo(list);
+                    return;
                 }
-                if(rows.Count>PageSize)
+                if(mode is "folders" or "projects")
+                    Ui.Explanation("父目录已包含子目录，容量不可相加。","Hint","Sub",12).Gap(0,6).AddTo(list);
+                bool grouped=mode=="duplicates";
+                // 同组文件滚出标题后仍须能核对组号。标题与操作作为同一个可复用的视口行。
+                var viewport=new ScrollingRows(rows.Count,grouped?86:64,scrollY,i=>
                 {
-                    Ui.PageButton("上一页",()=>{page--;Display();w.PaneScroll.ScrollToTop();},(page+1)*PageSize>=rows.Count).AddTo(pager).IsEnabled=page>0;
-                    Ui.Text((page+1)+" / "+((rows.Count+PageSize-1)/PageSize),"Hint").Gap(0,0,9,9).AddTo(pager);
-                    Ui.PageButton("下一页",()=>{page++;Display();w.PaneScroll.ScrollToTop();}).AddTo(pager).IsEnabled=(page+1)*PageSize<rows.Count;
-                }
+                    var item=rows[i];
+                    var entry=new StackPanel();
+                    if(grouped && item.Group!=null)One(item.Group,12,"Sub").Gap(2,1,6).AddTo(entry);
+                    var button=ResultButton(item).AddTo(entry);
+                    if(i+1<rows.Count)Ui.Line().Gap(2,0,40,4).AddTo(entry);
+                    return (entry,button);
+                });
+                viewport.Changed=()=>scrollY=viewport.Range.Offset;
+                AutomationProperties.SetName(viewport,"分析结果，"+rows.Count.ToString("N0")+" 项");
+                DrawerRows.Attach(w,viewport,rows.Count,grouped?356:319,105,580).AddTo(list);
             }
-            search.TextChanged+=(s,e)=>{filter=search.Text.Trim();page=0;Display();};Display();
+            search.TextChanged+=(s,e)=>{filter=search.Text.Trim();scrollY=0;Display();};
+            Display();
+        }
+
+        private Button ResultButton(InsightItem item)
+        {
+            var button=Ui.Btn(item.Name,()=>ItemDetails(item),"Quiet");
+            button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+            button.Padding=new Thickness(6,5,6,5);
+            button.MinHeight=52;
+            button.Tag=item;
+            var symbol=new FileRow{Name=item.Name,Folder=item.IsFolder}.Symbol;
+            var line=new DockPanel();
+            Ui.Glyph(symbol,19,"Sub").Gap(0,0,1,11).AddTo(line);
+            var label=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+            FileNameView.Heading(item.Name,14).AddTo(label);
+            FileNameView.Subline(System.IO.Path.GetDirectoryName(item.Path)??item.Path).Gap(1).AddTo(label);
+            string status=item.Kept?"保留":mode=="former"?"仅核对":item.Protected?"只读":mode=="move"?"选目标盘":item.Role;
+            var role=LibraryUi.Trimmed(status??"",12.5,item.Kept || item.Protected?"Accent":"Sub");
+            role.MaxWidth=92;
+            var size=LibraryUi.Trimmed(Info.Bytes(item.Size,2),13,"Ink");
+            size.Width=100;size.TextAlignment=TextAlignment.Right;
+            var data=Ui.Row(role,size,Ui.Glyph(ToolSymbol.Next,13,"Dim").Gap(0,0,9));
+            Ui.Pair(label,data.Gap(0,0,9)).AddTo(line);
+            button.Content=line;
+            button.Help(item.Path+"\n"+status+" · "+size.Text+(item.Group==null?"":" · "+item.Group));
+            return button;
         }
         private void ItemDetails(InsightItem item)
         {
@@ -225,39 +300,68 @@ namespace SpaceManager
                 var disk=w.Data.Drive(item.Volume);
                 if(disk?.Supported!=true || !Ntfs.SafeParents(item.Path,out _) || Ntfs.VolumeAt(item.Path).Id!=item.Volume || Ntfs.TryTag(item.Path)!=item.Key)
                     throw new IOException("原位置已经改变，请重新扫描。");
-                var info=new StackPanel();
-                Ui.Explanation(item.Name,"SectionTitle","Ink",19).AddTo(info);
-                Ui.PathText(item.Path).Gap(6,8).AddTo(info);
-                Ui.Text(Info.Bytes(item.Size,2)+"   ·   "+(item.Category==""?"混合目录":Kind.Display(item.Category))+"   ·   "+item.Role,"Body","Ink",15).Gap(4).AddTo(info);
-                Ui.Explanation(item.Title+"    "+item.Reason,"Hint","Sub",13).Gap(4,9).AddTo(info);
-                if(item.Group!=null)Ui.Explanation(item.Group+"。内容相同仍可能分别被其他项目依赖，核对引用后再决定是否处理。").Gap().AddTo(info);
-                if(item.Kept||item.Protected)Ui.Explanation(item.Kept?"已标记保留。":"受保护或共享项，仅供查看。").Gap().AddTo(info);
-                if(w.Db.Flag("expertView"))Ui.Explanation("本机文件身份 "+item.Key+"  ·  已统计 "+item.Size.ToString("N0")+" 字节").Gap(4).AddTo(info);
-                if(item.IsFolder)
-                    Ui.Btn("查看目录明细",()=>{
-                        w.HideDrawer();w.Home.Surface.Browse(new NavFrame{Volume=item.Volume,Path=item.Path,Key=item.Key,
-                            Category=mode is "projects" or "pending"?item.Category:"",Bytes=item.Size});
-                    },"Primary").Gap(10).AddTo(info);
-                if(mode!="former")Ui.Btn("在文件整理中定位",()=>{w.LocateInFolder(item.Path,item.Volume,item.Key);if(w.Current==PageId.Files)w.Files.ReturnToTool=Open;},"Flat").Gap(8).AddTo(info);
-                Ui.Btn("问 AI 这个"+(item.IsFolder?"文件夹":"文件")+"有什么用",()=>w.AskAbout(item.Path,item.IsFolder,item.Logical,item.Category,item.Role,item.Key),"Link").Gap(7).AddTo(info);
-                if(item.Owner!="" && !string.IsNullOrEmpty(item.Title))
-                    Ui.Btn("查看归属、依赖和关联位置",()=>w.ShowOwnership(item.Owner,item.Title),"Link").Gap(7).AddTo(info);
-                if(mode=="pending")Ui.Btn("核对或更正归属",()=>w.EditOwnership(item.Volume,item.Key,item.Path),"Link").Gap(7).AddTo(info);
-                if(mode=="move" && MapSelection.FromRow(disk,item.AsRow()) is MapSelection pick)
-                {
-                    Ui.Section("选择目标磁盘").AddTo(info);
-                    Ui.Explanation("下方按已测占用估算。确认移动之前会重新核对文件、同名冲突、权限和空间。原件回收后仍可能占用源盘。").Gap(0,6).AddTo(info);
-                    var targets=DriveData.Online(w.Data).Where(d=>VolumeScreen.CanDrop(pick,d)).ToList();
-                    if(targets.Count==0)Ui.Explanation("需要另一块可写的本机固定 NTFS 磁盘。").Gap(6).AddTo(info);
-                    foreach(var target in targets)
-                    {
-                        long after=target.Available-item.Size;
-                        Ui.Btn(target.Name+"  "+Desk.Label(target)+"   ·   "+(after>=0?"预计还剩 "+Info.Bytes(after):"预计不足 "+Info.Bytes(-after))+"   ›",
-                            ()=>_=w.Home.Surface.BeginMapMove(pick,target.Id),"Flat").Gap(7).AddTo(info);
-                    }
-                }
-                w.ShowPanel("查看项目",info,Ui.Btn("返回分析结果",Open),570);
+                PresentItem(item,disk);
             });
+        }
+        private void PresentItem(InsightItem item,Volume disk)
+        {
+            var info=new StackPanel();
+            var head=new DockPanel();
+            var symbol=new FileRow{Name=item.Name,Folder=item.IsFolder}.Symbol;
+            Ui.Glyph(symbol,28,"Sub").Gap(0,0,2,14).AddTo(head);
+            var title=new StackPanel().AddTo(head);
+            Ui.Explanation(item.Name,"SectionTitle","Ink",17).AddTo(title);
+            var parts=new[]{string.IsNullOrEmpty(item.Category)?"混合目录":Kind.Display(item.Category),item.Role};
+            Ui.Explanation(string.Join("  ·  ",parts.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct()),"Body","Sub",13).Gap(3).AddTo(title);
+            head.AddTo(info);
+            var amount=Ui.Text(Info.Bytes(item.Size,2),"PageTitle","Ink",30);
+            amount.Help("实际占用 "+item.Size.ToString("N0")+" 字节").Gap(17,3).AddTo(info);
+            Ui.PathText(item.Path).Gap(0,10).AddTo(info);
+            if(item.Kept || item.Protected)
+                Ui.Explanation(item.Kept?"已标记保留。":"受保护或共享项，仅供查看。","Body","Accent",13).Gap(0,9).AddTo(info);
+            if(item.Group!=null)
+                Ui.Explanation(item.Group+"。内容相同仍可能分别被其他项目依赖，核对引用后再决定是否处理。","Body","Sub",13).Gap(0,9).AddTo(info);
+            if(mode=="former")
+                Ui.Explanation("目录仍存在，无法据此判断已卸载或可以删除。","Body","Sub",13).Gap(0,9).AddTo(info);
+            string reason=string.Join("  ·  ",new[]{item.Title,item.Reason}.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct());
+            if(reason!="")Ui.Explanation(reason,"Hint","Sub",13).Gap(0,9).AddTo(info);
+            if(w.Db.Flag("expertView"))Ui.Explanation("本机文件身份 "+item.Key+"  ·  已统计 "+item.Size.ToString("N0")+" 字节").Gap(4).AddTo(info);
+            if(item.IsFolder)
+                Ui.Btn("查看目录明细",()=>{
+                    w.HideDrawer();w.Home.Surface.Browse(new NavFrame{Volume=item.Volume,Path=item.Path,Key=item.Key,
+                        Category=mode is "projects" or "pending"?item.Category:"",Bytes=item.Size});
+                },"Primary",ToolSymbol.Folder).Gap(9).AddTo(info);
+            if(mode!="former")
+                Ui.Btn("在文件整理中定位",()=>{
+                    w.LocateInFolder(item.Path,item.Volume,item.Key);
+                    if(w.Current==PageId.Files)w.Files.ReturnToTool=Open;
+                },item.IsFolder || mode=="move"?"Flat":"Primary",ToolSymbol.Locate).Gap(8).AddTo(info);
+            if(mode=="move" && MapSelection.FromRow(disk,item.AsRow()) is MapSelection pick)
+            {
+                Ui.Text("选择目标磁盘","SectionTitle","Ink",16).Gap(19,5).AddTo(info);
+                Ui.Explanation("按已测占用估算。确认移动前将重新核对文件、同名冲突、权限和空间。原件回收后仍可能占用源盘。").Gap(0,6).AddTo(info);
+                var targets=DriveData.Online(w.Data).Where(d=>VolumeScreen.CanDrop(pick,d)).ToList();
+                if(targets.Count==0)Ui.Explanation("需要另一块可写的本机固定 NTFS 磁盘。").Gap(6).AddTo(info);
+                foreach(var target in targets)
+                {
+                    long after=target.Available-item.Size;
+                    var label=target.Name+"  "+Desk.Label(target);
+                    string balance=after>=0?"预计还剩 "+Info.Bytes(after):"预计不足 "+Info.Bytes(-after);
+                    var action=Ui.Btn(label+"   ·   "+balance,()=>_=w.Home.Surface.BeginMapMove(pick,target.Id),"Flat");
+                    var end=Ui.Row(Ui.Text(balance,"Body",after>=0?"Sub":"Red",13),Ui.Glyph(ToolSymbol.Next,14,"Dim").Gap(0,0,10));
+                    action.Content=Ui.Pair(LibraryUi.Trimmed(label,14,"Ink",true),end);
+                    action.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                    action.Gap(6).AddTo(info);
+                }
+            }
+            Ui.Line().Gap(16,7).AddTo(info);
+            if(mode=="pending")
+                Ui.DetailLink("核对或更正归属",()=>w.EditOwnership(item.Volume,item.Key,item.Path)).AddTo(info);
+            if(item.Owner!="" && !string.IsNullOrEmpty(item.Title))
+                Ui.DetailLink("查看归属、依赖和关联位置",()=>w.ShowOwnership(item.Owner,item.Title)).AddTo(info);
+            Ui.DetailLink("问 AI 这个"+(item.IsFolder?"文件夹":"文件")+"有什么用",
+                ()=>w.AskAbout(item.Path,item.IsFolder,item.Logical,item.Category,item.Role,item.Key)).AddTo(info);
+            w.ShowPanel("查看项目",info,Ui.Btn("返回分析结果",Open),570);
         }
     }
 }

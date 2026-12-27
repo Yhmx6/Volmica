@@ -4,35 +4,63 @@
  WindowStartupLocation="CenterScreen" WindowStyle="None" ResizeMode="CanResize" Background="{DynamicResource Fill_F4F7F7}"
  Loaded="WindowLoaded" Closing="WindowClosing" Closed="WindowClosed" PreviewKeyDown="KeyPressed" SizeChanged="WindowSized" StateChanged="ShellState">
  <shell:WindowChrome.WindowChrome>
-  <shell:WindowChrome CaptionHeight="40" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
+  <shell:WindowChrome CaptionHeight="52" ResizeBorderThickness="6" CornerRadius="0" GlassFrameThickness="0" UseAeroCaptionButtons="False"/>
  </shell:WindowChrome.WindowChrome>
  <Window.Resources>
   <Style x:Key="Nav" TargetType="RadioButton">
-   <Setter Property="Foreground" Value="{DynamicResource Text_283D55}"/><Setter Property="FontSize" Value="15"/><Setter Property="Cursor" Value="Hand"/>
-   <Setter Property="Height" Value="44"/><Setter Property="Margin" Value="0,2"/><Setter Property="Focusable" Value="True"/>
+   <Setter Property="Foreground" Value="{DynamicResource NavRest}"/>
+   <Setter Property="FontFamily" Value="{DynamicResource HeadingFont}"/>
+   <Setter Property="FontSize" Value="14"/>
+   <Setter Property="Cursor" Value="Hand"/>
+   <Setter Property="Height" Value="32"/>
+   <Setter Property="Width" Value="54"/>
+   <Setter Property="Focusable" Value="True"/>
    <Setter Property="GroupName" Value="Workspace"/>
+   <Setter Property="shell:WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
    <EventSetter Event="Checked" Handler="NavChecked"/>
    <Setter Property="Template"><Setter.Value><ControlTemplate TargetType="RadioButton">
-    <Border CornerRadius="12" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Name="Surface">
-     <Grid Margin="12,0">
-      <Grid.ColumnDefinitions><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
-      <TextBlock Name="ico" Style="{StaticResource Glyph}" Text="{TemplateBinding Tag}" FontSize="18"/>
-      <Path x:Name="fileIcon" Visibility="Collapsed" Width="22" Height="19" StrokeThickness="1.4" Stroke="{TemplateBinding Foreground}" HorizontalAlignment="Center" VerticalAlignment="Center" StrokeLineJoin="Round"
-            Data="M2,5 L2,2 L8,2 L10,5 L20,5 L20,17 L2,17 Z M2,7 L20,7 M2,5 L2,17"/>
-      <TextBlock Name="lab" Grid.Column="1" Text="{TemplateBinding Content}" Margin="12,0,0,0"/>
-     </Grid>
-    </Border>
+    <Grid Background="Transparent">
+     <Border CornerRadius="{DynamicResource RailInset}" Background="Transparent" BorderBrush="Transparent" BorderThickness="1" Name="Surface" Margin="0">
+      <local:ToolbarLens><ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/></local:ToolbarLens>
+     </Border>
+    </Grid>
     <ControlTemplate.Triggers>
-     <DataTrigger Binding="{Binding Tag,ElementName=Rail}" Value="narrow"><Setter TargetName="lab" Property="Visibility" Value="Collapsed"/></DataTrigger>
-     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource Fill_AAFFFFFF}"/></Trigger>
-     <Trigger Property="Content" Value="文件整理"><Setter TargetName="ico" Property="Visibility" Value="Collapsed"/><Setter TargetName="fileIcon" Property="Visibility" Value="Visible"/></Trigger>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
      <Trigger Property="IsChecked" Value="True">
-      <Setter TargetName="Surface" Property="Background" Value="{DynamicResource Fill_D6FFFFFF}"/><Setter Property="Foreground" Value="{DynamicResource Text_2059AB}"/>
-      <Setter Property="FontWeight" Value="SemiBold"/><Setter TargetName="ico" Property="Foreground" Value="{DynamicResource Text_206CE0}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+      <Setter TargetName="Surface" Property="Background" Value="Transparent"/>
+      <Setter Property="Foreground" Value="{DynamicResource NavInk}"/>
      </Trigger>
-     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Edge_428BD4}"/></Trigger>
+     <MultiTrigger>
+      <MultiTrigger.Conditions>
+       <Condition Property="IsChecked" Value="True"/>
+       <Condition Property="Tag" Value="Standalone"/>
+      </MultiTrigger.Conditions>
+      <Setter TargetName="Surface" Property="Background" Value="{DynamicResource NavSelected}"/>
+      <Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource NavEdge}"/>
+     </MultiTrigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Trim}"/></Trigger>
     </ControlTemplate.Triggers>
    </ControlTemplate></Setter.Value></Setter>
+  </Style>
+  <ControlTemplate x:Key="GlassProgress" TargetType="ProgressBar">
+   <Grid x:Name="PART_Track" ClipToBounds="True" Background="Transparent">
+    <Border Height="4" CornerRadius="2" Background="{DynamicResource TaskTrack}"/>
+    <local:ProgressBeam x:Name="PART_Indicator" HorizontalAlignment="Left" IsIndeterminate="{TemplateBinding IsIndeterminate}"/>
+   </Grid>
+  </ControlTemplate>
+  <Style x:Key="TaskLabel" TargetType="TextBlock" BasedOn="{StaticResource Hint}">
+   <Setter Property="VerticalAlignment" Value="Center"/><Setter Property="FontSize" Value="12.5"/>
+   <Setter Property="TextTrimming" Value="CharacterEllipsis"/><Setter Property="TextWrapping" Value="NoWrap"/>
+   <Setter Property="ToolTip" Value="{Binding Text, RelativeSource={RelativeSource Self}}"/>
+  </Style>
+  <Style x:Key="RailGroup" TargetType="Border">
+   <Setter Property="Background" Value="{DynamicResource BarSurface}"/>
+   <Setter Property="BorderBrush" Value="{DynamicResource RailEdge}"/>
+   <Setter Property="CornerRadius" Value="{DynamicResource BarRadius}"/>
+   <Setter Property="BorderThickness" Value="1"/>
+   <Setter Property="Padding" Value="3,2"/>
+   <Setter Property="VerticalAlignment" Value="Center"/>
   </Style>
   <Style x:Key="Quick" TargetType="Button" BasedOn="{StaticResource Quiet}">
    <Setter Property="FontSize" Value="13"/><Setter Property="Foreground" Value="{DynamicResource Text_3C5875}"/>
@@ -49,85 +77,98 @@
  </Window.Resources>
  <Border Name="Frame" BorderBrush="{DynamicResource Edge_C3D2E1}" BorderThickness="1" Background="{DynamicResource Base}">
  <Grid>
-  <Grid.ColumnDefinitions><ColumnDefinition x:Name="NavWidth" Width="198"/><ColumnDefinition/></Grid.ColumnDefinitions>
-  <Border Background="{DynamicResource Fill_96FFFFFF}" Name="Rail" CornerRadius="18" BorderThickness="1" BorderBrush="{DynamicResource Edge_E0FFFFFF}" Margin="6,6,0,6">
-   <Grid Margin="7,0">
-    <Grid.RowDefinitions><RowDefinition Height="80"/><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-    <DockPanel Margin="6,0" VerticalAlignment="Center">
-     <Button x:Name="RailToggle" DockPanel.Dock="Left" Width="36" Height="36" Padding="0" Click="ToggleRail" ToolTip="收起或展开导航" AutomationProperties.Name="收起或展开导航" Style="{StaticResource Quiet}">
-      <TextBlock Style="{StaticResource Glyph}" Text="&#xE700;" FontSize="18"/>
-     </Button>
-     <TextBlock Name="ProductName" Text="空间管理器" VerticalAlignment="Center" FontWeight="SemiBold" Foreground="{DynamicResource Text_1E344D}" FontSize="17" Margin="9,0,0,1"/>
-    </DockPanel>
-    <StackPanel Grid.Row="1">
-     <RadioButton x:Name="HomeNav" Style="{StaticResource Nav}" Tag="&#xE80F;" Content="主页" ToolTip="主页   Ctrl+1" Click="GoHomeClick"/>
-     <RadioButton x:Name="AppsShortcut" Style="{StaticResource Nav}" Tag="&#xE71D;" Content="应用管理" ToolTip="应用管理   Ctrl+4"/>
-     <RadioButton x:Name="FilesNav" Style="{StaticResource Nav}" Tag="&#xE8B7;" Content="文件整理" ToolTip="文件整理   Ctrl+2"/>
-     <RadioButton x:Name="CollectionsNav" Style="{StaticResource Nav}" Tag="&#xE8F1;" Content="合集" ToolTip="合集   Ctrl+7"/>
-     <RadioButton x:Name="StatsNav" Style="{StaticResource Nav}" Tag="&#xE9D2;" Content="使用统计" ToolTip="使用统计   Ctrl+3"/>
-     <RadioButton x:Name="JobsNav" Style="{StaticResource Nav}" Tag="&#xE81C;" Content="操作记录" ToolTip="操作记录   Ctrl+5"/>
-    </StackPanel>
-    <StackPanel Grid.Row="3" Margin="0,8,0,13">
-     <Border Height="1" Background="{DynamicResource Fill_22506C9B}" Margin="10,0,10,7"/>
-     <RadioButton x:Name="SetNav" Style="{StaticResource Nav}" Tag="&#xE713;" Content="设置" ToolTip="设置   Ctrl+6"/>
-    </StackPanel>
-   </Grid>
-  </Border>
-  <Grid Grid.Column="1">
-   <Grid.RowDefinitions><RowDefinition Height="40"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
+  <local:MapBackdrop x:Name="Wallpaper" Visibility="Collapsed"/>
+  <Grid>
+   <Grid.RowDefinitions><RowDefinition Height="52"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
    <Grid Panel.ZIndex="1">
-    <StackPanel Name="WindowButtons" Panel.ZIndex="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-     <Button x:Name="Mini" Content="&#xE921;" Click="MinimizeClick" Style="{StaticResource WindowButton}" ToolTip="最小化" AutomationProperties.Name="最小化"/>
-     <Button x:Name="Maxi" Content="&#xE922;" Click="MaximizeClick" Style="{StaticResource WindowButton}" ToolTip="最大化" AutomationProperties.Name="最大化"/>
-     <Button x:Name="Quit" Tag="Close" Content="&#xE8BB;" Click="CloseClick" Style="{StaticResource WindowButton}" ToolTip="关闭" AutomationProperties.Name="关闭"/>
-    </StackPanel>
-    <StackPanel x:Name="OldBreadcrumb" Orientation="Horizontal" Margin="29,2,160,0">
-     <TextBlock Style="{StaticResource Glyph}" Text="&#xE770;" FontSize="13" Foreground="{DynamicResource Dim}"/>
-     <TextBlock Text="这台电脑" Margin="8,0,0,0" Style="{StaticResource Hint}" FontSize="12"/>
-     <TextBlock Style="{StaticResource Glyph}" Text="&#xE76C;" Margin="11,1" FontSize="9" Foreground="{DynamicResource Text_83999E}"/>
-     <TextBlock x:Name="Crumb" Text="空间概览" Style="{StaticResource Hint}" FontSize="12"/>
-    </StackPanel>
+    <Grid x:Name="Rail" Margin="12,0,149,0">
+     <Grid.Style><Style TargetType="Grid"><Style.Triggers>
+      <DataTrigger Binding="{Binding Visibility,ElementName=Shade}" Value="Visible"><Setter Property="IsHitTestVisible" Value="False"/></DataTrigger>
+     </Style.Triggers></Style></Grid.Style>
+     <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+     <Grid x:Name="NavigationSlot" HorizontalAlignment="Left" VerticalAlignment="Center">
+      <TextBlock x:Name="PageLocation" FontFamily="{DynamicResource HeadingFont}" FontWeight="SemiBold"
+                 Foreground="{DynamicResource Ink}" FontSize="15" HorizontalAlignment="Left" VerticalAlignment="Center"
+                 IsHitTestVisible="False" TextTrimming="CharacterEllipsis"/>
+      <Border Width="{Binding ActualWidth,ElementName=NavigationIsland}" Height="{Binding ActualHeight,ElementName=NavigationIsland}"
+              HorizontalAlignment="Left" VerticalAlignment="Center" IsHitTestVisible="False" CornerRadius="{DynamicResource BarRadius}"
+              Background="{DynamicResource IslandShadow}" Margin="0,4,0,-4"/>
+      <local:GlassTray x:Name="NavigationIsland" HorizontalAlignment="Left" Style="{StaticResource RailGroup}"
+                       Background="{DynamicResource IslandSurface}" BorderBrush="{DynamicResource IslandEdge}"
+                       shell:WindowChrome.IsHitTestVisibleInChrome="True" AutomationProperties.Name="页面导航">
+      <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+       <Grid x:Name="MapBackSlot"/>
+       <Button x:Name="PageBack" Visibility="Collapsed" Style="{StaticResource Quiet}" ToolTip="返回" AutomationProperties.Name="返回"
+               Width="32" Height="32" MinWidth="0" MinHeight="0" Padding="0" Margin="0,0,4,0" Click="PageBackClicked"><local:ToolbarLens Width="30" Height="30"><local:ToolGlyph Symbol="Back" Width="21" Height="21"/></local:ToolbarLens></Button>
+       <Grid x:Name="NavigationTray" Width="54" ClipToBounds="True">
+      <local:SelectionRail x:Name="PageSelection" ClipToBounds="True">
+      <StackPanel x:Name="Sections" Orientation="Horizontal">
+       <local:OverviewTab x:Name="HomeNav" Style="{StaticResource Nav}" Content="总览" ToolTip="总览   Ctrl+1　再按回到磁盘根层" Click="GoHomeClick"/>
+       <StackPanel x:Name="NavigationTail" Orientation="Horizontal" Opacity="0" IsHitTestVisible="False">
+       <Grid Width="54">
+        <RadioButton x:Name="FilesNav" Style="{StaticResource Nav}" Content="文件" ToolTip="文件   Ctrl+2"/>
+        <Grid x:Name="FileAccessBar" Visibility="Collapsed"/>
+       </Grid>
+       <RadioButton x:Name="AppsShortcut" Style="{StaticResource Nav}" Content="应用" ToolTip="应用   Ctrl+4"/>
+       <RadioButton x:Name="CollectionsNav" Visibility="Collapsed" Style="{StaticResource Nav}" Content="合集" ToolTip="合集   Ctrl+7"/>
+       <RadioButton x:Name="StatsNav" Visibility="Collapsed" Style="{StaticResource Nav}" Content="统计" ToolTip="统计   Ctrl+3"/>
+       <RadioButton x:Name="JobsNav" Visibility="Collapsed" Style="{StaticResource Nav}" Content="记录" ToolTip="记录   Ctrl+5"/>
+       <RadioButton x:Name="SetNav" Visibility="Collapsed" Content="设置" Style="{StaticResource Nav}" AutomationProperties.Name="设置"/>
+       <RadioButton x:Name="PersonalNav" Visibility="Collapsed" Content="个性化" Style="{StaticResource Nav}" AutomationProperties.Name="个性化"/>
+       </StackPanel>
+      </StackPanel>
+      </local:SelectionRail>
+     </Grid>
+       <Button x:Name="MoreNav" Style="{StaticResource Quiet}" Foreground="{DynamicResource NavRest}" Click="OpenWorkspaces" Width="35" Height="32" MinWidth="0" MinHeight="0" Padding="0" ToolTip="合集、统计、记录、个性化与设置" AutomationProperties.Name="更多页面、个性化与设置"><local:ToolbarLens Width="30" Height="30"><local:ToolGlyph Symbol="More" Width="22" Height="22"/></local:ToolbarLens></Button>
+     </StackPanel>
+     </local:GlassTray>
+     </Grid>
+     <Grid Grid.Column="1" x:Name="PageBar" Margin="5,0" ClipToBounds="True"/>
+     <local:GlassTray x:Name="ActionsTray" Grid.Column="2" shell:WindowChrome.IsHitTestVisibleInChrome="True" Style="{StaticResource RailGroup}" Visibility="Collapsed">
+      <StackPanel x:Name="PageActions" Orientation="Horizontal" VerticalAlignment="Center"/>
+     </local:GlassTray>
+    </Grid>
    </Grid>
    <ContentControl Grid.Row="1" Name="ContentArea" Margin="29,10,29,20" Focusable="False" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"/>
-   <Border Grid.Row="2" x:Name="ProgressArea" Background="{DynamicResource Fill_FFFFFF}" BorderBrush="{DynamicResource Edge_DBE7E5}" BorderThickness="0,1,0,0" Visibility="Collapsed">
-    <Grid Margin="24,10,23,12">
-     <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-     <Grid><Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="7"/></Grid.RowDefinitions>
-      <DockPanel Margin="0,0,0,7">
-       <TextBlock Name="ProgressStage" FontWeight="SemiBold" Foreground="{DynamicResource Green}" DockPanel.Dock="Left"/>
-       <TextBlock Name="ProgressCount" Style="{StaticResource Hint}" DockPanel.Dock="Right"/>
-       <TextBlock Name="ProgressDetail" Style="{StaticResource Hint}" Margin="11,0"/>
-      </DockPanel>
-      <ProgressBar Name="Bar" Grid.Row="1" Minimum="0" Maximum="1" Height="5"/>
-     </Grid>
-     <Button Content="取消" Name="CancelWork" Grid.Column="1" Margin="16,0,0,0" Click="CancelClicked"/>
+   <local:GlassTray Grid.Row="2" x:Name="ProgressArea" Style="{StaticResource RailGroup}" Padding="0" Margin="13,0,13,9" Visibility="Collapsed">
+    <Grid Margin="14,3,5,3" MinHeight="32">
+     <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition/>
+      <ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/>
+     </Grid.ColumnDefinitions>
+     <TextBlock Name="ProgressStage" Style="{StaticResource TaskLabel}" FontWeight="SemiBold" FontSize="13" Foreground="{DynamicResource Accent}" MaxWidth="174"/>
+     <TextBlock Name="ProgressDetail" Style="{StaticResource TaskLabel}" Grid.Column="1" Margin="12,0,0,0" MaxWidth="285"/>
+     <ProgressBar Name="Bar" Grid.Column="2" Minimum="0" Maximum="1" Margin="15,0" IsEnabled="{Binding IsEnabled, ElementName=CancelWork}"
+                  AutomationProperties.Name="{Binding Text, ElementName=ProgressStage}" ToolTipService.ShowOnDisabled="True"/>
+     <TextBlock Name="ProgressPercent" Style="{StaticResource TaskLabel}" Grid.Column="3" Foreground="{DynamicResource Accent}" FontWeight="SemiBold"
+                TextAlignment="Right" MinWidth="35" Margin="0,0,12,0" Visibility="Collapsed"/>
+     <TextBlock Name="ProgressCount" Style="{StaticResource TaskLabel}" Grid.Column="4" Foreground="{DynamicResource Sub}" MaxWidth="232"/>
+     <Button Content="取消" Name="CancelWork" Grid.Column="5" Style="{StaticResource Quiet}" FontSize="13" MinWidth="0" Width="55" Height="30"
+             Margin="9,0,0,0" Padding="5,0" ToolTip="安全停止当前任务" Click="CancelClicked"/>
     </Grid>
-   </Border>
+   </local:GlassTray>
   </Grid>
-  <Border Name="BoardCaption" Background="{DynamicResource Paper}" Visibility="{Binding Visibility,ElementName=RelationHost}"
-          Margin="0,0,148,0" Height="40" VerticalAlignment="Top" Grid.ColumnSpan="2" HorizontalAlignment="Stretch"
-          IsHitTestVisible="False">
-   <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="20,0,0,0">
-    <Image Width="21" Height="21" Source="Assets/Mark.png"/>
-    <TextBlock Text="Windows 空间管理器" Foreground="{DynamicResource Ink}" FontSize="13.5" VerticalAlignment="Center" Margin="10,0,0,0"/>
-   </StackPanel>
-  </Border>
-  <ContentControl Name="RelationHost" Grid.ColumnSpan="2" Margin="0,40,0,0" Focusable="False"
+  <ContentControl Name="RelationHost" Grid.ColumnSpan="2" Focusable="False"
       Visibility="Collapsed" HorizontalContentAlignment="Stretch" VerticalContentAlignment="Stretch"
       KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle" FocusManager.IsFocusScope="True"/>
-  <Grid x:Name="Shade" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,40,0,0" KeyboardNavigation.TabNavigation="Cycle" FocusManager.IsFocusScope="True">
-   <Border Background="#4A102B31" MouseLeftButtonDown="CloseShade"/>
+    <StackPanel Name="WindowButtons" Panel.ZIndex="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Top" shell:WindowChrome.IsHitTestVisibleInChrome="True">
+     <Button x:Name="Mini" Content="&#xE921;" Click="MinimizeClick" Height="52" Style="{StaticResource WindowButton}" ToolTip="最小化" AutomationProperties.Name="最小化"/>
+     <Button x:Name="Maxi" Content="&#xE922;" Click="MaximizeClick" Height="52" Style="{StaticResource WindowButton}" ToolTip="最大化" AutomationProperties.Name="最大化"/>
+     <Button x:Name="Quit" Tag="Close" Content="&#xE8BB;" Click="CloseClick" Height="52" Style="{StaticResource WindowButton}" ToolTip="关闭" AutomationProperties.Name="关闭"/>
+    </StackPanel>
+  <Grid x:Name="Shade" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,52,0,0" KeyboardNavigation.TabNavigation="Cycle" FocusManager.IsFocusScope="True">
+   <Border Background="{DynamicResource ModalWash}" MouseLeftButtonDown="CloseShade"/>
    <Border x:Name="SheetShadow" IsHitTestVisible="False" Visibility="Collapsed" HorizontalAlignment="Center" VerticalAlignment="Center"
            Width="{Binding ActualWidth,ElementName=Drawer}" Height="{Binding ActualHeight,ElementName=Drawer}"
-           Margin="16,10,16,18" Background="#3F122737" CornerRadius="16">
-    <Border.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="7" Color="#102039" Opacity="0.27"/></Border.Effect>
+           Margin="16,10,16,18" Background="{DynamicResource ModalShadow}" CornerRadius="{Binding CornerRadius,ElementName=Drawer}">
+    <Border.Effect><DropShadowEffect BlurRadius="26" ShadowDepth="7" Color="{DynamicResource ShadowColor}" Opacity="0.27"/></Border.Effect>
    </Border>
-   <Border x:Name="Drawer" Width="440" HorizontalAlignment="Right" Background="{DynamicResource Fill_FFFFFF}" BorderBrush="{DynamicResource Edge_CEDDDD}" BorderThickness="1,0,0,0">
+   <local:GlassSheet x:Name="Drawer" Width="440" HorizontalAlignment="Right" Background="{DynamicResource DialogSurface}" BorderBrush="{DynamicResource PanelEdge}" BorderThickness="1,0,0,0">
     <Grid>
      <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
      <Border BorderBrush="{DynamicResource Edge}" BorderThickness="0,0,0,1" Padding="21,12,15,12">
       <DockPanel LastChildFill="True">
-       <Button Name="Dismiss" Style="{StaticResource Quiet}" Click="ClosePanel" DockPanel.Dock="Right" ToolTip="关闭   Esc" AutomationProperties.Name="关闭侧栏"><TextBlock Text="&#xE8BB;" Style="{StaticResource Glyph}" FontSize="14"/></Button>
+       <Button Name="Dismiss" Style="{StaticResource Quiet}" Click="ClosePanel" DockPanel.Dock="Right" ToolTip="关闭   Esc" AutomationProperties.Name="关闭侧栏"><local:ToolGlyph Symbol="Close" Width="19" Height="19"/></Button>
        <TextBlock Name="PaneTitle" Style="{StaticResource SectionTitle}"/>
       </DockPanel>
      </Border>
@@ -136,40 +177,69 @@
      </ScrollViewer>
      <Border x:Name="PaneFoot" Grid.Row="2" BorderBrush="{DynamicResource Edge}" BorderThickness="0,1,0,0" Padding="20,13" Visibility="Collapsed"/>
     </Grid>
-   </Border>
+   </local:GlassSheet>
   </Grid>
-  <Grid x:Name="WelcomeLayer" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,40,0,0"
-        Background="#7313233E" FocusManager.IsFocusScope="True" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
-   <Border HorizontalAlignment="Center" VerticalAlignment="Center" Width="516" Height="{Binding ActualHeight,ElementName=WelcomeCard}" Background="#5A0D193A" CornerRadius="19" IsHitTestVisible="False">
-    <Border.Effect><DropShadowEffect Color="#0D193A" Opacity="0.48" BlurRadius="34" ShadowDepth="9" Direction="270"/></Border.Effect>
+  <Grid x:Name="WelcomeLayer" Grid.ColumnSpan="2" Visibility="Collapsed" Margin="0,52,0,0"
+        Background="{DynamicResource WelcomeWash}" FocusManager.IsFocusScope="True" KeyboardNavigation.TabNavigation="Cycle" KeyboardNavigation.ControlTabNavigation="Cycle">
+   <Border HorizontalAlignment="Center" VerticalAlignment="Center" Width="442" Height="{Binding ActualHeight,ElementName=WelcomeCard}" Background="{DynamicResource ModalShadow}" CornerRadius="{DynamicResource PanelRadius}" IsHitTestVisible="False">
+    <Border.Effect><DropShadowEffect Color="{DynamicResource ShadowColor}" Opacity="0.48" BlurRadius="34" ShadowDepth="9" Direction="270"/></Border.Effect>
    </Border>
-   <Border Name="WelcomeCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="516" Margin="16,9" Background="{DynamicResource Paper}"
-           CornerRadius="19" BorderThickness="1" BorderBrush="{DynamicResource Edge}">
-    <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-     <StackPanel Margin="30,25,30,26">
-      <StackPanel Orientation="Horizontal">
-       <Image Source="Assets/Mark.png" Width="30" Height="30"/>
-       <TextBlock Text="空间管理器" FontSize="16" FontWeight="SemiBold" Margin="10,0,0,0" VerticalAlignment="Center"/>
-      </StackPanel>
-      <TextBlock Text="先看看空间都用在哪儿了" FontSize="23" FontWeight="SemiBold" Margin="0,18,0,7" TextWrapping="Wrap"/>
-      <TextBlock Text="选择磁盘后开始扫描，按游戏、应用、项目和个人资料查看占用。" Style="{StaticResource Body}" Foreground="{DynamicResource Sub}" FontSize="14" TextWrapping="Wrap"/>
-      <ComboBox x:Name="WelcomeDisk" Margin="0,18,0,10" Height="42" SelectionChanged="WelcomeDiskChanged" AutomationProperties.Name="选择要扫描的磁盘"/>
-      <TextBlock Text="扫描在本机进行，可随时取消。浏览时会按需读取本地预览、工程引用和照片来源。可在设置关闭详情自动核对。扫描不会移动或删除原件。" TextWrapping="Wrap" Style="{StaticResource Hint}" Foreground="{DynamicResource Dim}"/>
-      <TextBlock x:Name="WelcomeError" Foreground="{DynamicResource Red}" TextWrapping="Wrap" Visibility="Collapsed" Margin="0,6,0,0"/>
-      <Grid Margin="0,21,0,0">
+   <local:GlassSheet x:Name="WelcomeCard" HorizontalAlignment="Center" VerticalAlignment="Center" Width="442" Margin="16,9" Background="{DynamicResource DialogSurface}"
+           CornerRadius="{DynamicResource PanelRadius}" BorderThickness="1" BorderBrush="{DynamicResource PanelEdge}">
+    <Grid Margin="24,22,24,23">
+     <Grid.RowDefinitions>
+      <RowDefinition Height="Auto"/><RowDefinition Height="*"/><RowDefinition Height="Auto"/>
+     </Grid.RowDefinitions>
+     <StackPanel>
+      <local:ToolGlyph Symbol="Brand" Width="40" Height="40" Foreground="{DynamicResource Accent}" HorizontalAlignment="Center"/>
+      <TextBlock Name="WelcomeTitle" Text="选择扫描磁盘" FontFamily="{DynamicResource HeadingFont}" FontSize="21" FontWeight="SemiBold"
+                 HorizontalAlignment="Center" Margin="0,12,0,18"/>
+      <ComboBox x:Name="WelcomeDisk" Height="42" SelectionChanged="WelcomeDiskChanged" AutomationProperties.Name="选择要扫描的磁盘">
+       <ComboBox.Resources>
+        <DataTemplate x:Key="WelcomeChoice">
+         <Grid MaxWidth="340">
+          <Grid.ColumnDefinitions><ColumnDefinition Width="Auto"/><ColumnDefinition Width="*"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+          <TextBlock Text="{Binding Drive}" FontWeight="SemiBold" MaxWidth="92" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding Label}" Grid.Column="1" Margin="9,0,13,0" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"/>
+          <TextBlock Text="{Binding Available}" Grid.Column="2" Foreground="{DynamicResource Sub}" VerticalAlignment="Center" FontSize="12"/>
+         </Grid>
+        </DataTemplate>
+       </ComboBox.Resources>
+      </ComboBox>
+     </StackPanel>
+     <ScrollViewer Grid.Row="1" Name="WelcomeList" MaxHeight="112" Margin="1,10,1,0" VerticalScrollBarVisibility="Auto"
+                   Visibility="{Binding Visibility,ElementName=WelcomeScope}" HorizontalScrollBarVisibility="Disabled" AutomationProperties.Name="本次扫描的磁盘">
+      <TextBlock x:Name="WelcomeScope" Visibility="Collapsed" Style="{StaticResource Hint}" TextWrapping="Wrap" TextTrimming="None"
+                 LineHeight="22" Padding="2,0" TextAlignment="Center"/>
+     </ScrollViewer>
+     <StackPanel Grid.Row="2">
+      <TextBlock x:Name="WelcomeError" Foreground="{DynamicResource Red}" TextWrapping="Wrap" TextAlignment="Center" Visibility="Collapsed" Margin="0,6,0,0"/>
+      <Grid Margin="0,20,0,0">
        <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="12"/><ColumnDefinition/></Grid.ColumnDefinitions>
-       <Button Name="WelcomeSkip" Content="稍后再说" Height="40" Click="SkipWelcome"/>
+       <Button Name="WelcomeSkip" Content="稍后" Height="40" Click="SkipWelcome" ToolTip="稍后在总览按 F5 扫描"/>
        <Button Name="WelcomeSave" Grid.Column="2" Style="{StaticResource Primary}" Content="开始扫描" IsEnabled="False" Height="40" Click="SaveWelcome"/>
       </Grid>
      </StackPanel>
-    </ScrollViewer>
-   </Border>
+    </Grid>
+   </local:GlassSheet>
   </Grid>
-  <Border Name="ToastBox" Grid.ColumnSpan="2" MaxWidth="660" Background="#163E40" CornerRadius="8" Padding="15,10" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="50,0,50,30" MouseLeftButtonDown="DismissToast">
+  <local:FrostPanel x:Name="ToastBox" Grid.ColumnSpan="2" MaxWidth="660" Background="{DynamicResource ToastSurface}" CornerRadius="{DynamicResource ButtonRadius}" Padding="16,5,6,5" Visibility="Collapsed" VerticalAlignment="Bottom" HorizontalAlignment="Center" Margin="50,0,50,30" Panel.ZIndex="5">
    <DockPanel LastChildFill="True">
-    <TextBlock Style="{StaticResource Glyph}" Text="&#xE8BB;" Foreground="White" FontSize="11" DockPanel.Dock="Right" Margin="16,0,0,0"/>
-    <TextBlock x:Name="ToastLabel" Foreground="White" TextWrapping="Wrap" FontSize="14"/>
+    <Button x:Name="ToastClose" DockPanel.Dock="Right" Margin="12,0,0,0" Width="34" Height="34" Padding="0" Background="Transparent"
+            ToolTip="关闭   Esc" AutomationProperties.Name="关闭提示" Click="DismissToast">
+     <Button.Template>
+      <ControlTemplate TargetType="Button">
+       <Border Background="{TemplateBinding Background}" CornerRadius="17"><local:ToolGlyph Symbol="Close" Foreground="{DynamicResource ToastInk}" Width="16" Height="16"/></Border>
+       <ControlTemplate.Triggers>
+        <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="#28FFFFFF"/></Trigger>
+        <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="Background" Value="#36FFFFFF"/></Trigger>
+        <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="#46FFFFFF"/></Trigger>
+       </ControlTemplate.Triggers>
+      </ControlTemplate>
+     </Button.Template>
+    </Button>
+    <TextBlock x:Name="ToastLabel" VerticalAlignment="Center" MouseLeftButtonDown="DismissToast" Foreground="{DynamicResource ToastInk}" TextWrapping="Wrap" FontSize="14"/>
    </DockPanel>
-  </Border>
+  </local:FrostPanel>
  </Grid></Border>
 </Window>

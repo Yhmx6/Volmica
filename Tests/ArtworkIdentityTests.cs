@@ -73,15 +73,14 @@ namespace SpaceManager.Tests
                 File.Copy(snap.Apps[1].IconPath,Path.Combine(root,"Store.png"));
                 Eq(Select().Files.Count,3);Eq(Select(false).Files.Count,0);
             });
-            Case("I03 • 三份离线工具标志可在实际取图线程独立解码，重名应用不套用",()=>{
-                var ids=new HashSet<string>();
+            Case("I03 • 没有本机资源时不代绘品牌，程序自身的原图可跨线程使用",()=>{
                 foreach(var name in new[]{"pnpm","Hugging Face","Puppeteer","Windows 空间管理器"})
                 {
                     var part=new StoragePart{Kind=Kind.App,Owner=name=="Windows 空间管理器"?LocalClassifier.ManagerId:"local-app:"+name,Title=name};
                     var image=Draw(part);
-                    Require(image!=null && image.IsFrozen && image.Width>0,name+" "+Icons.InfoFor(part.Owner)?.Label);
-                    string fingerprint=ToolMarks.Fingerprint(image);
-                    Require(fingerprint!="" && ids.Add(fingerprint));
+                    if(name=="Windows 空间管理器")
+                        Require(image!=null && image.IsFrozen && image.Width>0 && ToolMarks.Fingerprint(image)!="",name);
+                    else Require(image==null,name+" 不应使用代绘标志");
                     part.Owner="other:"+name;Require(Draw(part)==null);
                 }
                 var rows=new List<MainWindow.PictureStatus>{

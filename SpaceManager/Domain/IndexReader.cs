@@ -18,8 +18,8 @@ namespace SpaceManager
         internal long? Bytes,Logical;
         internal string Name,Key="",Directory,Skip,Marker;
         internal bool Folder=>Directory!=null;
-        internal static ScanPath From(string path,FileFact f)=>new ScanPath{
-            Name=path.Length>3?Path.GetFileName(path):path,Key=f.TagKey,Directory=f.Folder?path:null,
+        internal static ScanPath From(string path,FileFact f,string name=null)=>new ScanPath{
+            Name=name??(path.Length>3?Path.GetFileName(path):path),Key=f.TagKey,Directory=f.Folder?path:null,
             Bytes=f.Folder?null:(long?)f.Allocated,Logical=f.Folder?null:(long?)f.Size,
             Changed=f.Changed,Links=f.Links,Flags=f.Flags
         };
@@ -28,8 +28,7 @@ namespace SpaceManager
             // 复用已有标记索引。枚举只看文件名，结构化字段留到进入详情或画板时再读取。
             if(Marker==null && Skip==null)
                 Marker=Folder?(Id==1 && Parent==0?"ref:root3":null):ReferenceReader.IndexMarker(Name);
-            s.Exec(@"INSERT INTO entry(g,n,p,depth,name,k,folder,dir,bytes,logical,changed,links,flags,skip,marker)
-VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Name,Key,Folder?1:0,Directory,Bytes,Logical,Changed,Links,Flags,Skip,Marker);
+            s.InsertEntry(g,this);
         }
     }
     // 只枚举本机已确认的卷。完整扫描走有界队列，局部复核使用同一个目录读取器。
@@ -42,6 +41,8 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
         internal long Next;
         internal bool VerifyFinalPaths;
         internal bool Sequential;
+        internal bool BatchMetadata;
+        private NtfsBatch metadata;
         private readonly string rootKey;
         internal TreeReader(Volume disk,string root,string data,CancellationToken token,long lastId=0)
         {
@@ -66,7 +67,7 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
             ex is Win32Exception { NativeErrorCode: 33 } ? "文件已锁定" : ex is PathTooLongException ? "路径过长" : "无法读取或正在变化";
         private ScanPath Inspect(DiskItem item)
         {
-            var name=Path.GetFileName(item.Path);
+            var name=item.Name??Path.GetFileName(item.Path);
             string skip=null;
             if(item.Indirect)skip="链接、脱机文件或云占位";
             else if(Ntfs.Same(item.Path,Data))skip="本程序数据库";
@@ -78,12 +79,19 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
             {
                 try
                 {
+                    if(!VerifyFinalPaths && item.BatchFact is FileFact candidate && metadata!=null &&
+                        metadata.Confirm(name,candidate))
+                    {
+                        var fast=ScanPath.From(item.Path,candidate,name);
+                        fast.Marker=ReadMarker(item.Path,candidate);
+                        return fast;
+                    }
                     using var handle = Ntfs.Open(item.Path);
                     if (VerifyFinalPaths && !Ntfs.Same(Ntfs.FinalName(handle),item.Path))
                         throw new IOException("受限位置最终路径不符。");
                     var f=Ntfs.Fact(handle,item.Path);
                     if(f.Folder!=item.Directory)throw new IOException();
-                    var row=ScanPath.From(item.Path,f);
+                    var row=ScanPath.From(item.Path,f,name);
                     if(!f.Folder)row.Marker=ReadMarker(item.Path,f);
                     return row;
                 }
@@ -92,8 +100,8 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
             return new ScanPath{Name=name,Flags=item.Flags,Directory=item.Directory?item.Path:null,Skip=skip};
         }
         private static partial string ReadMarker(string path,FileFact fact);
-        // 完整扫描只在同一目录的较大批次内并行读取属性。顺序编号、归属和 SQLite 写入
-        // 仍由单个线程依次完成。小目录、增量复核和严格路径核验沿用顺序读取。
+        // 只在同一目录内并行读取属性。顺序编号、归属和 SQLite 写入仍由单个线程依次完成。
+        // 变更通知只给原本就很大的目录分配批次，严格路径核验始终逐项执行。
         private sealed class Batch
         {
             internal readonly DiskItem[] Files=new DiskItem[256];
@@ -129,15 +137,25 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
                 }
             }
         }
-        internal IEnumerable<ScanPath> Children(ScanPath folder)
-            =>Children(folder,null,Token);
+        private Batch refreshBatch;
+        internal IEnumerable<ScanPath> Children(ScanPath folder,int previousCount=0)
+        {
+            var batch=previousCount>=1024 && Parallelism>1 ? (refreshBatch??=new Batch(Token,Parallelism)) : null;
+            return Children(folder,batch,Token);
+        }
         private IEnumerable<ScanPath> Children(ScanPath folder,Batch batch,CancellationToken stop)
         {
             stop.ThrowIfCancellationRequested();
-            if(!Ntfs.SafeParents(folder.Directory,out _) || Ntfs.TryTag(folder.Directory)!=folder.Key)
+            if(!Ntfs.SafeParents(folder.Directory,out _))
                 throw new IOException("目录边界已变化。");
+            IEnumerable<DiskItem> items;
+            if(metadata==null || VerifyFinalPaths || !metadata.TryRead(folder.Directory,folder.Key,stop,out items))
+            {
+                if(Ntfs.TryTag(folder.Directory)!=folder.Key)throw new IOException("目录边界已变化。");
+                items=Ntfs.Enumerate(folder.Directory);
+            }
             int count=0;
-            foreach(var item in Ntfs.Enumerate(folder.Directory))
+            foreach(var item in items)
             {
                 stop.ThrowIfCancellationRequested();
                 if(batch!=null)
@@ -160,7 +178,8 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
             }
             if(Ntfs.TryTag(folder.Directory)!=folder.Key)throw new IOException("枚举期间目录已变化。");
         }
-        internal int Parallelism=>Sequential || Disk.Removable || VerifyFinalPaths?1:Math.Max(1,Math.Min(3,Environment.ProcessorCount/3));
+        // 元数据读取与 SQLite 写入并行。同目录的请求过多时会相互等待，限制 CPU 和同时打开的句柄。
+        internal int Parallelism=>Sequential || Disk.Removable || VerifyFinalPaths?1:Math.Max(1,Math.Min(2,Environment.ProcessorCount/3));
         internal void Walk(Action<ScanPath> accept,CancellationToken stop,int? workers=null)
         {
             int count=workers??Parallelism;
@@ -199,6 +218,7 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
                 try
                 {
                     var rows=new List<ScanPath>(2048);
+                    if(BatchMetadata && !Sequential && !VerifyFinalPaths)metadata=new NtfsBatch();
                     Walk(row=>{
                         rows.Add(row);
                         if(rows.Count<2048)return;
@@ -206,21 +226,29 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
                     },linked.Token);
                     if(rows.Count>0)queue.Add(rows.ToArray(),linked.Token);
                 }
-                finally{queue.CompleteAdding();}
+                finally{metadata?.Dispose();metadata=null;queue.CompleteAdding();}
             });
             var timer=Stopwatch.StartNew();
             var space=Stopwatch.StartNew();
             long files=0,bytes=0;
+            int pending=0;
+            var flush=Stopwatch.StartNew();
             try
             {
-                foreach(var rows in queue.GetConsumingEnumerable(Token))
+                while(!queue.IsCompleted)
                 {
+                    int wait=pending==0?Timeout.Infinite:(int)Math.Max(0L,480-flush.ElapsedMilliseconds);
+                    if(!queue.TryTake(out var rows,wait,Token))
+                    {
+                        if(pending>0){db.Commit();pending=0;}
+                        continue;
+                    }
                     if(space.Elapsed.TotalSeconds>1.5)
                     {
                         FileIndex.CheckStorage(Data);
                         space.Restart();
                     }
-                    db.Begin();
+                    if(pending==0){db.Begin();flush.Restart();}
                     foreach(var row in rows)
                     {
                         if(row.Name==null)db.Exec("UPDATE entry SET skip=$2 WHERE g=$0 AND n=$1",g,row.Id,row.Skip);
@@ -230,7 +258,13 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
                             if(row.Bytes!=null){files++;bytes+=row.Bytes.Value;}
                         }
                     }
-                    db.Commit();
+                    // 生产者仍以小块交接。仅未发布的新一代合并写事务，限制日志重复改写与锁定时间。
+                    pending+=rows.Length;
+                    if(pending>=16384 || flush.ElapsedMilliseconds>=480)
+                    {
+                        db.Commit();
+                        pending=0;
+                    }
                     if(timer.ElapsedMilliseconds>=220)
                     {
                         progress?.Report(new ProgressInfo{Stage="建立文件索引",Detail=Disk.Name+"  ·  正在读取属性，尚未去重",Count=files,Bytes=bytes});
@@ -238,6 +272,8 @@ VALUES($0,$1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14)",g,Id,Parent,Depth,Nam
                     }
                 }
                 producer.GetAwaiter().GetResult();
+                Token.ThrowIfCancellationRequested();
+                if(pending>0)db.Commit();
             }
             finally
             {

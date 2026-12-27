@@ -14,7 +14,9 @@ namespace SpaceManager
             .GroupBy(x=>x.Id,Info.CI).Select(g=>g.OrderByDescending(x=>x.Generation).First()).ToArray();
 
         // 此对象没有 NTFS 身份，也不发布到 Snapshot。只汇总各卷已计量的主归属。
-        internal DriveData(Snapshot snap,Dictionary<string,Preference> prefs)
+        internal DriveData(Snapshot snap,Dictionary<string,Preference> prefs):this(snap,prefs,false) { }
+        internal static DriveData Summary(Snapshot snap)=>new DriveData(snap,null,true);
+        private DriveData(Snapshot snap,Dictionary<string,Preference> prefs,bool summaryOnly)
         {
             var volumes=Online(snap);
             SourceDisks=volumes;
@@ -28,23 +30,25 @@ namespace SpaceManager
             Disk=new Volume{Id=VolumeScreen.EveryDisk,Root="全部磁盘",Format="汇总",Online=Included>0,Removable=true,
                 Total=volumes.Sum(v=>v.Total),Free=volumes.Sum(v=>v.WholeVolumeKnown?v.Free:v.Available),
                 Available=volumes.Sum(v=>v.Available),Measured=volumes.Sum(v=>v.Measured)};
+            if(summaryOnly)return;
+            var known=volumes.Any(d=>d.Generation>0)?snap.Apps.ToDictionary(x=>x.Id,Info.CI):null;
             var contents=new List<SpaceLeaf>();
             var apps=new Dictionary<string,SpaceLeaf>(Info.CI);
             foreach(var d in volumes)
             {
-                var data=new DriveData(d,snap,prefs);
+                var data=new DriveData(d,snap,prefs,known);
                 int n=0;
                 foreach(var g in data.Groups)
                 foreach(var original in g.Items)
                 {
-                    if(original.App!=null)
+                    if(original.Product is Installed product)
                     {
-                        var key=original.Category+"|"+original.App.Id;
+                        var key=original.Category+"|"+product.Id;
                         if(!apps.TryGetValue(key,out var a))
                         {
-                            prefs.TryGetValue(original.App.Id,out var pref);
-                            a=new SpaceLeaf{Id=original.App.Id,Name=original.Name,Category=original.Category,Subcategory=original.Subcategory,
-                                Source=new AppRow(original.App.App,snap,pref,null,null,false),Bytes=0};
+                            prefs.TryGetValue(product.Id,out var pref);
+                            a=new SpaceLeaf{Id=product.Id,Name=original.Name,Category=original.Category,Subcategory=original.Subcategory,Bytes=0};
+                            a.SetProduct(product,snap,pref,null);
                             apps.Add(key,a);
                             contents.Add(a);Applications.Add(a);
                         }
@@ -85,35 +89,29 @@ namespace SpaceManager
     {
         internal const string EveryDisk="scope:all-online";
         internal bool IsCombined=>Selected==EveryDisk;
-        private DriveData ScopeData()=>IsCombined?new DriveData(Host.Data,Host.Prefs):
-            Drive==null?null:new DriveData(Drive,Host.Data,Host.Prefs);
+        private DriveData ScopeData()=>(IsCombined?new DriveData(Host.Data,Host.Prefs):
+            Drive==null?null:new DriveData(Drive,Host.Data,Host.Prefs))?.VisibleTo(Host.Privacy);
         internal void RefreshScope()
         {
-            if(IsCombined||Comparing)_=Host.RefreshAll();
+            if(IsCombined||Comparing)Host.RequestScan();
             else _=Host.RefreshDisk(Drive);
         }
-        private void QuickScan(object sender,RoutedEventArgs e)
-        {
-            if(IsCombined)ShowDisks(false);else RefreshScope();
-        }
         private void OpenComputer(object sender,RoutedEventArgs e)=>SwitchTab(EveryDisk);
-        private void ShowProportionClick(object sender,RoutedEventArgs e)=>ShowProportions();
-        private void ShowTool(object sender,RoutedEventArgs e)=>Host.ShowSpaceTool((sender as Button)?.Tag as string??"more",Selected);
         private void UpdateCaption(Volume d)
         {
             var section=Map.Group;
             string text=d==null?"连接磁盘后重新扫描":section!=null?
-                Kind.Display(section.Name)+"    ·    "+Info.Bytes(section.Bytes??0)+"    ·    "+
-                    (waitingForPage?"读取明细中":expanded?(Map.Expanded==null?"已全部展开":"已全部展开  ·  上下滚动查看"):objectCount>objectLimit?
-                        $"第 {objectOffset+1:N0}–{Math.Min(objectCount,objectOffset+objectLimit):N0} 项，共 {objectCount:N0} 项":
-                        objectCount.ToString("N0")+" 项   ·   占比按本分类计算"):
+                Info.Bytes(section.Bytes??0)+"   ·   "+(waitingForPage?"读取明细中":objectCount.ToString("N0")+" 项"):
                 (IsCombined?"全部磁盘":d.Name+"  "+Desk.Label(d))+"   ·   已用 "+Info.Bytes(d.Used,2)+" / "+Info.Bytes(d.Total);
             if(section?.Name==Kind.System)
-                text="Windows 系统 · 只读    "+Info.Bytes(section.Bytes,2)+(Map.Data.Split.MissingReserve>0?"   ·   部分预留量未知":"");
+                text="只读   ·   "+Info.Bytes(section.Bytes,2)+"   ·   "+objectCount.ToString("N0")+" 项"+
+                    (Map.Data.Split.MissingReserve>0?"   ·   部分预留量未知":"");
+            if(section!=null && fitAll && Map.PageObjects?.LastOrDefault()?.Source is OneScreenLayout.Overflow remaining)
+                text+="   ·   末块汇总 "+remaining.Count.ToString("N0")+" 项，点击展开";
             if(section==null && d?.Online==true && !IsCombined && d.Generation==0 && !d.Legacy)
                 text=d.Supported?d.Name+"   尚未扫描，按 F5 开始":d.Name+"   仅支持 NTFS 磁盘分析";
             if(d?.Online==false)text=IsCombined?"暂无可汇总的在线磁盘":d.Name+" 已离线，显示上次结果";
-            if(section==null && Map.Data!=null && Map.Data.Classified)
+            if(section==null && d?.Online==true && Map.Data!=null && Map.Data.Classified)
             {
                 var split=Map.Data.Split;
                 if(!split.Used.HasValue)text=(IsCombined?"全部磁盘":d.Name)+"   ·   整卷已用待核对";
@@ -125,14 +123,28 @@ namespace SpaceManager
                     text="已用 "+UsageSplit.Comparable(split.Used,split.Used)+"   ·   分类 "+UsageSplit.Comparable(Map.Data.PrimaryBytes,split.Used);
             }
             bool unindexed=IsCombined?Host.Data.Volumes.Any(v=>v.Supported && v.Generation==0):d?.Supported==true && d.Generation==0;
-            ScanEntry.Visibility=Ui.Show(unindexed && section==null);
-            ScanEntry.Content=IsCombined?"选择磁盘":"扫描本盘";
-            ScanEntry.IsEnabled=!Host.Busy;
+            if(IsCombined && unindexed && section==null)
+                text="部分磁盘尚未扫描，当前仅显示已有读数。按 F5 查看扫描范围。";
             bool warn=d?.Online==true && d.Total>0 && d.Available<d.Total/10 && Host.Db.Flag("lowSpaceHint");
+            bool invalid=!IsCombined && d?.Online==true && (d.IndexError!=null || d.NeedsCheck || d.Total<=0);
+            if(section==null && invalid)
+                text=d.IndexError!=null?"上次索引未完成，请重新扫描":d.Total<=0?"容量待核对":"读数可能已过时，请刷新";
             if(warn)text="剩余不足 10%   ·   "+text;
-            MapCaption.Foreground=warn?Ui.Color("Red"):Desk.Dim;
-            MapCaption.Text=text;MapCaption.ToolTip=text;
-            RatioLink.IsEnabled=d?.Total>0;
+            MapCaption.SetResourceReference(TextBlock.ForegroundProperty,warn?"Red":"Dim");
+            MapCaption.Margin=new Thickness(section==null?0:10,0,0,0);
+            MapCaption.Text=text;
+            MapCaption.ToolTip=section==null?text:Kind.Display(section.Name)+"   ·   "+text+
+                "\n占比按本分类计算。"+(fitAll?"一屏总览，方块按统一比例缩放。":Map.Expanded!=null?"上下滚动查看全部项目。":"");
+            System.Windows.Automation.AutomationProperties.SetHelpText(MapCaption,(string)MapCaption.ToolTip);
+            // 常规的待扫描说明收在扫描按钮中。离线、索引出错、空间不足仍直接提示。
+            bool empty=Map.EmptyOverview;
+            bool attention=warn || invalid || !empty && (d==null || !d.Online || !IsCombined && !d.Supported);
+            DescribeScan();
+            System.Windows.Automation.AutomationProperties.SetHelpText(Map,empty?Map.EmptyMessage().hint:text);
+            MapCaption.Visibility=Ui.Show(section!=null || attention);
+            bool controls=Kind.Paged(Level) || section?.Name==Kind.System || tail;
+            SpaceTools.Visibility=Ui.Show(Analysis==null && !Comparing && !Searching && (controls || attention));
+            if(section!=null)BackButton.ToolTip="返回上一个位置   Alt + ←\n"+MapCaption.ToolTip;
         }
         private sealed class Position
         {
@@ -153,17 +165,13 @@ namespace SpaceManager
         }
         internal void SwitchTab(string id)
         {
+            if(Comparing && comparisonCategory!=""){SelectDriveCore(id,comparisonCategory);return;}
             bool same=id==Selected;
-            string category=!same && Analysis==null && !Searching && !Comparing && Kind.Paged(Level)?Level:"";
-            bool mapClick=Analysis==null && !Searching && !Comparing;
+            bool mapClick=Analysis==null && !Searching && comparison.Visibility!=Visibility.Visible;
+            string category=!same && mapClick && Kind.Paged(Level)?Level:"";
             if(!same)RememberPlace();
-            SelectDrive(id);
-            if(id!=Selected || same)return;
-            if(mapClick)
-            {
-                if(category!=""){Level=category;tail=false;Render(false);}
-                return;
-            }
+            SelectDriveCore(id,category,!same && mapClick);
+            if(id!=Selected || same || mapClick)return;
             if(!positions.TryGetValue(id,out var p))return;
             if(!IsCombined && Drive?.Online!=true)return;
             Level=p.Level;tail=p.Tail;
@@ -248,7 +256,7 @@ namespace SpaceManager
             var footer=Ui.Row();
             if(all.SourceDisks.Any(d=>d.Supported && d.Generation>0 && d.IndexError==null))
                 Ui.Btn("再查一次（只读）",Host.VerifyAllBalances,"Flat").Gap(0,0,0,8).AddTo(footer);
-            Ui.Btn("扫描全部磁盘",()=>{Host.HideDrawer();_=Host.RefreshAll();},"Primary").AddTo(footer);
+            Ui.Btn("扫描全部磁盘",Host.RequestScan,"Primary").AddTo(footer);
             Host.ShowPanel("全部磁盘的用量与核对",panel,footer,550,"balance:all");
         }
 

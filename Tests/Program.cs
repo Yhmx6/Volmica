@@ -15,6 +15,48 @@ namespace SpaceManager.Tests
         public static int Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);
+            if (args.Length == 1 && args[0] == "map-data-only")
+            {
+                NtfsBatchChecks();
+                ExpandedLayoutChecks();
+                OneScreenChecks();
+                ScrollingRowsChecks();
+                DrawerDataChecks();
+                LibraryScrollChecks();
+                ComparisonDataChecks();
+                DriveSlideChecks();
+                VisualMotionChecks();
+                GlassOpticsChecks();
+                PrivateSpaceChecks();
+                Case("CAP01 • 容量环按已用着色，配额不改变整盘分母",()=>
+                {
+                    var v=new Volume{Online=true,Total=1000,Free=75,Available=20};
+                    var reading=new CapacityReading(new[]{v});
+                    Require(reading.Known && reading.Used==925 && reading.Free==75 && reading.Available==20 &&
+                        Math.Abs(reading.Fraction-.925)<.00001);
+                    v.Free=1000;Require(new CapacityReading(new[]{v}).Fraction==0);
+                    v.Free=0;Require(new CapacityReading(new[]{v}).Fraction==1);
+                    v.Free=1001;Require(!new CapacityReading(new[]{v}).Known);
+                    v.Free=80;v.Capacity=new DiskCapacity{CallerOnly=true};
+                    Require(!new CapacityReading(new[]{v,new Volume{Online=true,Total=2400,Free=38}}).Known);
+                    v.Online=false;Require(!new CapacityReading(new[]{v}).Known);
+                });
+                Case("NB07 • 无窗口读取外观配置，损坏时回到默认",()=>
+                {
+                    var cfg=new MapFinish{Mode="sky",Blur=42,FrostLevel=33,Shine=56,Transparency=48,Tint=82};
+                    var copy=MapFinish.Read(Info.Json(cfg));
+                    Require(copy.Mode=="sky" && copy.Blur==42 && copy.FrostLevel==33 && copy.Shine==56 && copy.Transparency==48 && copy.Tint==82);
+                    Require(MapFinish.Read("{").Mode=="default");
+                    Require(MapFinish.Read("{\"Mode\":\"dawn\"}").FrostLevel==58);
+                    cfg.FrostLevel=-1;
+                    Require(MapFinish.Read(Info.Json(cfg)).Mode=="default");
+                    cfg.FrostLevel=50;
+                    cfg.Shine=101;
+                    Require(MapFinish.Read(Info.Json(cfg)).Mode=="default");
+                });
+                Console.WriteLine("PASS=" + Passed + "  FAIL=" + Failed);
+                return Failed==0 && Passed>0?0:1;
+            }
             if (args.Length == 3 && args[0] == "cache-return-abort")
                 return ReturnChild(args[1],args[2]);
             if (args.Length == 3 && args[0] == "fixture-abort")
@@ -31,7 +73,7 @@ namespace SpaceManager.Tests
             Console.WriteLine("x64 = " + Environment.Is64BitProcess + ", CLR = " + Environment.Version);
             Console.WriteLine("WPF " + typeof(System.Windows.Window).Assembly.GetName().Version +
                 "  elevated=" + new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
-            var supported="base catalog uri usage bin ops twovol ui tree map map-live motion frames ui-soak dpi nuget-rebuild volumes junction interrupt end-to-end stress recorder discover measure full-readonly navigation refresh index ownership index-ui cross-index ai-mock index-scale index-flow gallery native-sample cross-flow deepseek welcome products artwork libraries refresh-boundaries capacity system-space verified-data rendered-artwork cache-return cleanup-safety cache-flow sustained-watch refresh-benchmark feed-scale system-history history-ui identity-ui density expanded map-move icon-review desktop workspace-bounds explorer questions insights filecommands simple ledger previews object-ui collections collection-ui relations board showcase migration projects-v1 move-ui platforms acceptance".Split(' ');
+            var supported="base catalog uri usage bin ops twovol ui tree map map-live motion frames ui-soak dpi nuget-rebuild volumes junction interrupt end-to-end stress recorder discover measure full-readonly navigation refresh index index-speed ownership index-ui cross-index ai-mock index-scale index-flow gallery native-sample cross-flow deepseek welcome products artwork libraries refresh-boundaries capacity system-space verified-data rendered-artwork cache-return cleanup-safety cache-flow sustained-watch refresh-benchmark feed-scale system-history history-ui identity-ui density expanded map-move icon-review desktop workspace-bounds explorer questions insights filecommands simple ledger previews object-ui collections collection-ui relations board showcase migration projects-v1 move-ui platforms acceptance".Split(' ');
             if(args.Any(a=>!supported.Contains(a))) {Console.Error.WriteLine("未知的测试套件。");return 2;}
             RunId = Guid.NewGuid().ToString("N");
             Root = Path.Combine(Environment.CurrentDirectory, "qa-samples", "空间 测试 " + RunId);
@@ -83,6 +125,7 @@ namespace SpaceManager.Tests
                 if(args.Contains("navigation")) NavigationTests();
                 if(args.Contains("refresh")) RefreshTests();
                 if(args.Contains("index")) IndexTests();
+                if(args.Contains("index-speed")) IndexSpeedChecks();
                 if(args.Contains("ownership")) OwnershipTests();
                 if(args.Contains("index-ui")) IndexUITests();
                 if(args.Contains("cross-index")) CrossIndexTests();
@@ -91,7 +134,7 @@ namespace SpaceManager.Tests
                 if(args.Contains("products")) ProductTests();
                 if(args.Contains("artwork")) ArtworkTests();
                 if(args.Contains("libraries")) LibraryTests();
-                if(args.Contains("refresh-boundaries")) RefreshBoundaries();
+                if(args.Contains("refresh-boundaries")) { RefreshBoundaries(); NtfsBatchChecks(); }
                 if(args.Contains("capacity")) CapacityTests();
                 if(args.Contains("verified-data")) EvidenceTests();
                 if(args.Contains("rendered-artwork")) ArtworkRelayTests();

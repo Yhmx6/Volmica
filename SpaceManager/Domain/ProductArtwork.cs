@@ -22,7 +22,8 @@ namespace SpaceManager
     {
         private const string Types=@"folder=0 AND skip IS NULL AND
 (lower(substr(name,-4)) IN ('.ico','.exe') OR lower(name) IN ('icon.png','appicon.png','gameicon.png','game_icon.png','app_icon.png','icon.jpg','app.ico'))";
-        internal const string CreateIndex="CREATE INDEX IF NOT EXISTS by_artwork ON entry(g,tag,n) WHERE "+Types;
+        // 候选只随名称、目录类型和可读状态变化。归属 tag 在查询时取，分类调整无需重写图标索引。
+        internal const string CreateIndex="CREATE INDEX IF NOT EXISTS by_artwork ON entry(g,n) WHERE "+Types;
         internal static string NormalizeName(string title)
         {
             if(string.IsNullOrWhiteSpace(title))return "";

@@ -138,7 +138,12 @@ namespace SpaceManager.Tests
                     Icons.SetChoice(db,wb.Id,null);
                     Require(!Icons.HasChoice(wb.Id) && Icons.ForApp(wb,data).Result!=null);
                     win.InspectApp(wb);Pump();
+                    var art = Descendants<Expander>(win.PaneContent).Single(x => AutomationProperties.GetName(x) == "图标与来源");
+                    Require(!art.IsExpanded);
+                    art.IsExpanded = true;
+                    Pump();
                     var retry=Descendants<Button>(win.PaneContent).Single(x=>AutomationProperties.GetName(x)=="重试图标");
+                    Require(retry.IsVisible);
                     long ticket=Icons.Ticket(wb.Id);
                     Click(retry);
                     SpinUntil(()=>Icons.InfoFor(wb.Id)?.Decoded==true);

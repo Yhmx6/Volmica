@@ -56,7 +56,14 @@ namespace SpaceManager.Tests
                     var list=MainWindow.ArtworkTargets(win.Data,100L<<20);
                     Require(list.Any(x=>x.Id==a.Id) && !MainWindow.ArtworkTargets(win.Data,1L<<30).Any(x=>x.Id==a.Id));
                     var task=win.CheckArtwork();SpinUntil(()=>task.IsCompleted,24000);task.GetAwaiter().GetResult();
-                    Require(win.PaneTitle.Text.Contains("图标")&&Descendants<TextBlock>(win.PaneContent).Any(t=>t.Text.Contains("星屿编辑器")));
+                    var search=Descendants<TextBox>(win.PaneContent).Single(b=>AutomationProperties.GetName(b)=="查找图标");
+                    search.Text="星屿";
+                    SpinUntil(()=>Descendants<TextBlock>(win.PaneContent).Any(t=>t.Text.Contains("星屿编辑器")));
+                    Require(win.PaneTitle.Text.Contains("图标") && Descendants<ScrollingRows>(win.PaneContent).Single().Buttons.Count()==1);
+                    search.Text="不存在的演示应用";Pump();
+                    Require(!Descendants<ScrollingRows>(win.PaneContent).Any());
+                    search.Clear();Pump();
+                    Require(Descendants<ScrollingRows>(win.PaneContent).Any());
                     Shot(win.Frame,"artwork-review");
                     Eq(db.Jobs().Count,0);Eq(db.Spending().Requests,0);win.HideDrawer();
                 });

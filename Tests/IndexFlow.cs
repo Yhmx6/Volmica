@@ -136,7 +136,7 @@ namespace SpaceManager.Tests
                 {
                     win.OpenFiles(folder,true,disk.Id);
                     SpinUntil(()=>win.Files.Listing.Items.Count==2);
-                    Click(win.Files.MeasureHere);SpinUntil(()=>!win.Busy && win.Files.Listing.Items.Cast<FileRow>().All(x=>x.Measured));
+                    MeasureHere(win.Files);SpinUntil(()=>!win.Busy && win.Files.Listing.Items.Cast<FileRow>().All(x=>x.Measured));
                     win.Files.Order.SelectedIndex=3;Pump();
                     string file=Blob(folder,"第三个.cs",8192);
                     Finish(win.Files.RefreshHere(true));

@@ -17,29 +17,38 @@ namespace SpaceManager
             var content = new StackPanel();
             Ui.Text(Data.Whole ? "全盘只读扫描" : Data.Volumes.Any(x=>x.Generation>0)?"部分磁盘已建立索引":"应用目录扫描", "PageTitle", "Ink", 21).AddTo(content);
             Ui.Text(Data.Stamp.HasValue ? Info.Time(Data.Stamp) + "  ·  " + TimeSpan.FromMilliseconds(Data.DurationMs).TotalSeconds.ToString("N1", Info.Display) + " 秒" : "尚无完整扫描结果", "Hint").Gap(5, 10).AddTo(content);
-            Ui.Text("磁盘已用是 Windows 提供的卷读数。应用实测只汇总可归属的已分配字节。硬链接去重，跨应用引用单列。").AddTo(content);
+            if (Data.Warnings.Count > 0)
+            {
+                foreach (var warning in Data.Warnings)
+                    Ui.Explanation(warning, "Body", "#935B26", 13).Gap(4).AddTo(content);
+            }
             foreach (var v in Data.Volumes)
             {
                 var p = new StackPanel();
-                Ui.Pair(Ui.Text(v.Name + "  " + (v.Label != "" ? v.Label : "本地磁盘"), "SectionTitle"), Ui.Badge(v.Online ? v.Format : "已离线")).AddTo(p);
+                var detail = new StackPanel();
+                var name = Ui.Explanation(v.Name + "  " + (string.IsNullOrWhiteSpace(v.Label) ? "本地磁盘" : v.Label),
+                    "SectionTitle", "Ink", 16);
+                var diskType = Ui.Text(v.Online ? v.Format : "已离线", "Hint", v.Online ? "Dim" : "Accent");
+                diskType.VerticalAlignment = VerticalAlignment.Center;
+                Ui.Pair(name, diskType.Gap(0, 0, 10)).AddTo(p);
                 var size = Data.Apps.Sum(a => a.SizeOn(v.Id, !v.Online) ?? 0);
-                void Measure(string label, string value)
-                {
-                    Ui.Pair(Ui.Text(label, "Hint"), Ui.Text(value, "Body", "Ink", 13)).Gap(4).AddTo(p);
-                }
-                Ui.Meter(v.Total > 0 ? (double)v.Used / v.Total : 0, Ui.DriveColor(v.Name)).Gap(12, 8).AddTo(p);
-                Measure(v.Online ? "磁盘已用" : "上次磁盘已用", v.WholeVolumeKnown ? Info.Bytes(v.Used) : "账户口径，整卷未知");
-                Measure("当前用户可用", v.Online ? Info.Bytes(v.Available) : "离线");
-                if (v.Cluster > 0)
-                    Measure("分配单元", Info.Bytes(v.Cluster));
+                void Measure(string label, string value) => Ui.Fact(label, value).Gap(4).AddTo(detail);
+                void Metric(string label, string value) => Ui.Fact(label, value).Gap(3).AddTo(p);
+                if (v.Generation > 0 && (v.IndexError != null || v.NeedsCheck))
+                    Ui.Explanation(v.IndexError ?? "存在待核对的变化，请按 F5。", "Body", "#935B26", 13).Gap(6).AddTo(p);
                 if (v.Removable)
                     Ui.Text("移动设备只读，不执行移动或回收。", "Body", "#925322", 12.5).Gap(5).AddTo(p);
+                if (v.WholeVolumeKnown && v.Total > 0)
+                    Ui.Meter((double)v.Used / v.Total, Ui.DriveColor(v.Name), 5).Gap(13, 9).AddTo(p);
+                Metric(v.Online ? "磁盘已用" : "上次磁盘已用", v.WholeVolumeKnown ? Info.Bytes(v.Used) : "账户口径，整卷未知");
+                if (v.Online) Metric("当前用户可用", Info.Bytes(v.Available));
+                if (v.Cluster > 0) Measure("分配单元", Info.Bytes(v.Cluster));
                 if(v.Generation==0 && v.Supported)
                 {
-                    Ui.Explanation(v.IndexError??"本盘还没有已发布的文件索引，下方可能是历史汇总。","Body","Sub",13).Gap(8).AddTo(p);
+                    Ui.Explanation(v.IndexError??"未建立索引，以下可能是历史汇总。","Body","Sub",13).Gap(8).AddTo(p);
                     Ui.Btn("补齐本盘索引",()=>{HideDrawer();_=RefreshDisk(v);},"Link").Gap(5).AddTo(p);
                 }
-                if(v.DeferredFolders>0)Measure("补扫时暂时受限的目录",v.DeferredFolders+" 个");
+                if(v.DeferredFolders>0)Metric("补扫时受限的目录", v.DeferredFolders + " 个");
                 if (v.SweepTime > 0)
                 {
                     Measure("应用和游戏", Info.Bytes(v.Generation>0?v.Breakdown.Where(x=>x.Kind==Kind.App||x.Kind==Kind.Game).Sum(x=>x.Bytes):size));
@@ -50,38 +59,52 @@ namespace SpaceManager
                         Measure("尚未分到具体游戏",Info.Bytes(v.UnresolvedGames));
                         Measure("已计量合计",Info.Bytes(v.Measured));
                         Measure("已找到，尚未分类",Info.Bytes(v.PendingBytes)+(v.Measured>0?"  ·  "+((double)v.PendingBytes/v.Measured).ToString("P2"):"  ·  无样本"));
-                        Measure("计量覆盖率",v.Used<=0?"无样本":v.Measured>v.Used?"读数变化，需复核":((double)v.Measured/v.Used).ToString("P2"));
-                        if(v.IndexError!=null || v.NeedsCheck)Ui.Text(v.IndexError??"存在待核对的变化，请按 F5。","Hint").Gap().AddTo(p);
-                        if(v.Skipped>0)Ui.Btn("查看跳过原因",()=>ShowSkipped(v),"Link").Gap().AddTo(p);
+                        Metric("计量覆盖率", !v.WholeVolumeKnown ? "整卷未知" : v.Used<=0?"无样本":v.Measured>v.Used?"读数变化，需复核":((double)v.Measured/v.Used).ToString("P2"));
                     }
                     else if (v.Whole) Measure("其他可读取文件", Info.Bytes(v.Other));
-                    Measure("已扫描文件数", v.Files.ToString("N0", Info.Display));
-                    Measure("跳过或受限项", v.Skipped.ToString("N0", Info.Display));
-                    if(v.Generation>0)Measure("占用差额",v.Difference.HasValue?Info.Signed(v.Difference.Value):"整卷未知");
-                    Ui.Explanation(Info.Time(v.LastScan)+"  ·  "+(v.Generation>0?"已发布文件索引":v.Whole?"历史汇总 · 未建立有效文件索引":"应用目录范围"),"Hint").Gap(8).AddTo(p);
+                    if (v.Skipped > 0 && v.Generation > 0)
+                    {
+                        var skipped = Ui.DetailLink("跳过或受限项", () => ShowSkipped(v), v.Skipped.ToString("N0", Info.Display));
+                        skipped.Padding = new Thickness(5, 3, 5, 3);
+                        skipped.MinHeight = 35;
+                        skipped.Help("查看跳过原因").Gap(4, 0, -6, -6).AddTo(p);
+                    }
+                    else if (v.Skipped > 0) Metric("跳过或受限项", v.Skipped.ToString("N0", Info.Display));
+                    else Measure("跳过或受限项", "0");
+                    if (v.Generation > 0) Measure("占用差额", v.Difference.HasValue ? Info.Signed(v.Difference.Value) : "整卷未知");
+                    var scope = v.Generation > 0 ? "已发布文件索引" : v.Whole ? "历史汇总 · 未建立有效文件索引" : "应用目录范围";
+                    Ui.Explanation(Info.Time(v.LastScan) + "  ·  " + scope, "Hint").Gap(9, 7).AddTo(detail);
                 }
                 else
                     Ui.Text(v.Supported ? "尚无本盘快照" : "当前卷不可扫描", "Hint").Gap(9).AddTo(p);
-                Ui.Btn(v.Legacy?"旧版汇总与日期":"查看构成与变化",()=>ShowBalance(v),"Link").Gap(7).AddTo(p);
-                Ui.Card(p).Gap(12).AddTo(content);
+                if (detail.Children.Count > 0)
+                {
+                    var label = "计量明细";
+                    var count = v.SweepTime > 0 ? v.Files.ToString("N0", Info.Display) + " 个文件" : "";
+                    var caption = Ui.Pair(Ui.Text(label, "Body", "Ink", 13), Ui.Text(count, "Body", "Sub", 13));
+                    Ui.Disclosure(v.Name + " " + label + " " + count, detail, caption)
+                        .Gap(7, 1, -6, -6).AddTo(p);
+                }
+                var report = Ui.DetailLink(v.Legacy ? "旧版汇总与日期" : "构成与变化", () => ShowBalance(v));
+                report.Padding = new Thickness(5, 3, 5, 3);
+                report.MinHeight = 35;
+                report.Gap(0, 0, -6, -6).AddTo(p);
+                Ui.Card(p, 16).Gap(11).AddTo(content);
             }
             var indexed=Data.Volumes.Where(x=>x.Supported && x.Generation>0 && x.IndexError==null).ToArray();
             if(indexed.Length>0)
             {
-                Ui.Section("已建立索引的在线磁盘").AddTo(content);
-                long measured=indexed.Sum(x=>x.Measured),pending=indexed.Sum(x=>x.PendingBytes);
-                Ui.Explanation("已计量 "+Info.Bytes(measured)+"   ·   已找到，尚未分类 "+Info.Bytes(pending)+(measured>0?"（"+((double)pending/measured).ToString("P2")+"）":"")).AddTo(content);
-                Ui.Explanation("只包含有有效索引的磁盘。未核实的卷读数差额单独报告，不能当作可释放空间。","Hint").Gap(4).AddTo(content);
+                Ui.Section("在线索引合计").AddTo(content);
+                long measured = indexed.Sum(x => x.Measured), pending = indexed.Sum(x => x.PendingBytes);
+                Ui.Fact("已计量", Info.Bytes(measured)).AddTo(content);
+                Ui.Fact("已找到，尚未分类", Info.Bytes(pending) + (measured > 0 ?
+                    "  ·  " + ((double)pending / measured).ToString("P2") : "")).Gap(4).AddTo(content);
             }
-            if (Data.Warnings.Count > 0)
-            {
-                Ui.Section("需要留意").AddTo(content);
-                foreach (var warning in Data.Warnings)
-                    Ui.Text(warning, "Body", "#935B26").Gap(4).AddTo(content);
-            }
-            Ui.Section("如何理解差额").AddTo(content);
-            Ui.Text("应用目录之外的个人文件、系统元数据、快照、访问限制以及扫描期间的写入都会造成差额。全盘扫描也无法覆盖全部存储层。扫描器只读文件属性，不沿联接重复计算。").AddTo(content);
-            Ui.Text("“≥”表示还有不可读取或离线的部分。登记估计仅供参考。GiB 以 1024³ 字节计算。", "Body").Gap(10).AddTo(content);
+            var guide = new StackPanel();
+            Ui.Text("磁盘已用来自 Windows 的整卷读数。应用实测只汇总可归属的已分配字节，硬链接去重，跨应用引用单列。", "Body", "Sub", 13).AddTo(guide);
+            Ui.Text("在线索引合计只包含有有效索引的磁盘。个人文件、系统元数据、快照、访问限制以及扫描期间的写入都可能产生差额。差额不代表可释放空间。", "Body", "Sub", 13).Gap(8).AddTo(guide);
+            Ui.Text("扫描器只读文件属性，不沿联接重复计算。“≥”表示还有不可读取或离线的部分。登记估计仅供参考。1 GiB 为 1024³ 字节。", "Body", "Sub", 13).Gap(8).AddTo(guide);
+            Ui.Disclosure("计量口径与差额", guide).Gap(14, 0, -6, -6).AddTo(content);
             var bottom = Ui.Row(Ui.Btn("返回", HideDrawer), Ui.Btn("重新扫描应用", async () => { if (!Idle()) return; HideDrawer(); await Scan(); }, "Primary").Gap(0, 0, 10));
             bottom.HorizontalAlignment = HorizontalAlignment.Right;
             ShowPanel("扫描报告", content, bottom, 470);
@@ -116,22 +139,8 @@ namespace SpaceManager
                     return;
                 }
                 string dir = Path.GetDirectoryName(path);
-                var body = new StackPanel();
-                Ui.Text("添加应用", "SectionTitle").AddTo(body);
-                Ui.Text("不运行所选程序。请确认所在文件夹是否只包含这一款应用。").Gap(8, 10).AddTo(body);
-                Ui.PathText(path).AddTo(body);
-                Ui.Text("显示名称", "Hint").Gap(14, 5).AddTo(body);
-                var input = Ui.Edit(Path.GetFileNameWithoutExtension(path), "应用名称").AddTo(body);
                 bool allowed = Discovery.ReasonableRoot(dir) && !Data.Apps.SelectMany(a => a.Roots).Any(r => Ntfs.Inside(dir, r.Path) || Ntfs.Under(r.Path, dir));
-                var directory = new CheckBox { Content = "按整个独立文件夹核算", IsChecked = false, IsEnabled = allowed }.Gap(15, 4).AddTo(body);
-                Ui.Text(allowed ? "默认只按已选主程序计量。勾选后会统计其所在文件夹内的所有可访问文件。" : "所在文件夹可能包含其他应用或个人资料，本次只统计主程序。", "Body", "Dim", 13).AddTo(body);
-                var window = Ui.Dialog(this, "添加应用", body, 530);
-                var button = Ui.Btn("添加并扫描", () => { if (!string.IsNullOrWhiteSpace(input.Text)) window.DialogResult = true; }, "Primary");
-                var cancel = Ui.Btn("取消", () => window.DialogResult = false);
-                cancel.IsCancel = true;
-                var buttons = Ui.Row(cancel, button.Gap(0, 0, 9));
-                buttons.HorizontalAlignment = HorizontalAlignment.Right;
-                buttons.Gap(16).AddTo(body);
+                var window = BuildRegistration(path, allowed, out var input, out var directory);
                 if (window.ShowDialog() == true)
                 {
                     var p = new Preference
@@ -148,8 +157,29 @@ namespace SpaceManager
             });
         }
 
+        internal Window BuildRegistration(string path, bool allowed, out TextBox input, out CheckBox directory)
+        {
+            var body = new StackPanel();
+            Ui.PathText(path).Gap(0, 14).AddTo(body);
+            Ui.Text("显示名称", "Hint").Gap(0, 5).AddTo(body);
+            input = Ui.Edit(Path.GetFileNameWithoutExtension(path), "应用名称").AddTo(body);
+            directory = new CheckBox { Content = "按整个独立文件夹核算", IsChecked = false, IsEnabled = allowed };
+            if (allowed) directory.Gap(14, 0).AddTo(body);
+            Ui.Explanation(allowed ? "不运行主程序。仅当该文件夹只含本应用时，才勾选整目录统计。"
+                : "所在文件夹可能包含其他应用或个人资料。只统计主程序，不运行它。", "Body", "Sub", 13).Gap(8).AddTo(body);
+            var window = Ui.Dialog(this, "添加应用", body, 502, out var actions);
+            var field = input;
+            var button = Ui.Btn("添加并扫描", () =>
+            {
+                if (!string.IsNullOrWhiteSpace(field.Text)) window.DialogResult = true;
+            }, "Primary");
+            Ui.DialogButtons(window, actions, button);
+            Ui.PrepareInput(window, input, button);
+            return window;
+        }
+
         internal void InspectApp(Installed app) => InspectApp(app, 0);
-        private void InspectApp(Installed app, int initialPage)
+        private void InspectApp(Installed app, int initialPage, bool showArtwork = false)
         {
             var a = Data.Get(app.Id) ?? app;
             var pref = GetPref(a.Id);
@@ -157,10 +187,9 @@ namespace SpaceManager
             var heading = new Grid();
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
             heading.ColumnDefinitions.Add(new ColumnDefinition());
-            var label = Ui.Text(a.Badge, "SectionTitle", null, 23);
-            label.Foreground = Icons.Paint(a.Name, true);
+            var label = Ui.Text(a.Badge, "SectionTitle", "Ink", 23);
             label.HorizontalAlignment = HorizontalAlignment.Center;
-            var medium = new Border { Width = 47, Height = 47, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Left, Background = Icons.Paint(a.Name), Child = label };
+            var medium = new Border { Width = 47, Height = 47, CornerRadius = new CornerRadius(12), HorizontalAlignment = HorizontalAlignment.Left, Background = Brushes.Transparent, Child = label };
             heading.Children.Add(medium);
             int revision=0;
             async void LoadIcon()
@@ -169,21 +198,20 @@ namespace SpaceManager
                 var eventId = Icons.Ticket(a.Id);
                 var icon = await Icons.ForOwner(a.Id,Data);
                 if (shuttingDown || mine!=revision || eventId != Icons.Ticket(a.Id))return;
-                if(icon==null){medium.Background=Icons.Paint(a.Name);medium.Child=label;return;}
-                medium.Background = Brushes.Transparent;
-                medium.Child = new Image { Source = icon, Height = 42, Width = 42 };
+                medium.Child = (FrameworkElement)AppSymbol.Element(icon, 36, a.Badge) ?? label;
             }
             LoadIcon();
             TrackArtwork(medium,a.Id,LoadIcon);
             var names = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-            var title = Ui.Text(a.Name, "SectionTitle", "Ink", 19);
+            var title = Ui.Text(a.Name, "SectionTitle", "Ink", a.Name.Length > 25 ? 17 : 20);
             title.TextWrapping = TextWrapping.Wrap;
             title.AddTo(names);
-            Ui.Text(string.Join("  ·  ", new[] { AppPurpose.Resolve(a,pref).Name, a.Version }.Where(s => !string.IsNullOrWhiteSpace(s))), "Hint").Gap(4).AddTo(names);
+            Ui.Explanation(string.Join("  ·  ", new[] { AppPurpose.Resolve(a,pref).Name, a.Version }
+                .Where(s => !string.IsNullOrWhiteSpace(s))), "Hint").Gap(3).AddTo(names);
             Grid.SetColumn(names, 1);
             heading.Children.Add(names);
-            heading.AddTo(sheet);
-            ArtworkControls(a.Id,()=>InspectApp(a,initialPage)).Gap(4).AddTo(sheet);
+            int currentPage = initialPage;
+            ArtworkControls(a.Id, heading, () => InspectApp(a, currentPage, true)).AddTo(sheet).IsExpanded = showArtwork;
             if ((a.PackageFamily??"").StartsWith("WorkBuddyShareTarget_",StringComparison.OrdinalIgnoreCase))
                 Ui.Explanation("已核实 WorkBuddy 的分享组件。主程序的安装状态需要另行确认，工作资料和模型独立计量并保留。").Gap(7).AddTo(sheet);
             var segments = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1 };
@@ -203,15 +231,19 @@ namespace SpaceManager
                 tabs[index].Checked += (s, e) =>
                 {
                     for (int k = 0; k < pages.Length; k++) pages[k].Visibility = Ui.Show(k == index);
+                    currentPage = index;
+                    if (PaneContent.Content == sheet) PaneFoot.Visibility = Ui.Show(index == 3);
                     PaneScroll.ScrollToTop();
                 };
             }
             tabs[initialPage].IsChecked = true;
             var content = pages[0];
             var hero = new StackPanel();
-            var badge = Ui.Badge(AppPurpose.Resolve(a,pref).Name);
-            Ui.Pair(Ui.Text("已核实的在线占用", "Hint"), badge).AddTo(hero);
-            Ui.Text((a.HasGap() && a.SizeOn() != null ? "≥ " : "") + Info.Bytes(a.SizeOn()), "PageTitle", "Ink", 26).Gap(4).AddTo(hero);
+            var size = a.SizeOn();
+            var used = Ui.Text((a.HasGap() && size != null ? "≥ " : "") + Info.Bytes(size, 2), "PageTitle", "Ink", 31);
+            var measurement = Ui.Text("在线占用", "Hint", "Sub").Help("已核实的在线占用，离线位置单独列出。");
+            measurement.VerticalAlignment = VerticalAlignment.Center;
+            Ui.Pair(used, measurement).Gap(0, 5).AddTo(hero);
             string RoleLabel(string role)
             {
                 if (string.IsNullOrEmpty(role)) return "其他位置";
@@ -220,22 +252,18 @@ namespace SpaceManager
                 if (role == "已知主程序") return "主程序文件";
                 return role;
             }
-            var parts = new WrapPanel();
+            var parts = new StackPanel();
             foreach (var bucket in a.Selected().GroupBy(r => RoleLabel(r.Role)).OrderByDescending(g => g.Sum(r => r.Bytes ?? 0)))
             {
                 var amount = bucket.Any(r => r.Bytes.HasValue) ? (long?)bucket.Sum(r => r.Bytes ?? 0) : null;
                 string partial = amount.HasValue && bucket.Any(r => r.Skip > 0 || !r.Bytes.HasValue) ? "≥ " : "";
                 var tip = string.Join("\n", bucket.Select(r => r.Drive + "  " + r.Role + "  " + r.Size));
-                var b = Ui.Btn(bucket.Key + "  " + partial + Info.Bytes(amount), () => tabs[1].IsChecked = true, "Quiet");
-                b.FontSize = 12.5;
-                b.MinHeight = 25;
-                b.Padding = new Thickness(8, 4, 8, 4);
-                b.Background = Ui.Color("#DCEEE7");
-                b.Foreground = Ui.Color("#165E51");
-                b.ToolTip = tip + "\n查看位置明细";
-                b.Gap(6, 0, 0, 6).AddTo(parts);
+                Ui.DetailLink(bucket.Key, () =>
+                {
+                    tabs[1].IsChecked = true;
+                    tabs[1].Focus();
+                }, partial + Info.Bytes(amount, 2)).Help(tip + "\n查看位置明细").AddTo(parts);
             }
-            if (parts.Children.Count > 0) parts.Gap(1, 2).AddTo(hero);
             foreach (var g in a.Roots.GroupBy(r => new {r.VolId, r.Historical}))
             {
                 var disk = Data.Drive(g.Key.VolId);
@@ -245,8 +273,8 @@ namespace SpaceManager
                     description += "  ·  上次读数";
                 if (!g.Key.Historical && g.Any(r => r.Skip > 0 || !r.Bytes.HasValue || r.Role == "已知主程序") && bytes.HasValue)
                     description += "  ·  部分可读";
-                var pair = Ui.Pair(Ui.Text(description, "Hint", "Sub"), Ui.Text(Info.Bytes(bytes), "Hint", "Ink"));
-                pair.Gap(9, 4).AddTo(hero);
+                Ui.Pair(Ui.Text(description, "Hint", "Sub", 13.5), Ui.Text(Info.Bytes(bytes, 2), "Hint", "Ink", 13.5))
+                    .Gap(10, 6).AddTo(hero);
                 var total = a.Roots.Where(r => r.Historical == g.Key.Historical).Sum(x => x.Bytes ?? 0);
                 if (bytes.HasValue && total > 0)
                     Ui.Meter((double)bytes.Value / total, Ui.DriveColor(g.First().Drive), 5).AddTo(hero);
@@ -255,7 +283,8 @@ namespace SpaceManager
                 Ui.Text(a.Note, "Body", "Sub", 13).Gap(7).AddTo(hero);
             if (a.Estimate.HasValue)
                 Ui.Text("登记估计 " + Info.Bytes(a.Estimate) + "，未加入实测量", "Hint").Gap(9).AddTo(hero);
-            Ui.Card(hero, 15, "#F1F8F5").Gap(17).AddTo(content);
+            Ui.Card(hero, 18).Gap(13, 7).AddTo(content);
+            if (parts.Children.Count > 0) parts.AddTo(content);
             var library=Data.Volumes.SelectMany(v=>v.Breakdown.Where(x=>x.Kind==Kind.Game && x.Owner!=a.Id &&
                 x.Association.Split('|').Contains(a.Id,Info.CI)).Select(x=>(Disk:v,Part:x))).ToList();
             if(library.Count>0)
@@ -269,12 +298,15 @@ namespace SpaceManager
                 }
             }
             if(Data.Volumes.Any(x=>x.Generation>0))
-                Ui.Btn("按用途查看 · 关联项目与共享占用",()=>ShowOwnership(a.Id,a.Name),"Link").Gap(8).AddTo(content);
-            if (!string.IsNullOrEmpty(a.Publisher))
-                Ui.Text(a.Publisher, "Body", "Dim", 13).Gap(10).AddTo(content);
-            Ui.Text("来源  " + (string.IsNullOrEmpty(a.SteamId)?a.Source:"游戏平台登记"), "Body", "Dim", 13).Gap(4).AddTo(content);
+                Ui.DetailLink("关联项目与共享占用", () => ShowOwnership(a.Id, a.Name)).AddTo(content);
+            var metadata = new StackPanel();
+            if (!string.IsNullOrWhiteSpace(a.Publisher)) Ui.Fact("发布者", a.Publisher).AddTo(metadata);
+            var origin = string.IsNullOrEmpty(a.SteamId) ? a.Source : "游戏平台登记";
+            if (!string.IsNullOrWhiteSpace(origin)) Ui.Fact("来源", origin).Gap(metadata.Children.Count == 0 ? 0 : 7).AddTo(metadata);
+            if (metadata.Children.Count > 0)
+                new Border { BorderBrush = Ui.Color("Edge"), BorderThickness = new Thickness(0, 1, 0, 0),
+                    Padding = new Thickness(10, 13, 10, 0), Child = metadata }.Gap(10).AddTo(content);
             content = pages[2];
-            Ui.Section("分类").AddTo(content);
             var choices=new ComboBox{ItemsSource=new[]{Kind.App,Kind.Game},SelectedItem=AppPurpose.Resolve(a,pref).Name,MinHeight=35};
             System.Windows.Automation.AutomationProperties.SetName(choices,"分类");
             void ApplyKind(bool automatic)
@@ -286,18 +318,21 @@ namespace SpaceManager
                 p.Tags=string.Join("，",existing);
                 WritePref(p);HideDrawer();Toast(automatic?"已恢复自动分类。":"分类已更新。");
             }
-            Ui.Pair(choices,Ui.Btn("保存",()=>ApplyKind(false),"Primary").Gap(0,0,8)).AddTo(content);
-            Ui.Btn("恢复自动识别",()=>ApplyKind(true),"Link").Gap(7).AddTo(content);
-            Ui.Explanation("只更改应用或游戏的分类。不会移动文件或改动 Windows 的记录。").Gap(7).AddTo(content);
+            var save = Ui.Btn("保存", () => ApplyKind(false), "Primary")
+                .Help("只更改应用或游戏的分类。不会移动文件或改动 Windows 的记录。");
+            Ui.Pair(choices, save.Gap(0, 0, 10)).Gap(17).AddTo(content);
+            Ui.Btn("恢复自动识别", () => ApplyKind(true), "Link").Gap(7).AddTo(content).HorizontalAlignment = HorizontalAlignment.Left;
             content = pages[1];
-            Ui.Pair(Ui.Section("安装位置与关联资料"), Ui.Btn("＋ 关联目录", () => Associate(a), "Link").Gap(12)).AddTo(content);
+            Ui.Pair(Ui.Section("安装与资料"), Ui.Btn("关联目录", () => Associate(a), "Link", ToolSymbol.Add).Gap(12)).AddTo(content);
             foreach (var r in a.Roots)
             {
                 var folder = new StackPanel();
                 Ui.Pair(Ui.Text(r.Role, "SectionTitle", "Ink", 14), Ui.Text(r.Size, "Hint", "Sub")).AddTo(folder);
                 Ui.PathText(r.Path).Gap(5).AddTo(folder);
                 Ui.Text(r.Status + (r.Scanned > 0 ? "  ·  " + r.Count.ToString("N0", Info.Display) + " 个文件" : ""), "Body", r.Skip > 0 || r.Historical ? "#945C31" : "Dim", 12.5).Gap(3).AddTo(folder);
-                Ui.Text(r.Source + (r.Bytes.HasValue ? "  ·  逻辑大小 " + Info.Bytes(r.Logical) : ""), "Body", "Dim", 12).AddTo(folder);
+                var facts = string.Join("  ·  ", new[] { r.Source, r.Bytes.HasValue ? "逻辑大小 " + Info.Bytes(r.Logical) : "" }
+                    .Where(x => !string.IsNullOrWhiteSpace(x)));
+                if (facts != "") Ui.Explanation(facts, "Hint", "Dim", 12.5).Gap(3).AddTo(folder);
                 if (r.Historical && r.Scanned > 0)
                     Ui.Text("上次核实 " + Info.Time(new DateTime(r.Scanned, DateTimeKind.Utc)), "Hint").AddTo(folder);
                 var open = Ui.Btn("打开位置", () => Try(() => { RequireVolume(r); Shell.ShowLocation(r.Path); }), "Link");
@@ -322,20 +357,43 @@ namespace SpaceManager
             if (a.Roots.Count == 0)
                 Ui.Text("没有可安全归属的位置。可以手动关联独立目录。").AddTo(content);
             content = pages[3];
-            Ui.Section("Windows 使用历史").AddTo(content);
-            var history=Ui.Explanation("正在核对系统记录…","Body","Sub",13).Gap(5).AddTo(content);
+            Ui.Pair(Ui.Section("Windows 使用历史"), Ui.Btn("使用统计", () => StatsFor(a.Id), "Link").Gap(11)).AddTo(content);
+            var history = new StackPanel().Gap(2).AddTo(content);
+            Ui.Explanation("正在核对系统记录…", "Body", "Sub", 13).AddTo(history);
             async void DisplayHistory()
             {
                 await LoadHistory();
                 if(shuttingDown)return;
-                history.Text=History.Description(a.Id,GetPref(a.Id).Excluded);
+                FillUsage(history, a.Id);
             }
             DisplayHistory();
-            var ignore=new CheckBox{Content="隐藏此应用匹配到的系统记录",IsChecked=pref.Excluded}.Gap(10).AddTo(content);
-            ignore.Click+=(s,e)=>{var p=GetPref(a.Id);p.Excluded=ignore.IsChecked==true;WritePref(p);DisplayHistory();};
-            Ui.Text("仅影响空间管理器的显示，不修改 Windows 历史。","Body","Dim",12.5).Gap(5).AddTo(content);
-            Ui.Btn("查看系统历史",()=>StatsFor(a.Id),"Link").Gap(5).AddTo(content);
-            Ui.Text("主程序识别", "SectionTitle", "Ink", 14).Gap(13, 4).AddTo(content);
+            var showUsage = new CheckBox { Content = "显示使用记录", Style = Ui.Style("PreferenceToggle"), IsChecked = !pref.Excluded }
+                .Help("仅影响空间管理器的显示，不修改 Windows 历史。");
+            System.Windows.Automation.AutomationProperties.SetName(showUsage, "显示使用记录");
+            bool savingUsage = false;
+            void SaveUsage(object sender, RoutedEventArgs args)
+            {
+                if (savingUsage) return;
+                var p = GetPref(a.Id);
+                bool hidden = showUsage.IsChecked != true;
+                if (p.Excluded == hidden) return;
+                savingUsage = true;
+                try
+                {
+                    Try(() =>
+                    {
+                        p.Excluded = hidden;
+                        WritePref(p);
+                    });
+                    showUsage.IsChecked = !GetPref(a.Id).Excluded;
+                    DisplayHistory();
+                }
+                finally { savingUsage = false; }
+            }
+            showUsage.Checked += SaveUsage;
+            showUsage.Unchecked += SaveUsage;
+            Ui.Card(showUsage, 0).Gap(12).AddTo(content);
+            Ui.Section("主程序识别").AddTo(content);
             if (pref.ProcessLink != null)
             {
                 var actual = pref.ProcessLink.Mapped(Data.Volumes);
@@ -354,13 +412,14 @@ namespace SpaceManager
             }
             else
             {
-                Ui.Text("使用时长没有正确归属时，可以选择这款应用的主程序。选择不会启动程序，也不改变目录占用。", "Body", "Dim", 13).AddTo(content);
-                Ui.Btn("手动关联主程序…", () => LinkProgram(a), "Link").Gap(4).AddTo(content).HorizontalAlignment = HorizontalAlignment.Left;
+                Ui.Btn("手动关联主程序…", () => LinkProgram(a), "Link")
+                    .Help("按主程序匹配使用记录。选择不会启动程序，也不改变目录占用。")
+                    .AddTo(content).HorizontalAlignment = HorizontalAlignment.Left;
             }
-            Ui.Section("处理方式").AddTo(content);
+            Ui.Section("管理").AddTo(content);
             if(PlatformTransfer.Provider(a)!="")
                 Ui.Btn("通过官方工具搬家",()=>PlatformOptions(a),"Primary").Gap(4,8).AddTo(content);
-            else Ui.Explanation("此项暂不支持直接搬家。普通资料可以单独从文件整理页操作。").Gap(5,8).AddTo(content);
+            else Ui.Text("暂不支持直接搬家", "Hint").Help("普通资料可在文件页单独管理。").Gap(2, 6).AddTo(content);
             Ui.Text(a.OnlyManual ? "移除手动条目只取消本机关联，原文件保留。" : "安装目录受保护。需要卸载时，请在系统或游戏平台中确认操作。", "Body", "Dim", 13).AddTo(content);
             var footer = Ui.Row();
             if (a.OnlyManual)
@@ -378,6 +437,7 @@ namespace SpaceManager
             else
                 Ui.Btn(a.SteamId != "" ? "前往游戏平台管理" : "系统卸载入口", () => Uninstall(a)).AddTo(footer);
             ShowPanel("应用详情", sheet, footer, 474, "app:" + a.Id);
+            PaneFoot.Visibility = Ui.Show(currentPage == 3);
         }
         private static void RequireVolume(RootInfo r)
         {

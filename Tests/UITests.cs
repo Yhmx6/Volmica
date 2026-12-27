@@ -76,6 +76,20 @@ namespace SpaceManager.Tests
             provider.Invoke();
             Pump(65);
         }
+        private static void MeasureHere(FilesView view)
+        {
+            Click(view.FileMore);
+            var menu=view.FileMore.ContextMenu;
+            Require(menu?.IsOpen==true);
+            var commands=menu.Items.OfType<MenuItem>().ToArray();
+            Require(commands.Any(item=>Equals(item.Header,"新建文件夹")) && commands.Any(item=>Equals(item.Header,"粘贴为副本…")));
+            var measure=commands.Single(item=>Equals(item.Header,"核算目录"));
+            Require(measure.IsVisible && measure.IsEnabled);
+            var peer=new MenuItemAutomationPeer(measure);
+            ((IInvokeProvider)peer.GetPattern(PatternInterface.Invoke)).Invoke();
+            Pump(65);
+            Require(!menu.IsOpen);
+        }
         private static Snapshot SampleData()
         {
             long gb = 1073741824L;
@@ -231,7 +245,12 @@ namespace SpaceManager.Tests
                     Pump();
                     Shot(win.Frame, "04-detail");
                     Shot(win.Frame, "detail-native", 1.25);
+                    Require(!win.PaneFoot.IsVisible);
+                    var manage = Descendants<RadioButton>(win.PaneContent).Single(b => Equals(b.Content, "使用与管理"));
+                    manage.IsChecked = true;
+                    Pump();
                     var system = Descendants<Button>(win.PaneFoot).Single(b => AutomationProperties.GetName(b) == "系统卸载入口");
+                    Require(system.IsVisible && system.IsEnabled);
                     DeclineInTestWindow(win, "应用和功能", () => Click(system), false);
                     Require(db.Jobs().Count == 0);
                     win.HideDrawer();
@@ -307,7 +326,7 @@ namespace SpaceManager.Tests
                     Pump();
                     win.Files.ListMode.IsChecked = true;
                     Pump();
-                    Click(win.Files.MeasureHere);
+                    MeasureHere(win.Files);
                     for (int retry = 0; retry < 40 && win.Busy; retry++)
                         Pump(60);
                     Require(win.Files.Listing.Items.Cast<FileRow>().All(f => f.Measured), "所有文件及目录均应有核算状态");

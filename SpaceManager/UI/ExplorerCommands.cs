@@ -53,7 +53,7 @@ namespace SpaceManager
         }
         private void UpdateIntro()
         {
-            string caption="从空白处拖动框选，拖动文件可预览移动。";
+            string caption="";
             if(!string.IsNullOrEmpty(contextFolder) && Ntfs.Same(contextFolder,current))
             {
                 if(!string.IsNullOrEmpty(targetPath))caption=source.Any(x=>x.Highlight)?"已定位 "+Path.GetFileName(targetPath)+"  ·  浅色标记不会自动勾选":"原项目已变化，未自动选中";
@@ -62,8 +62,8 @@ namespace SpaceManager
             }
             if(forceBox)caption="框选中  ·  拖动任意位置，Ctrl 切换，Shift 追加，Esc 退出";
             Intro.Text=caption;Intro.ToolTip=caption;
-            BoxToggle.Style=Ui.Style(forceBox?"Primary":"Flat");
-            BoxToggle.Content=forceBox?"退出框选":"框选";
+            Intro.Visibility=Ui.Show(caption.Length>0);
+            BoxToggle.Visibility=Ui.Show(forceBox);
             SelectionGrid.Cursor=forceBox?Cursors.Cross:null;
         }
         internal bool ForwardOne()
@@ -149,6 +149,20 @@ namespace SpaceManager
                 host.Db.Set("places5",Info.Json(saved));host.Toast(here!=null?"已取消固定。":"已加入快速访问。");
             });
             menu.Items.Add(toggle);
+            void Link(string title,string path)
+            {
+                if(string.IsNullOrEmpty(path))return;
+                var choice=new MenuItem{Header=title,ToolTip=path};
+                choice.Click+=(s,e)=>Go(path);
+                menu.Items.Add(choice);
+            }
+            menu.Items.Add(new Separator());
+            foreach(var v in host.Data.Volumes.Where(v=>v.Supported))
+                Link(v.Name+"　"+Desk.Label(v),v.Root);
+            menu.Items.Add(new Separator());
+            Link("桌面",Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory));
+            Link("下载",Discovery.Downloads);
+            Link("文档",Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments));
             if(saved.Any())menu.Items.Add(new Separator());
             foreach(var spot in saved)
             {

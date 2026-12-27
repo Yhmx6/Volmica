@@ -37,7 +37,7 @@ role TEXT NOT NULL, attached INTEGER NOT NULL, PRIMARY KEY(g,n)) WITHOUT ROWID;"
             db.Exec(@"DELETE FROM package_root WHERE g=$0 AND NOT EXISTS(
 SELECT 1 FROM entry e WHERE e.g=package_root.g AND e.n=package_root.n AND e.folder=1)",g);
             db.Read(@"SELECT e.dir,e.n,e.p,p.attached,p.fullname FROM package_root p
-JOIN entry e ON e.g=p.g AND e.n=p.n WHERE p.g=$0",r=>
+CROSS JOIN entry e ON e.g=p.g AND e.n=p.n WHERE p.g=$0",r=>
                 old[r.GetString(0)]=(r.GetInt64(1),r.GetInt64(2),r.GetInt32(3)!=0,r.GetString(4)),g);
             foreach (var prev in old)
             {
@@ -111,7 +111,7 @@ VALUES($0,$1,$2,$3,$4,$5,$6)",g,existing.Id,pkg.Family,pkg.FullName,pkg.Title,pk
             var p=disk.Packages;
             p.Covered=0;p.Supplemental=0;p.Bytes=0;p.Files=0;
             db.Read(@"SELECT b.attached,coalesce(sum(r.bytes),0),coalesce(sum(r.files),0)
-FROM package_root b JOIN entry e ON e.g=b.g AND e.n=b.n
+FROM package_root b CROSS JOIN entry e ON e.g=b.g AND e.n=b.n
 LEFT JOIN roll r ON r.g=b.g AND r.n=b.n WHERE b.g=$0 GROUP BY b.n",r=>
             {
                 p.Covered++;
@@ -127,7 +127,7 @@ LEFT JOIN roll r ON r.g=b.g AND r.n=b.n WHERE b.g=$0 GROUP BY b.n",r=>
         internal void LoadPackageEvidence(IndexSql db,long g)
         {
             if(db.Long("SELECT count(*) FROM sqlite_master WHERE type='table' AND name='package_root'")==0)return;
-            db.Read(@"SELECT b.n,b.family,b.title,b.role,e.dir FROM package_root b JOIN entry e ON b.g=e.g AND b.n=e.n
+            db.Read(@"SELECT b.n,b.family,b.title,b.role,e.dir FROM package_root b CROSS JOIN entry e ON b.g=e.g AND b.n=e.n
 WHERE b.g=$0 AND e.skip IS NULL",r=>
             {
                 var family=r.GetString(1);

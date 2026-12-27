@@ -105,13 +105,19 @@ namespace SpaceManager
         {
             int mine = ++iconTicket;
             var image = await request;
-            if (mine != iconTicket || ReferenceEquals(image, logo)) return;
-            logo = image;
-            InvalidateVisual();
-            if (IsLoaded) ArtChanged?.Invoke();
+            void ApplyIcon()
+            {
+                if (mine != iconTicket || ReferenceEquals(image, logo)) return;
+                logo = image;
+                InvalidateVisual();
+                if (IsLoaded) ArtChanged?.Invoke();
+            }
+            if (Dispatcher.CheckAccess()) ApplyIcon();
+            else if (!Dispatcher.HasShutdownStarted) await Dispatcher.InvokeAsync(ApplyIcon);
         }
         public void Place(TileSpot spot)
         {
+            if(Spot.Slot==spot.Slot && Spot.Square==spot.Square)return;
             Spot = spot;
             InvalidateVisual();
         }
@@ -125,7 +131,40 @@ namespace SpaceManager
         public bool Line;
         private string FileLabel => Node.Leaf?.File is FileRow item ?
             item.Link ? "链接或占位" : !item.Measured && item.Folder ? "待核算" : item.Size : Node.Amount;
+        private bool OriginalAppArt => GlassArt.Active && !Line && !Overview && !Tail &&
+            visualEntry == null && logo != null && Node.Category != Kind.Game &&
+            (Node.Leaf?.Source is AppRow or StoragePart { Kind: Kind.App });
+
+        // 视图缩放途中用同一枚原图连接宽、窄两种标题布局。这里只画中间帧，不更改图标来源。
+        internal Brush MovingMark()
+        {
+            var art=new DrawingGroup();
+            var tint=new SolidColorBrush(GlowColor);
+            bool gilt=Appearance.Skin==SkinKind.Gilt;
+            bool night=gilt ? Paper()%2==0 : Desk.Dark;
+            var baseColor=night?"#11213D":"#F5FAFF";
+            var high=Mix(tint,gilt?.07:night?.33:.18,baseColor);
+            var low=Mix(tint,gilt?.12:night?.58:.44,baseColor);
+            var ink=night ? Brushes.White : Brush("#111D32");
+            using(var dc=art.Open())
+            {
+                double r=gilt?2:14;
+                var rect=new Rect(.8,.8,54.4,54.4);
+                dc.DrawRoundedRectangle(Fade(high,low,67),Outline(Brush(night?"#708DB2CE":"#9DFBFFFF"),1.4),rect,r,r);
+                if(visualEntry!=null || logo==null && string.IsNullOrEmpty(Node.Leaf?.Mark))
+                    CategoryMark.Draw(dc,Node.Category,new Point(28,28),31,ink);
+                else PaintMark(dc,28,28,35,ink,VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            }
+            return new DrawingBrush(art);
+        }
+        internal Rect MarkBounds { get; private set; }=Rect.Empty;
         private void DrawMark(DrawingContext dc,double x,double y,double size,Brush ink,double ppd)
+        {
+            double side=Math.Max(0,Math.Min(size,60));
+            MarkBounds=new Rect(x-side*.5,y-side*.5,side,side);
+            PaintMark(dc,x,y,size,ink,ppd);
+        }
+        private void PaintMark(DrawingContext dc,double x,double y,double size,Brush ink,double ppd)
         {
             var file = Node.Leaf?.File;
             if (Node.IsGroup)
@@ -133,15 +172,22 @@ namespace SpaceManager
                 string icon = Node.Key.StartsWith("size:",StringComparison.Ordinal) || Node.Key.StartsWith("range:",StringComparison.Ordinal) ? null : Node.Category;
                 Icon(dc, IconFor(icon),x,y,size,ink,1.85);
             }
-            else if (logo != null)
+            else if (logo != null && visualEntry == null && logo.Width > 0 && logo.Height > 0)
             {
-                double s = Math.Min(size,64);
-                double ratio=logo.Height>0?logo.Width/logo.Height:1;
-                double dw=ratio>1?s:s*ratio,dh=ratio>1?s/ratio:s;
-                var bounds=new Rect(x-dw*.5,y-dh*.5,dw,dh);
-                dc.PushClip(new RectangleGeometry(bounds,s*.18,s*.18));
-                dc.DrawImage(logo,bounds);
-                dc.Pop();
+                double scale = Math.Min(size, 60) / Math.Max(logo.Width, logo.Height);
+                double width = logo.Width * scale, height = logo.Height * scale;
+                // 仅在单色标识与底色接近时，在图标下方给出渐消托光。原图保持原色与比例。
+                bool darkPaper=Appearance.Skin==SkinKind.Gilt ? Paper()%2==0 : Desk.Dark;
+                var backing=OriginalAppArt ? frost?.IconLight(darkPaper) : null;
+                if(backing==null && !Overview && !Tail && !SystemParameters.HighContrast)
+                    backing=IconContrast.Support(logo,darkPaper);
+                if(backing!=null)
+                {
+                    double reach=Math.Min(Math.Max(width,height)*.82,Math.Min(x,y));
+                    if(reach>0)dc.DrawEllipse(backing,null,new Point(x,y),reach,reach);
+                }
+                dc.DrawImage(logo, new Rect(Math.Round((x - width * .5) * ppd) / ppd,
+                    Math.Round((y - height * .5) * ppd) / ppd, width, height));
             }
             else if (file != null)
                 Icon(dc,IconFor(file.Folder ? "文件夹" : Node.Category),x,y,size,ink,1.8);
@@ -150,7 +196,7 @@ namespace SpaceManager
                 string mark = Node.Leaf?.Mark ?? "?";
                 if (size < 19 && mark.Length>1)
                     mark = System.Globalization.StringInfo.GetNextTextElement(mark);
-                Write(dc,mark,x-size*.8,y-.4,size*1.6,size * (mark.Length>1 ? .78 : .87),ink,ppd,Strong,TextAlignment.Center);
+                Write(dc,mark,x-size*.8,y-.4,size*1.6,size * (mark.Length>1 ? .59 : .72),ink,ppd,Strong,TextAlignment.Center);
             }
         }
         private void DrawLineItem(DrawingContext dc,double w,double h,double px,bool hot, SolidColorBrush tint)
@@ -189,6 +235,7 @@ namespace SpaceManager
         }
         private void DrawTile(DrawingContext dc, double width, double height, double ppd)
         {
+            MarkBounds=Rect.Empty;
             bool hover = IsKeyboardFocused || IsMouseOver;
             bool active = hover || Linked || Selected || Matched;
             var value = Node.Leaf;

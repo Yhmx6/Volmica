@@ -136,7 +136,7 @@ namespace SpaceManager
     }
 
     // 仅尝试读取已有 NTFS 日志，不创建日志、不提权。版本、范围或权限不满足就返回 false。
-    internal static class ChangeJournal
+    internal static partial class ChangeJournal
     {
         private const uint Query=0x000900F4,Read=0x000900BB;
         [DllImport("kernel32", CharSet=CharSet.Unicode,SetLastError=true)]
@@ -167,6 +167,7 @@ namespace SpaceManager
             if(!Cursor(h,out var id,out var first,out var end) || id!=v.Journal || v.Cursor<first || v.Cursor>end)return false;
             if(v.Cursor==end){replayed=(id,end);return true;}
             var folders=new HashSet<ulong>();
+            var created=new HashSet<ulong>();
             long cursor=v.Cursor;
             var input=new byte[40];var bytes=new byte[65536];
             BitConverter.GetBytes(uint.MaxValue).CopyTo(input,8);
@@ -185,7 +186,12 @@ namespace SpaceManager
                     int size=BitConverter.ToInt32(bytes,i);
                     if(size<60 || size>got-i)return false;
                     if(BitConverter.ToInt64(bytes,i+24)<end)
+                    {
                         folders.Add(BitConverter.ToUInt64(bytes,i+16));
+                        if((BitConverter.ToUInt32(bytes,i+52)&Ntfs.DirectoryFlag)!=0 &&
+                            (BitConverter.ToUInt32(bytes,i+40)&0x100)!=0 && created.Count<8192)
+                            created.Add(BitConverter.ToUInt64(bytes,i+8));
+                    }
                     if(folders.Count>2048)return false;
                     i+=size;
                 }
@@ -194,14 +200,24 @@ namespace SpaceManager
             using var db=index.Read();
             using var cancel=db.CancelOn(ct);
             if(FileIndex.Head(db,v.Id)!=v.Generation)return false;
+            var parents=new HashSet<ulong>();
+            var checkedPaths=new HashSet<string>(Info.CI);
             db.Read("SELECT k,dir,skip FROM entry WHERE g=$0 AND folder=1",r=>{
                 var key=r.GetString(0);
                 if(key.Length<49 || !ulong.TryParse(key.Substring(33,16),System.Globalization.NumberStyles.HexNumber,
                     System.Globalization.CultureInfo.InvariantCulture,out var frn) || !folders.Remove(frn))return;
-                if(r.IsDBNull(2))output.Add(r.GetString(1));
+                if(r.IsDBNull(2))
+                {
+                    parents.Add(frn);
+                    checkedPaths.Add(r.GetString(1));
+                }
                 else if(r.GetString(2) is not ("系统保留或回收站" or "本程序数据库" or "链接、脱机文件或云占位"))folders.Add(frn);
             },v.Generation);
-            if(folders.Count!=0)return false;
+            if(folders.Count!=0 && (v.Removable || !folders.IsSubsetOf(created) ||
+                !ConfirmNewBranches(h,folders,parents,v.Cursor,end,ct)))return false;
+            if(!Cursor(h,out long latestId,out long oldest,out long latest) || latestId!=id ||
+                oldest>v.Cursor || latest<end)return false;
+            output.UnionWith(checkedPaths);
             replayed=(id,end);
             return true;
         }

@@ -137,11 +137,11 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
                          r.IsDBNull(5)?0:r.GetInt64(5),r.IsDBNull(6)?0:r.GetInt64(6),r.GetInt64(7),r.GetInt64(8),r.GetInt64(9))),g,dir.Id);
                 // 枚举失败时外层事务整体回滚。不能把不可访问的旧路径当作已经删除。
                 bool treeChange=false;
-                var found=reader.Children(dir).ToList();
+                var found=new List<ScanPath>(old.Count);
+                found.AddRange(reader.Children(dir,old.Count));
                 var stat=Ntfs.Fact(dir.Directory);
                 if(stat.TagKey!=dir.Key)throw new IOException("核对期间目录身份已变化。");
-                sql.Exec("UPDATE entry SET changed=$2 WHERE g=$0 AND n=$1",g,dir.Id,stat.Changed);
-                sql.Exec("INSERT OR REPLACE INTO work VALUES($0,1)",dir.Id);
+                bool modified=sql.Exec("UPDATE entry SET changed=$2 WHERE g=$0 AND n=$1 AND changed IS NOT $2",g,dir.Id,stat.Changed)>0;
                 foreach(var row in found)
                 {
                     if(old.TryGetValue(row.Name,out var before))
@@ -160,11 +160,15 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
                                 (row.Logical??0)==before.Logical && row.Links==before.Links && row.Flags==before.Flags))
                         {
                             if(row.Folder && row.Changed!=before.Changed)
+                            {
+                                modified=true;
                                 sql.Exec("UPDATE entry SET changed=$2 WHERE g=$0 AND n=$1",g,before.N,row.Changed);
+                            }
                             continue;
                         }
                         RemoveBranch(sql,g,before.N,before.Folder,before.Key);
                     }
+                    modified=true;
                     row.Insert(sql,g);
                     if(row.Folder && row.Skip==null)
                     {
@@ -176,6 +180,7 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
                         VolumeChanges.Covered(sql,g,row.Id-1,row.Id);
                     treeChange|=LocalClassifier.AffectsBoundary(row.Name,row.Folder);
                 }
+                if(modified || old.Count!=0)sql.Exec("INSERT OR REPLACE INTO work VALUES($0,1)",dir.Id);
                 foreach(var absent in old)
                 {
                     reader.Token.ThrowIfCancellationRequested();

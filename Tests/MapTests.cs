@@ -20,13 +20,33 @@ namespace SpaceManager.Tests
             var map=view.Map;
             Require(map.ActualHeight>80 && map.ActualWidth>220 && map.IsVisible,"主视图不可见");
             Eq(view.DiskTabs.Children.Count,tabs);
-            Require(!Descendants<ScrollViewer>(map).Any(),"主画布出现滚动区域");
+
             if(map.Lines!=null)
             {
                 Require(map.Tiles.All(t=>t.Line && t.ActualHeight>12));
                 Require(map.Tiles.Count<=map.Lines.PageSize);
                 return;
             }
+            if(map.Expanded!=null)
+            {
+                Require(!map.Overview && !view.IsFitAll && map.Layer==null);
+                Require(map.Expanded.HorizontalScrollBarVisibility==ScrollBarVisibility.Disabled);
+                Require(map.Tiles.All(t=>t.Node.Leaf!=null && t.Node.Category==map.Group.Name &&
+                    t.Basis==map.Group.Bytes && t.Spot.Square.Width>0 && t.Spot.Square.Height>0));
+                Require(map.Expanded.Rendered.Count()==map.Tiles.Count && map.Tiles.Count<=map.Expanded.Total);
+                foreach(var band in ((Canvas)map.Expanded.Content).Children.OfType<PileLayer>())
+                {
+                    var seen=new List<Rect>();
+                    foreach(var spot in band.Spots)
+                    {
+                        var box=spot.Square;
+                        Require(box.Left>=0 && box.Top>=0 && box.Right<=band.ActualWidth+.01 && box.Bottom<=band.ActualHeight+.01);
+                        Require(!seen.Any(r=>r.IntersectsWith(box)));seen.Add(box);
+                    }
+                }
+                return;
+            }
+            Require(!Descendants<ScrollViewer>(map).Any(),"一屏画布出现滚动区域");
             var rectangles=new List<Rect>();
             double area=0;
             foreach(var tile in map.Tiles)
@@ -197,6 +217,7 @@ namespace SpaceManager.Tests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/SpaceManager;component/Theme.xaml", UriKind.Relative)});
             app.DispatcherUnhandledException+=(s,e)=>{ Console.Error.WriteLine("UI failure "+e.Exception);e.Handled=true;Failed++; };
+            Case("M18 • 旧版夜间设置与三套主题的独立明暗记忆",ThemePreferences);
             var data=ReferenceData();
             AttachPreviewIcons(data);
             var db=new Store(Dir("分区图"));
@@ -204,6 +225,8 @@ namespace SpaceManager.Tests
             var win=QAWindow(db);
             try
             {
+                Require(Appearance.Skin==SkinKind.Glass && Desk.Dark,"新库默认深色玻璃");
+                win.SetAppearance(false);
                 var view=win.Home.Surface;
                 var map=view.Map;
                 void SelectApps()
@@ -223,18 +246,12 @@ namespace SpaceManager.Tests
                     Eq(view.Level,DiskBreakdown.Apps);
                     CheckMap(view,3);
                     Eq(map.Group.Items.Length,47);
-                    var observed=new HashSet<string>();
-                    long sum=0;
-                    while(true)
-                    {
-                        CheckMap(view,3);
-                        foreach(var tile in map.Tiles){Require(observed.Add(tile.Node.Key));sum+=tile.Node.Bytes??0;}
-                        if(!view.NextObjects.IsEnabled)break;
-                        Click(view.NextObjects);
-                    }
-                    Eq(sum,map.Group.Bytes??0);Eq(observed.Count,47);Require(view.PrevObjects.IsEnabled);
+                    Require(view.IsExpanded);
+                    Click(view.ExpandAll);Pump(100);CheckMap(view,3);
+                    Eq(map.Tiles.Sum(t=>t.Node.Bytes??0),map.Group.Bytes??0);
+                    Eq(map.Tiles.Select(t=>t.Node.Key).Distinct().Count(),47);
                     Shot(win.Frame,"detail-lines");
-                    while(view.PrevObjects.IsEnabled)Click(view.PrevObjects);
+                    Click(view.ExpandAll);Pump(180);
                     Click(map.Tiles[0]);
                     Require(win.Shade.IsVisible);
                     win.HideDrawer();
@@ -267,10 +284,12 @@ namespace SpaceManager.Tests
                     view.ToggleNight();Pump();
                     Require(!Desk.Dark&&!db.Flag("night"));
                 });
+                Case("M19 • 换肤保留地图位置，玻璃光源不拦截点击或残留",()=>ThemeMap(win));
+                Case("M20 • 辅助功能切换主题和明暗，果冻按压与关闭动效",()=>ThemeInteraction(win));
                 Case("M10 • 主视图鼠标命中、比较切换和返回",()=>
                 {
-                    view.SelectDrive("demo:C");Pump(100);
-                    foreach(var button in view.DiskTabs.Children.OfType<MapButton>().Concat(view.FileAccessBar.Children.OfType<MapButton>()).Concat(view.Actions.Children.OfType<MapButton>()).Concat(map.Tiles))
+                    view.SelectDrive("demo:C");win.ShowNavigation(true);Pump(100);
+                    foreach(var button in view.DiskTabs.Children.OfType<MapButton>().Concat(win.FileAccessBar.Children.OfType<MapButton>()).Concat(view.Actions.Children.OfType<MapButton>()).Concat(map.Tiles))
                     {
                         var center=button.TranslatePoint(new Point(button.ActualWidth/2,button.ActualHeight/2),win);
                         var hit=win.InputHitTest(center) as DependencyObject;
@@ -282,17 +301,36 @@ namespace SpaceManager.Tests
                         var pt=systemButton.TranslatePoint(new Point(systemButton.ActualWidth/2,systemButton.ActualHeight/2),win);
                         Require(Ui.Parent<Button>(win.InputHitTest(pt) as DependencyObject)==systemButton,"Windows 窗口按钮命中");
                     }
-                    Require(view.Actions.TranslatePoint(new Point(0,0),win).Y>=win.Mini.TranslatePoint(new Point(0,win.Mini.ActualHeight),win).Y-1);
-                    view.ShowComparison(true);Pump(130);
+                    Require(view.Actions.TranslatePoint(new Point(view.Actions.ActualWidth,0),win).X<=win.Mini.TranslatePoint(new Point(),win).X && view.Actions.TranslatePoint(new Point(0,view.Actions.ActualHeight),win).Y<=win.Mini.ActualHeight+2);
+                    win.ShowNavigation(false);
+                    win.Db.Toggle("compareVertical",true);
+                    Click(view.CompareButton);Pump(130);
                     Require(view.Comparing && view.Columns && view.Views.Count==3);
                     Shot(win.Frame,"compare-vertical");
-                    view.ShowComparison(false);Pump(180);
+                    var modes=Descendants<RadioButton>(view.Trail).Where(b=>b.IsVisible).ToArray();
+                    Require(modes.Length==2 && modes[0].IsChecked==true && modes[1].IsChecked==false);
+                    Eq(AutomationProperties.GetName(modes[1]),"横排比较");
+                    var rowPeer=new System.Windows.Automation.Peers.RadioButtonAutomationPeer(modes[1]);
+                    var select=(System.Windows.Automation.Provider.ISelectionItemProvider)rowPeer.GetPattern(
+                        System.Windows.Automation.Peers.PatternInterface.SelectionItem);
+                    select.Select();Pump(180);
+                    Require(modes[1].IsVisible && modes[1].IsChecked==true && modes[0].IsChecked==false);
+                    Require(view.Usage.Text.Contains("块在线") && view.Usage.ToolTip.ToString().Contains("所有在线"));
+                    var plotTitle=(MapButton)((Grid)view.Views[1].Parent).Children[0];
+                    Require(AutomationProperties.GetName(plotTitle).StartsWith("D:"));
+                    Click(view.Views[1].freeInfo);Pump();
+                    Require(win.PaneTitle.Text=="磁盘用量与核对" && win.Shade.IsVisible &&
+                        Descendants<TextBlock>(win.PaneContent).Any(t=>t.Text.StartsWith("D:")));
+                    win.HideDrawer();Pump();
                     Require(view.Comparing && !view.Columns && view.Views.Count==3);
                     Shot(win.Frame,"compare-horizontal");
                     foreach(var plot in view.Views)
                     {
                         var covered=plot.Tiles.Sum(t=>t.Spot.Slot.Width*t.Spot.Slot.Height);
-                        Require(Math.Abs(covered+plot.Free.Width*plot.Free.Height-plot.ActualWidth*plot.ActualHeight)<.1);
+                        var details=plot.SummaryBox.Width*plot.SummaryBox.Height;
+                        Require(Math.Abs(covered+details+plot.Free.Width*plot.Free.Height-plot.ActualWidth*plot.ActualHeight)<.1);
+                        Require(plot.Free.Left==0 && Math.Abs(plot.Free.Width-plot.Free.Height)<.1 &&
+                            Math.Abs(plot.Free.Bottom-plot.ActualHeight)<.1 && plot.Region.Left>=plot.Free.Right-.1);
                     }
                     Click(view.Views[1].Tiles.First(t=>t.Node.Name==DiskBreakdown.Apps));
                     Require(!view.Comparing && view.Selected=="demo:D" && view.Level==DiskBreakdown.Apps);
@@ -301,7 +339,37 @@ namespace SpaceManager.Tests
                     view.ToggleNight();Pump();view.ToggleNight();Pump();
                     Require(map.Tiles.Select(t=>t.Node.Bytes).SequenceEqual(logical));
                 });
-                Case("M17 • 在不同磁盘和全部磁盘之间保持当前分类，分页不增加层级，再点当前盘回一级",()=>
+                Case("CMP03 • 分盘比较保留应用或游戏分类，刷新、转向和退出不退回整盘",()=>
+                {
+                    void Check(string category)
+                    {
+                        Require(view.Comparing && view.Views.Count==3 && view.Usage.Text.Contains(Kind.Display(category)));
+                        foreach(var chart in view.Views)
+                        {
+                            Require(!chart.Overview && chart.Group?.Name==category && !chart.freeInfo.IsVisible);
+                            Require(chart.Tiles.All(t=>t.Node.Items.All(i=>i.Category==category)));
+                            Eq(chart.Tiles.Sum(t=>t.Node.Bytes??0),chart.Group.Bytes??0);
+                            var heading=(MapButton)((Grid)chart.Parent).Children[0];
+                            Require(AutomationProperties.GetName(heading).Contains(Kind.Display(category)));
+                        }
+                    }
+                    foreach(var category in new[]{Kind.App,Kind.Game})
+                    {
+                        view.SelectDrive(VolumeScreen.EveryDisk);Pump();
+                        Click(map.Tiles.Single(t=>t.Node.Name==category));Pump(160);
+                        Click(view.CompareButton);Pump(120);Check(category);
+                        view.RefreshNumbers();view.Publish(new Dictionary<string,HashSet<string>>{{"demo:D",new HashSet<string>()}});
+                        Pump();Check(category);
+                        view.ShowComparison(!view.Columns);Pump(100);Check(category);
+                        Require(view.Back());Pump();
+                        Require(view.IsCombined && !view.Comparing && view.Level==category && map.Group?.Name==category);
+                        Click(view.CompareButton);Pump();
+                        Click((MapButton)((Grid)view.Views[1].Parent).Children[0]);Pump();
+                        Require(!view.Comparing && view.Selected=="demo:D" && view.Level==category);
+                    }
+                    view.SelectDrive("demo:C");Pump();
+                });
+                Case("M17 • 在不同磁盘和全部磁盘之间保持当前分类，滚动不增加层级，再点当前盘回一级",()=>
                 {
                     void Tab(string id)
                     {
@@ -317,7 +385,7 @@ namespace SpaceManager.Tests
                     view.SelectDrive("demo:C");SelectApps();
                     Tab("demo:D");Eq(view.Level,Kind.App);Require(!map.Overview);
                     Tab("demo:C");Eq(view.Level,Kind.App);
-                    Click(view.NextObjects);Require(view.ObjectOffset>0 && map.Lines==null);
+                    Require(view.IsExpanded);map.Expanded?.PageDown();Pump(160);Require(map.Lines==null);
                     Tab("demo:D");Eq(view.Level,Kind.App);Require(map.Lines==null && view.ObjectOffset==0);
                     Click(view.AllDisks);Eq(view.Level,Kind.App);
                     Tab("demo:D");Eq(view.Level,Kind.App);
@@ -337,7 +405,7 @@ namespace SpaceManager.Tests
                     {
                         selected.Root=dir;
                         selected.Id=view.Selected=Ntfs.VolumeAt(dir).Id;
-                        Eq(AutomationProperties.GetName(view.FilesButton),"浏览根目录");
+                        Eq(AutomationProperties.GetName(view.FilesButton),"文件，浏览根目录");
                         Click(view.FilesButton);
                         Eq(win.Current,PageId.Files);
                         SpinUntil(()=>win.Files.DirectoryPath==dir && win.Files.Listing.Items.Count==1);
@@ -354,12 +422,13 @@ namespace SpaceManager.Tests
                     foreach (var (w,h) in new[]{(840,545),(880,565),(1024,620),(1080,640),(1366,768),(1536,864),(1920,1020)})
                     {
                         win.Width=w;win.Height=h;Pump(200);
+                        win.ShowNavigation(true);Pump();
                         var button=view.FilesButton;
                         var center=button.TranslatePoint(new Point(button.ActualWidth/2,button.ActualHeight/2),win);
                         Require(button.IsVisible && Ui.Parent<MapButton>(win.InputHitTest(center) as DependencyObject)==button);
-                        Require(view.DiskContainer.TranslatePoint(new Point(view.DiskContainer.ActualWidth,0),win).X<=button.TranslatePoint(new Point(),win).X+1,"磁盘区域与文件整理不能重叠");
-                        Require(button.TranslatePoint(new Point(button.ActualWidth,0),win).X<=view.Actions.TranslatePoint(new Point(),win).X+1,"文件整理和操作区重叠");
-                        Require(view.Actions.TranslatePoint(new Point(0,0),win).Y>=win.Mini.TranslatePoint(new Point(0,win.Mini.ActualHeight),win).Y-1,"工具栏侵入标题按钮");
+                        Require(view.DiskContainer.TranslatePoint(new Point(view.DiskContainer.ActualWidth,0),win).X<=view.Actions.TranslatePoint(new Point(),win).X+1,"选盘带和扫描入口重叠");
+                        Require(button.TranslatePoint(new Point(button.ActualWidth,0),win).X<=view.TitleStrip.TranslatePoint(new Point(),win).X+1,"文件和顶栏操作区重叠");
+                        Require(view.Actions.TranslatePoint(new Point(view.Actions.ActualWidth,0),win).X<=win.Mini.TranslatePoint(new Point(),win).X && view.Actions.TranslatePoint(new Point(0,view.Actions.ActualHeight),win).Y<=win.Mini.ActualHeight+2,"工具栏侵入标题按钮");
                         var controls=new[]{win.Mini,win.Maxi,win.Quit};
                         double right=0;
                         foreach(var b in controls)
@@ -379,9 +448,9 @@ namespace SpaceManager.Tests
                             view.Render(false);Pump();
                             CheckMap(view,3);
                             if (disk==win.Data.Volumes[0] && (w==840||w==1366)) Shot(win.Frame,"dense-"+w);
-                            Require(map.Tiles.Count>0 && map.Tiles.Count<=view.PageSize);
-                            Eq(map.Tiles.Count,Math.Min(map.Group.Items.Length,view.PageSize));
-                            Require(map.Tiles.All(t=>t.Spot.Square.Width>=72 && t.Spot.Square.Height>=55),
+                            Require(map.Tiles.Count>0 && map.Tiles.Count<=map.Group.Items.Length);
+                            Eq(map.Expanded?.Total??map.Tiles.Count,map.Group.Items.LongLength);
+                            Require(map.Tiles.All(t=>t.Spot.Square.Width>=45 && t.Spot.Square.Height>=45),
                                 $"自动档点击区域过小 {w}×{h}, count={map.Tiles.Count}");
                             Eq(map.Tiles.Select(x=>x.Node.Leaf.Id).Distinct().Count(),map.Tiles.Count);
                         }

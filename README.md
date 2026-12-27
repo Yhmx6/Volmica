@@ -1,63 +1,49 @@
-# Windows 空间管理器
+## Windows 空间管理器
 
-**一个应用到底占了几块盘？一款游戏有多大，又玩了多久？** 用一张可点击的空间地图，看清 Windows 电脑上的应用、游戏、工程和文件。
+把散落在多块硬盘里的应用、游戏和文件归拢到一张空间地图里。方块面积对应占用大小，跨盘分布也能直接看清——比如微信本体在 C 盘、聊天记录在 D 盘，或者游戏装在好几块盘上时，哪一项最吃空间不用再一层层翻文件夹。
 
-[**下载 Windows 安装版**](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0/SpaceManager-1.2.0-win10-x64-setup.exe)　·　[**下载便携版**](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0/SpaceManager-1.2.0-win10-x64-portable.zip)　·　[**浏览界面**](https://yhmx6.github.io/windows-space-manager/)　·　[使用指南](Docs/使用指南.md)　·　[版本与校验](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0)
+### 核心视图
 
-[![Windows 空间管理器应用地图，显示微信、DaVinci Resolve、Visual Studio、Chrome、Photoshop、Steam 等应用以及跨盘合计](Docs/images/apps-auto.webp)](https://yhmx6.github.io/windows-space-manager/#apps-auto)
+- **分类与一屏总览**：既能进具体分类逐项查，也能切到「一屏总览」把同类项目放在一起比（演示场景下可同时对比 28 个应用或 17 款游戏，如《地平线 5》与《博德之门 3》合计超 300 GB）。
+- **单盘切换**：点一下盘符就能看某块盘的剩余容量与占用结构（如演示中的 D 盘剩余 40 GB）。
 
-> 图中是 v1.2.0 桌面程序的实际界面。示例电脑有三块磁盘、37 个应用和 17 款游戏。产品名称和图标来自真实软件，容量、路径、时间和操作记录均为模拟数据。图片中的占用不代表软件的官方安装要求。[查看样本与图标来源](Docs/预览说明.md)
+### 玻璃主题与自定义
 
-## 先看看游戏装在哪儿
+支持浅色和深色模式下的独立壁纸。进入 **个性化 → 壁纸设置 → 自定义** 选本机图片后，可单独调节背景模糊、磨砂强度和玻璃透明度；在深色夜景底图下，数值与层级依然保持可读。
 
-示例中的 D 盘用于游戏和软件，剩下 **58.63 GiB**。切到“全部磁盘 → 游戏”，可以一起看《黑神话：悟空》《博德之门 3》《艾尔登法环》和《赛博朋克 2077》。切回 D 盘，地图就只计算留在 D 盘上的部分。
+> **演示说明**　截图和视频均来自玻璃主题的实际窗口。浅色与深色模式都能自选壁纸，切换模式沿用最近应用的同一张图。壁纸不随程序分发。应用和游戏使用真实标识，磁盘、占用与使用记录均为示例。界面按 GiB 显示，D 盘剩余约 40.5 GiB。[数据与图标来源](Docs/预览说明.md)
 
-[![深色游戏地图，17 款常见 PC 游戏按占用大小排列，右侧单独显示可用空间](Docs/images/games-dark.webp)](https://yhmx6.github.io/windows-space-manager/#games-dark)
+[**下载预览 18 · 便携版**](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/SpaceManager-1.2.0-ui.preview.18-win10-x64-portable.zip)　·　[**观看 34 秒演示**](https://yhmx6.github.io/windows-space-manager/)　·　[实拍图册](https://yhmx6.github.io/windows-space-manager/#overview)　·　[性能对照](https://yhmx6.github.io/windows-space-manager/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0)
 
-| 只看 D 盘上的游戏 | 查看累计前台时间 |
+[![浅色玻璃主题下的全部磁盘总览](Docs/images/p18-overview.webp)](https://yhmx6.github.io/windows-space-manager/#overview)
+
+### 实拍对照
+
+| 正常浏览 | 一屏总览 |
 | --- | --- |
-| [![D 盘游戏分布](Docs/images/drive-d-games.webp)](Docs/images/drive-d-games.webp) | [![游戏使用统计](Docs/images/usage-games.webp)](Docs/images/usage-games.webp) |
+| [![应用正常浏览](Docs/images/p18-apps.webp)](https://yhmx6.github.io/windows-space-manager/#apps) | [![28 个应用一屏总览](Docs/images/p18-apps-all.webp)](https://yhmx6.github.io/windows-space-manager/#apps-all) |
+| [![游戏正常浏览](Docs/images/p18-games.webp)](https://yhmx6.github.io/windows-space-manager/#games) | [![17 款游戏一屏总览](Docs/images/p18-games-all.webp)](https://yhmx6.github.io/windows-space-manager/#games-all) |
 
-系统有可靠记录时，“应用管理”和“使用统计”共用同一批 Windows 累计前台时间。切盘只改变容量范围。前台时间可能包含空闲，程序不会额外启动计时监听。
+[应用管理](https://yhmx6.github.io/windows-space-manager/#library)　·　[使用统计](https://yhmx6.github.io/windows-space-manager/#stats)　·　[下载演示视频](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-demo.mp4)　·　[下载 14 张窗口实拍](https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.18/glass-screenshots.zip)
 
-## 53 GiB 的达芬奇，程序本体只占 6 GiB
+### 换上自己的壁纸
 
-这台示例电脑把 DaVinci Resolve 装在 C 盘，把渲染缓存放在 E 盘。点击方块能看到两处分别占了 **6.20 GiB** 和 **46.85 GiB**。只看 E 盘时，C 盘的程序目录仍可查阅，合计只包含当前盘。
+[![浅色玻璃主题的壁纸设置，选择本机图片并调整透明度](Docs/images/p18-light-custom.webp)](https://yhmx6.github.io/windows-space-manager/#light-custom)
 
-| 全部磁盘 · 53.05 GiB | 只看 E 盘 · 46.85 GiB |
-| --- | --- |
-| [![DaVinci Resolve 跨盘占用和所在目录](Docs/images/resolve-all.webp)](Docs/images/resolve-all.webp) | [![E 盘缓存和未计入本盘的 C 盘本体](Docs/images/resolve-one.webp)](Docs/images/resolve-one.webp) |
+查看同一张空间地图在三张自选背景下的效果　[星河](https://yhmx6.github.io/windows-space-manager/#stars-ready)　·　[时钟阁楼](https://yhmx6.github.io/windows-space-manager/#clocks-ready)　·　[暮色窗景](https://yhmx6.github.io/windows-space-manager/#city-ready)。
 
-同样的方式也能用来核对[微信程序和聊天资料](Docs/images/wechat-all.webp)，或从[应用管理](Docs/images/manage.webp)按占用排序。程序只展示已核实的位置和计量结果，不会自动清理文件。
+### 扫描和运行性能
 
-## 翻页，也可以全展开
+与预览 17 在同一台电脑上对照，五种自建 NTFS 测试目录的全流程耗时中位数下降 22.6% 至 30.1%。100 万条模拟记录建索引从 40.28 秒缩短到 19.63 秒。该项未计入真实整盘枚举，不能据此估算整盘扫描时间。
 
-默认按窗口大小自动排布。想看更大的方块就选“标准”。多页时点“全展开”，放得下就一屏显示，放不下就上下滚动。点“收起”回到之前看的位置。
+大目录新增文件时的累计 CPU 时间增加了 8.3%，刚建库后首次读取摘要与小快照首次保存也有额外开销。[逐轮读数](https://yhmx6.github.io/windows-space-manager/性能对照.html)　·　[方法与边界](Docs/扫描性能与回归验证.md)
 
-| 小窗口 · 有文字的翻页按钮 | 全展开 · 同一组 37 个应用 |
-| --- | --- |
-| [![窄窗分页、页码与可用方向](Docs/images/apps-narrow.webp)](Docs/images/apps-narrow.webp) | [![应用全展开](Docs/images/apps-expanded.webp)](Docs/images/apps-expanded.webp) |
+### 使用预览版
 
-## Windows 系统与其他已用
-
-[![空间概览区分游戏、媒体、项目、应用、文档、下载、备份归档、Windows 系统、其他已用和可用空间](Docs/images/overview.webp)](https://yhmx6.github.io/windows-space-manager/#overview)
-
-- **Windows 系统**单独显示系统文件和已核实的预留空间，只读且不重复计量。
-- **已找到，尚未分类**的文件有名称和位置，大小已经计入。可以查看文件，核对它属于哪个项目。
-- **还没查明来源的空间**暂时无法对应到具体文件。可以[再做一次只读核对](Docs/images/balance.webp)。这个数字不代表能腾出多少空间。
-
-## 把分散的工程放在一起
-
-[合集](Docs/images/show-collections.webp)可以保存分布在不同盘的文件引用。[关联画板](Docs/images/show-board.webp)能查看工程、素材、代理文件和成片的联系。实际移动前可先看目标盘余量、重名冲突和可能受影响的路径。Steam 游戏和受支持的商店应用交给官方工具执行迁移。
-
-[![剪辑工程关联画板，跨盘显示原片、成片和代理文件](Docs/images/show-board.webp)](Docs/images/show-board.webp)
-
-## 安装与首次使用
-
-1. 适用环境为 Windows 10 22H2 x64、.NET Framework 4.8。程序和安装包未签名，可在 [Releases](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0) 下载 SHA-256 清单。
-2. 便携版需要完整解压到可写目录，保留 <code>portable.mode</code>，运行 <code>SpaceManager.exe</code>。同一账户只运行一个实例，切换前请先从托盘退出。
-3. 选择本机 NTFS 磁盘并开始扫描。首次索引可取消。主页用 F5 更新，F1 打开离线使用说明。
-4. 安装版数据存放在 <code>%LOCALAPPDATA%\YHMX\SpaceManager</code>，便携版使用程序目录下的 <code>Data</code>。升级前请退出程序并备份完整数据目录。
+1. Windows 10 22H2 x64，.NET Framework 4.8。下载[未签名的便携预览版](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0-ui.preview.18)，完整解压到新的可写目录，保留 `portable.mode`。
+2. 从托盘退出旧版，运行 `SpaceManager.exe`。便携版在程序旁的 `Data` 保存数据。请保留原目录及数据备份。
+3. 选择本机 NTFS 磁盘后开始扫描。F5 更新，F1 打开离线使用说明。点左上角「…」进入个性化和设置。
+4. 右击具体项目可移入隐私空间，仅在当前资料库中隐藏。原文件仍在原位，未加密。可在设置中移出。
 
 本机索引和图标识别不需要模型。可选的模型服务默认关闭，发送摘要前会显示预览并要求确认。请勿在公开问题中附上个人数据库、密钥或未脱敏路径。
 

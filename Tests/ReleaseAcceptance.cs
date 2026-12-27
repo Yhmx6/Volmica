@@ -97,7 +97,7 @@ namespace SpaceManager.Tests
                         Require(ContentPreview.Used<=ContentPreview.Limit && ContentPreview.Pending==0);
                         Console.WriteLine($"PREVIEWS count=48 decodeMs={firstMs} hitMs={reuseMs} cacheBytes={ContentPreview.Used}");
                     });
-                    Case("V03 • 六组 600 条实际路径关系，分组访问、连续往返、大合集分页和搜索",()=>{
+                    Case("V03 • 六组 600 条实际路径关系，分组访问、连续往返、大合集连续滚动和搜索",()=>{
                         clock.Restart();win.OpenBoard(source);
                         SpinUntil(()=>win.Board.Ready,30000);
                         long took=clock.ElapsedMilliseconds;
@@ -106,7 +106,12 @@ namespace SpaceManager.Tests
                         Eq(Descendants<Button>(board.Scene).Count(x=>AutomationProperties.GetName(x).StartsWith("展开 ")),6);
                         Require(Descendants<CheckBox>(board.Scene).Count()==1 && board.SelectedCount==0);
                         var group=Descendants<Button>(board.Scene).First(x=>AutomationProperties.GetName(x).StartsWith("展开 "));
-                        Click(group);Pump();Require(board.GroupPath!="" && Descendants<CheckBox>(board.Scene).Count()<=9);
+                        Click(group);Pump();Require(board.GroupPath!="" && board.ScrollLimit>0);
+                        var rendered=Descendants<CheckBox>(board.Scene).Count();
+                        Require(rendered>1 && rendered<30);
+                        board.ScrollBoard(board.ScrollLimit);Pump();
+                        Require(board.ScrollOffset>0 && Descendants<CheckBox>(board.Scene).Count()<30);
+                        board.ScrollBoard(0);Pump();
                         double scale=board.Scale;
                         board.ZoomAt(1.45,new Point(422,218));
                         var args=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(win),1,Key.D0){RoutedEvent=Keyboard.PreviewKeyDownEvent};
@@ -125,7 +130,17 @@ namespace SpaceManager.Tests
                         var sets=(CollectionsView)win.ContentArea.Content;
                         SpinUntil(()=>!sets.Loading,30000);long opened=clock.ElapsedMilliseconds;
                         Eq(sets.VisibleMembers.Count,600);Require(sets.VisibleMembers.All(m=>m.Ready));
-                        Eq(Descendants<CheckBox>(sets).Count(c=>c.Tag is CollectionMember),36);
+                        Pump(100);
+                        var view=Descendants<ScrollingRows>(sets).Single();
+                        var seen=new System.Collections.Generic.HashSet<string>();
+                        for(int start=0;start<600;start+=Math.Max(1,view.Step))
+                        {
+                            view.Go(start,false);Pump(15);
+                            var checks=Descendants<CheckBox>(sets).Where(c=>c.Tag is CollectionMember).ToList();
+                            Require(checks.Count>0 && checks.Count<=view.Step+5);
+                            foreach(var c in checks)seen.Add(((CollectionMember)c.Tag).Identity);
+                        }
+                        Eq(seen.Count,600);
                         var field=Descendants<TextBox>(sets).Single(t=>AutomationProperties.GetName(t).Contains("成员"));
                         field.Text="拍摄单-087";Pump();
                         Eq(Descendants<CheckBox>(sets).Count(c=>c.Tag is CollectionMember),6);

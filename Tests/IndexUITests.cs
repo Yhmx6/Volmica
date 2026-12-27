@@ -5,6 +5,7 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
+using System.Windows.Input;
 
 namespace SpaceManager.Tests
 {
@@ -60,26 +61,82 @@ namespace SpaceManager.Tests
                     Require(win.Shade.IsVisible && Descendants<TextBlock>(win.PaneContent).Any(x=>x.Text.Contains("代理媒体")));
                     win.HideDrawer();Eq(db.Jobs().Count,0);
                 });
-                Case("UI-03 • 目录交集、分类计量、检索跨页再原路返回",()=>
+                Case("UI-03 • 目录交集、分类计量、检索滚动再原路返回",()=>
                 {
                     Reset();ClickTile("文档");SpinUntil(()=>!view.LoadingObjects && map.Tiles.Count>0);
                     Click(map.Tiles.Single(x=>x.Node.Name=="合同.pdf"));
                     OpenObjectFolder(win,"所在目录");Ready();Eq(view.VisiblePage.Total,28);
                     Require(view.VisiblePage.Items.All(x=>x.Category==Kind.Docs));
-                    view.PageOffset(1);Ready();Eq(view.Analysis.Page,1);
+                    view.PageOffset(1);SpinUntil(()=>view.Analysis.ScrollY>0);
                     view.ShowSearch();view.Find.Text="样例-";SpinUntil(()=>view.VisiblePage?.Total==27);
-                    view.PageOffset(1);Ready();Eq(view.Analysis.Page,1);
-                    view.OpenRow(view.VisiblePage.Items[0]);Require(win.Shade.IsVisible);
-                    win.HideDrawer();view.Back();Ready();Eq(view.Analysis.Page,1);Eq(view.Analysis.Category,Kind.Docs);
+                    view.PageOffset(1);SpinUntil(()=>view.Analysis.ScrollY>0);
+                    view.OpenRow(view.VisiblePage.At((int)(view.Analysis.ScrollY/54)));Require(win.Shade.IsVisible);
+                    win.HideDrawer();view.Back();Ready();Require(view.Analysis.ScrollY>0);Eq(view.Analysis.Category,Kind.Docs);
                     view.ShowSearch();view.Find.Text="海边的一天";SpinUntil(()=>view.VisiblePage?.Total>=3);
                     var folder=view.VisiblePage.Items.First(x=>x.Directory && x.Mode=="folder");view.OpenRow(folder);Ready();
                     Require(!view.Searching);view.Back();Ready();Require(view.Searching && view.Find.Text=="海边的一天");
                     view.Back();Ready();Eq(view.Analysis.Category,Kind.Docs);
                 });
+                Case("UI-03b • 搜索保留原词和路径，键盘跨屏后继续导航，清空与取消分开",()=>
+                {
+                    Reset();
+                    double width=win.Width,height=win.Height,min=win.MinWidth,minHeight=win.MinHeight;
+                    int before=db.Jobs().Count;
+                    Button[] Rows()=>Descendants<Button>(view.ReadingArea).Where(b=>b.IsVisible && b.Tag is AnalysisRow).ToArray();
+                    void Position(int n)
+                    {
+                        Pump(85);
+                        Require(Keyboard.FocusedElement is Button b && b.Tag==view.VisiblePage.At(n),"应聚焦第 "+n+" 行");
+                        Eq(view.Find.Text,"样例-");
+                    }
+                    void Press(Key key,bool preview=true)
+                    {
+                        var source=(UIElement)Keyboard.FocusedElement;
+                        var args=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(view),Environment.TickCount,key)
+                            {RoutedEvent=preview?Keyboard.PreviewKeyDownEvent:Keyboard.KeyDownEvent};
+                        source.RaiseEvent(args);Require(args.Handled,"按键 "+key);Pump();
+                    }
+                    try
+                    {
+                        win.MinWidth=620;win.MinHeight=455;win.Width=620;win.Height=465;Pump(120);
+                        view.ShowSearch();view.Find.Text="样例-";SpinUntil(()=>view.VisiblePage?.Total==27);Pump(135);
+                        var rows=Rows();Require(rows.Length>=4);
+                        foreach(var row in rows)
+                        {
+                            var item=(AnalysisRow)row.Tag;
+                            string help=AutomationProperties.GetHelpText(row);
+                            Require(help.Contains(item.Path));
+                            var names=Descendants<FileNameView>(row).ToArray();
+                            Require(names.Any(x=>x.FullName==item.Name && x.Displayed.EndsWith(".txt")) &&
+                                names.Any(x=>x.FullName==doc));
+                            Require(row.ActualHeight>28 && row.ActualWidth>0);
+                        }
+                        Press(Key.Enter,false);Position(0);
+                        Press(Key.Down);Position(1);Press(Key.End);Position(26);
+                        Require(view.Analysis.ScrollY>0 && Rows().Length<view.VisiblePage.Total);
+                        Press(Key.Up);Position(25);
+                        Press(Key.Home);Position(0);
+                        var scroller=Descendants<ScrollingRows>(view.ReadingArea).Single();
+                        Press(Key.PageDown);Position(scroller.Step);
+                        Press(Key.PageUp);Position(0);
+                        Press(Key.Home);Position(0);Press(Key.Up);Require(view.Find.IsKeyboardFocusWithin);
+                        view.Find.Text="样例-12";Require(!view.ReadingArea.IsEnabled);
+                        view.Find.Text="样例-24";SpinUntil(()=>view.VisiblePage?.Total==1);
+                        Require(view.ReadingArea.IsEnabled);Eq(view.VisiblePage.Items.Single().Name,"样例-24.txt");
+                        Click(view.ClearQuery);SpinUntil(()=>view.VisiblePage?.Total==0);
+                        Require(view.Find.IsKeyboardFocusWithin && view.Find.Text=="" && view.Searching && !view.ClearQuery.IsVisible);
+                        Click(Descendants<Button>(view.SearchPanel).Single(b=>AutomationProperties.GetName(b)=="关闭搜索"));
+                        Require(!view.Searching && view.Analysis==null);Eq(db.Jobs().Count,before);
+                    }
+                    finally
+                    {
+                        win.MinWidth=min;win.MinHeight=minHeight;win.Width=width;win.Height=height;Reset();
+                    }
+                });
                 Case("UI-04 • 共享占用展示声明方与去重说明",()=>
                 {
                     Reset();Require(!view.Map.Tiles.Any(t=>t.Node.Name==Kind.Shared));
-                    Click(view.UsageButton);Pump();Click(Descendants<Button>(win.PaneContent).Single(b=>AutomationProperties.GetName(b)==Kind.Shared));
+                    ChooseAnalysis(view,"用量与核对状态");Pump();Click(Descendants<Button>(win.PaneContent).Single(b=>AutomationProperties.GetName(b)==Kind.Shared));
                     Pump();ClickTile("共用安装目录");
                     Require(win.Shade.IsVisible && win.PaneTitle.Text=="空间详情");
                     Require(!Descendants<Button>(win.PaneFoot).Any(b=>AutomationProperties.GetName(b).Contains("搬家")));
@@ -115,7 +172,11 @@ namespace SpaceManager.Tests
                     check.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
                     Click(Descendants<Button>(win.PaneFoot).Single(b=>AutomationProperties.GetName(b).Contains("预览选中项")));
                     Require(win.PaneTitle.Text=="发送前确认");
-                    var payload=Descendants<TextBox>(win.PaneContent).Last().Text;
+                    var expand=Descendants<Expander>(win.PaneContent).Single();
+                    Require(expand.IsVisible && !expand.IsExpanded);
+                    expand.IsExpanded=true;Pump();
+                    var payload=Descendants<TextBox>(win.PaneContent).Single(t=>t.IsVisible &&
+                        System.Windows.Automation.AutomationProperties.GetName(t)=="完整请求正文").Text;
                     Require(payload.Contains("messages") && !payload.Contains(root) && !payload.Contains("工作盘"));
                     Eq(db.Spending().Requests,0);Eq(db.Jobs().Count,0);
                     win.HideDrawer();cfg.Enabled=false;cfg.Save(db,"");Reset();
@@ -159,7 +220,7 @@ namespace SpaceManager.Tests
                     catch(DirectoryNotFoundException){}
                     v=latest.Drive(id);win.Data.Volumes[0]=v;
                 });
-                Case("A09d • 在目录中跨页选择、部分更正、批次撤销与越界拒绝",()=>
+                Case("A09d • 在目录中跨屏滚动选择、部分更正、批次撤销与越界拒绝",()=>
                 {
                     Reset();
                     string path=Path.Combine(root,"工作资料");
@@ -168,11 +229,16 @@ namespace SpaceManager.Tests
                     SpinUntil(()=>Descendants<CheckBox>(win.PaneContent).Count()>=2);
                     var first=Descendants<CheckBox>(win.PaneContent).First();
                     first.IsChecked=true;first.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                    Click(Descendants<Button>(win.PaneContent).Single(x=>AutomationProperties.GetName(x)=="下一页"));
-                    SpinUntil(()=>Descendants<CheckBox>(win.PaneContent).Any());
-                    var next=Descendants<CheckBox>(win.PaneContent).First();
+                    var viewport=Descendants<ScrollingRows>(win.PaneContent).Single();
+                    Require(viewport.ScrollableHeight>0);
+                    viewport.ScrollToBottom();Pump(150);
+                    SpinUntil(()=>viewport.VerticalOffset>0 && Descendants<CheckBox>(viewport).Any());
+                    var next=Descendants<CheckBox>(viewport).Last();
+                    Require(((AnalysisRow)next.Tag).Key!=((AnalysisRow)first.Tag).Key);
                     next.IsChecked=true;next.RaiseEvent(new RoutedEventArgs(System.Windows.Controls.Primitives.ButtonBase.ClickEvent));
-                    Require(Descendants<TextBlock>(win.PaneContent).Any(x=>x.Text.Contains("已选择 2 项")));
+                    viewport.ScrollToTop();Pump(150);
+                    SpinUntil(()=>Descendants<CheckBox>(viewport).Any(x=>((AnalysisRow)x.Tag).Key==((AnalysisRow)first.Tag).Key && x.IsChecked==true));
+                    Require(Descendants<TextBlock>(win.PaneFoot).Any(x=>x.IsVisible && x.Text.Contains("已选择 2 项")));
                     win.HideDrawer();
                     var f=new NavFrame{Volume=v.Id,Path=path,Size=5,ByName=true};
                     var shown=index.BrowsePage(f,v,default);

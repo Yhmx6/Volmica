@@ -38,12 +38,9 @@ namespace SpaceManager.Tests
             try
             {
                 view.SelectDrive(disk.Id);Pump(145);Click(map.Tiles.Single(t=>t.Node.Name==Kind.Docs));
-                SpinUntil(()=>!view.LoadingObjects&&map.PageObjects.Length>0);Pump(260);
+                Ready();
                 Case("EXP01 • 超过单次 512 个查询上限，真实 719 个文件滚动到末端并逐一核对",()=>{
-                    Click(view.NextObjects);SpinUntil(()=>!view.LoadingObjects);
-                    int original=view.ObjectOffset;string id=map.PageObjects.First().Id;
-                    Click(view.ExpandAll);Ready();
-                    Require(!view.PageSteps.IsVisible && view.IsExpanded && map.Expanded.Rendered.Any(r=>r.Id==id));
+                    Require(view.IsExpanded && (string)view.ExpandAll.Content=="一屏总览");
                     var visible=map.Expanded;Eq(visible.Total,(long)count);
                     KeyPress(Key.Home);Ready();
                     var seen=new Dictionary<string,long>(Info.CI);
@@ -62,11 +59,17 @@ namespace SpaceManager.Tests
                     var pt=last.TranslatePoint(new Point(last.ActualWidth*.5,last.ActualHeight*.5),win);
                     Require(Ui.Parent<SpaceTile>(win.InputHitTest(pt) as DependencyObject)==last,"末项命中失败");
                     Click(last);Pump();Require(win.Shade.IsVisible);win.HideDrawer();
-                    Click(view.ExpandAll);SpinUntil(()=>!view.LoadingObjects);Eq(view.ObjectOffset,original);
-                    Eq(map.PageObjects.First().Id,id);Require(visible!=map.Expanded);
+                    Click(view.ExpandAll);SpinUntil(()=>!view.LoadingObjects);Pump(160);
+                    Require(view.IsFitAll && map.Expanded==null && !Descendants<ScrollViewer>(map).Any());
+                    Eq(map.Tiles.Count,512);Eq(map.Tiles.Sum(t=>t.Node.Bytes),map.Group.Bytes);
+                    var summary=map.Tiles.Last();
+                    Require(summary.Node.Leaf.Source is OneScreenLayout.Overflow);
+                    Click(summary);Ready();
+                    var expected=win.Index.CategoryFiles(new[]{win.Data.Drive(disk.Id)},Kind.Docs,511,1,default).Rows.Single();
+                    Require(map.Expanded.Rendered.Any(x=>x.Id=="entity:"+expected.Identity));
                 });
                 Case("EXP02 • 频繁跳到首末、改变大小、切分类，不回写过期方块",()=>{
-                    Click(view.ExpandAll);Ready();
+                    Ready();
                     for(int j=0;j<12;j++)
                     {
                         win.Width=900+(j%3)*190;win.Height=585+(j%4)*65;

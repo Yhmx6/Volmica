@@ -5,11 +5,31 @@ using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
 
 namespace SpaceManager.Tests
 {
     internal static partial class Program
     {
+        private static void ChooseAnalysis(VolumeScreen screen,string title,MapButton target=null)
+        {
+            var tab=target??(screen.IsCombined?screen.AllDisks:screen.DiskTabs.Children.OfType<MapButton>().Single(x=>(x.Tag as Volume)?.Id==screen.Selected));
+            var menu=tab.ContextMenu;
+            menu.PlacementTarget=tab;
+            menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
+            menu.IsOpen=true;Pump();
+            Require(menu.IsOpen && menu.PlacementTarget==tab,"磁盘右键菜单未打开");
+            var item=menu.Items.OfType<MenuItem>().Single(m=>(string)m.Header==title);
+            var point=new Point(item.ActualWidth/2,item.ActualHeight/2);
+            Require(item.IsEnabled && item.IsVisible && item.ActualWidth>0 &&
+                Ui.Parent<MenuItem>(menu.InputHitTest(item.TranslatePoint(point,menu)) as DependencyObject)==item,"分析菜单未命中 "+title);
+            var peer=new System.Windows.Automation.Peers.MenuItemAutomationPeer(item);
+            var invoke=(System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke);
+            invoke.Invoke();
+            Pump(65);
+            Require(!menu.IsOpen,"分析菜单在执行后未关闭");
+        }
         private static void DesktopTests()
         {
             var app=IsolatedApp();
@@ -81,15 +101,17 @@ namespace SpaceManager.Tests
                                 s.Back();Pump();
                             }
                             Require(s.IsCombined&&w.Rail.IsVisible);
-                            foreach(var b in new FrameworkElement[]{s.AllDisks,s.MoreTools,s.GrowthLink,s.RatioLink,s.MoveLink,w.AppsShortcut,w.RailToggle})
+                            w.ShowNavigation(true);Pump();
+                            foreach(var b in new FrameworkElement[]{s.AllDisks,w.MoreNav,s.FilesButton,s.CompareButton,s.RefreshButton,w.AppsShortcut})
                             {
                                 var pt=b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),w);
                                 Require(Ui.Parent<System.Windows.Controls.Primitives.ButtonBase>(w.InputHitTest(pt) as DependencyObject)==b,"按钮未命中 "+b.Name);
                             }
+                            w.ShowNavigation(false);Pump();
                             if(size.Item1==1390)Shot(w.Frame,"combined-home");
                             if(size.Item1==840){s.ToggleNight();Pump();Shot(w.Frame,"combined-narrow");s.ToggleNight();}
-                            Click(s.RatioLink);Pump();Require(w.Shade.IsVisible && w.PaneTitle.Text.Contains("比例"));w.HideDrawer();
-                            Click(s.UsageButton);Pump();Require(w.Shade.IsVisible && w.PaneTitle.Text.Contains("全部磁盘"));w.HideDrawer();
+                            ChooseAnalysis(s,"按比例看");Pump();Require(w.Shade.IsVisible && w.PaneTitle.Text.Contains("比例"));w.HideDrawer();
+                            ChooseAnalysis(s,"用量与核对状态");Pump();Require(w.Shade.IsVisible && w.PaneTitle.Text.Contains("全部磁盘"));w.HideDrawer();
                         }
                         Eq(db.Jobs().Count,0);
                     });
@@ -106,6 +128,318 @@ namespace SpaceManager.Tests
                         w.AppsShortcut.IsChecked=true;Pump();Require(w.Current==PageId.Apps && w.Rail.IsVisible);
                         w.HomeNav.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));Pump();Require(s.IsVisible && w.Rail.IsVisible);
                     });
+                    Case("PC04 • F5 和扫描键共用范围，单盘直达，多盘列名和确认，取消或盘符变化不启动",()=>
+                    {
+                        void KeyScan()
+                        {
+                            var key=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(w),Environment.TickCount,Key.F5)
+                                {RoutedEvent=Keyboard.PreviewKeyDownEvent};
+                            s.RaiseEvent(key);Require(key.Handled);Pump();
+                        }
+                        void Confirm()
+                        {
+                            var names=Descendants<TextBlock>(w.PaneContent).Select(b=>b.Text).ToArray();
+                            var expected=volumes.Where(v=>v.Supported).ToArray();
+                            Require(expected.Length>=2 && w.Shade.IsVisible && w.PaneTitle.Text.Contains(expected.Length.ToString()));
+                            foreach(var d in expected)Require(names.Contains(d.Name+"   "+Desk.Label(d)),d.Id);
+                            Require(!w.Busy);
+                        }
+                        Button Footer(string text)=>Descendants<Button>(w.PaneFoot).Single(b=>Equals(b.Content,text));
+                        s.SelectDrive(first.Id);Pump();
+                        Click(s.RefreshButton);Pump();Require(!w.Shade.IsVisible && !w.Busy);
+                        KeyScan();Require(!w.Shade.IsVisible);
+                        s.SelectDrive(VolumeScreen.EveryDisk);Pump();Click(s.RefreshButton);Pump();Confirm();
+                        Click(Footer("取消"));Pump();Require(!w.Shade.IsVisible && s.IsCombined && !w.Busy);
+                        KeyScan();Confirm();
+                        var prior=second.Root;
+                        try{second.Root=@"Z:\变更\";Click(Footer("开始扫描"));Pump();Require(!w.Shade.IsVisible && !w.Busy);}
+                        finally{second.Root=prior;}
+                        s.SelectDrive(first.Id);s.ShowComparison(true);Pump();KeyScan();Confirm();
+                        Click(Footer("开始扫描"));Pump();Require(!w.Shade.IsVisible && !w.Busy && s.Comparing);
+                        s.Back();Pump();Eq(s.Selected,first.Id);
+                    });
+                    Case("PC05 • 右击非当前盘不换盘，三项直达和两组三项查询在总览与应用页一致",()=>
+                    {
+                        s.SelectDrive(first.Id);Pump();
+                        void Check(MapButton b)
+                        {
+                            var list=b.ContextMenu.Items.OfType<MenuItem>().ToArray();
+                            Require(list.Take(3).Select(x=>x.Header.ToString()).SequenceEqual(new[]{"空间变化","大文件","可迁移资料"}));
+                            Require(list[3].Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"大文件夹","安装包和归档","项目与依赖"}));
+                            Require(list[4].Items.OfType<MenuItem>().Select(x=>x.Header.ToString()).SequenceEqual(new[]{"重复内容核对","归属待核实","旧安装目录核对"}));
+                            ChooseAnalysis(s,"大文件",b);
+                            var choices=Descendants<ComboBox>(w.PaneContent).ToArray();
+                            var selected=choices.Single(c=>System.Windows.Automation.AutomationProperties.GetName(c)=="分析磁盘");
+                            Eq((string)selected.SelectedItem,second.Name+"  "+Desk.Label(second));
+                            Eq(s.Selected,first.Id);w.HideDrawer();Pump();
+                        }
+                        Check(s.DiskTabs.Children.OfType<MapButton>().Single(b=>(b.Tag as Volume)?.Id==second.Id));
+                        w.Navigate(PageId.Apps);w.Home.ChooseDrive(first.Id);Pump();
+                        Check(w.Home.Disks.Children.OfType<MapButton>().Single(b=>(b.Tag as Volume)?.Id==second.Id));
+                        Eq(w.Scope,first.Id);
+                        w.Navigate(PageId.Home);Pump();
+                    });
+                    Case("PC06 • 黑白基底与应用盘签的实际字色随明暗来回切换",()=>
+                    {
+                        w.SetSkin(SkinKind.Glass);
+                        w.Navigate(PageId.Apps);
+                        Pump();
+                        var original=w.Scope;
+                        IEnumerable<Color> Ink(DrawingGroup layer)
+                        {
+                            foreach(var drawing in layer.Children)
+                            {
+                                if(drawing is GlyphRunDrawing glyph && glyph.ForegroundBrush is SolidColorBrush color)
+                                    yield return color.Color;
+                                if(drawing is DrawingGroup nested)
+                                    foreach(var value in Ink(nested))yield return value;
+                            }
+                        }
+                        var previous=Desk.Dark;
+                        try
+                        {
+                            foreach(var dark in new[]{true,false,true})
+                            {
+                                w.SetAppearance(dark);
+                                Pump(140);
+                                Eq(((SolidColorBrush)w.Frame.Background).Color,dark?Colors.Black:Colors.White);
+                                Eq(((SolidColorBrush)w.Background).Color,dark?Colors.Black:Colors.White);
+                                var controls=w.Home.Disks.Children.OfType<MapButton>().Where(b=>b.IsVisible).ToArray();
+                                Require(controls.Length>=3,"盘签不足");
+                                foreach(var b in controls)
+                                {
+                                    var layer=VisualTreeHelper.GetDrawing(b);
+                                    Require(layer!=null && Ink(layer).Contains((b.Tag as Volume)?.Online==false?Desk.Dim.Color:Desk.Ink.Color),
+                                        "盘签仍使用上一种明暗的字色 "+b.ToolTip);
+                                }
+                                Eq(w.Scope,original);
+                            }
+                        }
+                        finally{w.SetAppearance(previous);w.Navigate(PageId.Home);Pump();}
+                    });
+                    Case("PC07 • 透明、实色和彩色图标都直接引用原图，仅核对页区分背板",()=>
+                    {
+                        BitmapSource Logo(byte r,byte g,byte b,bool solid=false)
+                        {
+                            var data=new byte[18*18*4];
+                            for(int i=0;i<data.Length;i+=4)
+                            {
+                                if(!solid && i%12==0)continue;
+                                data[i]=b;data[i+1]=g;data[i+2]=r;data[i+3]=255;
+                            }
+                            var bitmap=BitmapSource.Create(18,18,96,96,PixelFormats.Bgra32,null,data,72);
+                            bitmap.Freeze();
+                            return bitmap;
+                        }
+                        var a=Logo(0,0,0);var b=Logo(255,255,255);var color=Logo(244,70,16);var solid=Logo(0,0,0,true);
+                        var red=new Frost(color,Colors.Gray);
+                        var purple=new Frost(Logo(140,23,245),Colors.Gray);
+                        foreach(bool night in new[]{true,false})
+                        {
+                            Require(new Frost(a,Colors.Red).Pigment(night)==null);
+                            Require(new Frost(b,Colors.Red).Pigment(night)==null);
+                            Require(new Frost(null,Colors.Red).Pigment(night)==null);
+                            var layer=red.Pigment(night) as LinearGradientBrush;
+                            Require(layer!=null && layer.IsFrozen && ReferenceEquals(layer,red.Pigment(night)));
+                            Require(layer.GradientStops.All(x=>x.Color.R>x.Color.G && x.Color.R>x.Color.B &&
+                                x.Color.A>0 && x.Color.A<128),"图标主色未保留或色层过重");
+                            var violet=(LinearGradientBrush)purple.Pigment(night);
+                            Require(violet.GradientStops.Count==2 &&
+                                violet.GradientStops.All(x=>x.Color.B>x.Color.R && x.Color.R>x.Color.G &&
+                                    x.Color.B-x.Color.G>(night ? 175 : 218)),"紫色玻璃主色丢失或发灰");
+                            Require(violet.GradientStops[0].Color.A==(night ? 83 : 63) &&
+                                violet.GradientStops[1].Color.A==(night ? 112 : 84),"增艳时不应加厚色层");
+                        }
+                        var original=Desk.Dark;
+                        try
+                        {
+                            foreach(var dark in new[]{true,false})
+                            {
+                                w.SetAppearance(dark);
+                                foreach(var source in new[]{a,b,color,solid})
+                                {
+                                    var image=AppSymbol.Element(source,24);
+                                    Require(ReferenceEquals(image.Source,source) && image.Stretch==Stretch.Uniform);
+                                }
+                                Require(IconContrast.OriginalBacking(a)==Brushes.WhiteSmoke &&
+                                    IconContrast.OriginalBacking(b)==Brushes.Black &&
+                                    IconContrast.OriginalBacking(color)==Brushes.Transparent);
+                            }
+                        }
+                        finally{w.SetAppearance(original);}
+                    });
+                    Case("PC07M • 本程序图标从独立图标线程返回，亮暗衬底均可在 UI 线程读取",()=>
+                    {
+                        var task=Icons.Resolve(LocalClassifier.ManagerId,null,title:"Windows 空间管理器");
+                        Require(task.Wait(4000),"内置图标解码超时");
+                        var mark=task.Result as BitmapSource;
+                        Require(mark!=null && mark.IsFrozen && mark is not BitmapFrame &&
+                            !mark.IsDownloading && ToolMarks.HasPixels(mark),"图标不应带回工作线程的解码器");
+                        IconContrast.Support(mark,false);
+                        IconContrast.Support(mark,true);
+                        IconContrast.OriginalBacking(mark);
+                        Require(ToolMarks.Fingerprint(mark)==ToolMarks.Fingerprint(ToolMarks.ManagerLogo()));
+                    });
+                    Case("PC08 • 首页八类玻璃独立着色，切换明暗保持分类和原始读数",()=>
+                    {
+                        w.SetSkin(SkinKind.Glass);
+                        w.Navigate(PageId.Home);s.SelectDrive(VolumeScreen.EveryDisk);Pump(180);
+                        var original=Desk.Dark;
+                        var readings=s.Map.Tiles.ToDictionary(t=>t.Node.Name,t=>t.Node.Bytes);
+                        var kinds=Kind.Main.Concat(new[]{Kind.System}).ToArray();
+                        Require(kinds.All(readings.ContainsKey),"总览分类不全");
+                        try
+                        {
+                            foreach(bool night in new[]{true,false,true})
+                            {
+                                w.SetAppearance(night);Pump(140);
+                                var materials=kinds.Select(k=>CategoryGlass.For(k,night)).ToArray();
+                                Eq(materials.Select(x=>x.Accent).Distinct().Count(),8);
+                                foreach(var t in s.Map.Tiles)
+                                {
+                                    var material=CategoryGlass.For(t.Node.Name,night);
+                                    Eq(t.Node.Bytes,readings[t.Node.Name]);
+                                    Require(material.Body.IsFrozen && material.Icon.IsFrozen && material.Amount.IsFrozen);
+                                    Require(material.Body.GradientStops.All(x=>x.Color.A>0 && x.Color.A<255));
+                                    var drawing=VisualTreeHelper.GetDrawing(t);
+                                    bool ContainsBody(DrawingGroup g)=>g.Children.Any(d=>
+                                        d is GeometryDrawing shape && ReferenceEquals(shape.Brush,material.Body) ||
+                                        d is DrawingGroup group && ContainsBody(group));
+                                    Eq(ContainsBody(drawing),GlassArt.Active,"分类色层和当前主题不一致 "+t.Node.Name);
+                                }
+                                var appTile=s.Map.Tiles.Single(t=>t.Node.Name==Kind.App);
+                                var r=appTile.Spot.Square;
+                                var p=s.Map.Layer.TranslatePoint(new Point(r.Left+5,r.Top+r.Height*.5),s.Map);
+                                s.Map.Light.SetPointer(p);
+                                Eq(!VisualTreeHelper.GetDescendantBounds(s.Map.Light).IsEmpty,GlassArt.Active);
+                                s.Map.Light.SetPointer(null);
+                                Require(VisualTreeHelper.GetDescendantBounds(s.Map.Light).IsEmpty);
+                            }
+                        }
+                        finally{s.Map.Light.SetPointer(null);w.SetAppearance(original);}
+                    });
+                    Case("PC09 • 未扫描提示收进扫描键，异常保留，进入分类仍有导航",()=>
+                    {
+                        string Hint()=>System.Windows.Automation.AutomationProperties.GetHelpText(s.RefreshButton);
+                        var prior=second.Generation;
+                        bool needs=first.NeedsCheck;
+                        try
+                        {
+                            second.Generation=0;s.SelectDrive(VolumeScreen.EveryDisk);Pump();
+                            Require(s.Map.Overview && !s.Map.EmptyOverview && !s.MapCaption.IsVisible && !s.SpaceTools.IsVisible,
+                                "首页仍有注释或保留高度 "+s.MapCaption.Text);
+                            Require(Hint().Contains("尚未扫描") && Hint().Contains("F5") && Hint()==(string)s.RefreshButton.ToolTip,"扫描键 "+Hint());
+                            Click(s.Map.Tiles.Single(t=>t.Node.Name==Kind.Project));Pump();
+                            Require(s.BackButton.IsVisible && s.Level==Kind.Project,"项目返回入口");
+                            s.SelectDrive(VolumeScreen.EveryDisk);Pump();
+                            Click(s.Map.Tiles.Single(t=>t.Node.Name==Kind.System));Pump();
+                            Require(s.BackButton.IsVisible && s.SpaceTools.IsVisible && s.MapCaption.IsVisible &&
+                                s.MapCaption.Text.Contains("只读") && s.Level==Kind.System,"系统分类只读说明 "+s.MapCaption.Text);
+                            first.NeedsCheck=true;s.SelectDrive(first.Id);Pump();
+                            Require(s.MapCaption.IsVisible && s.MapCaption.Text.Contains("过时"),"待核对的磁盘需要直接提示 "+s.MapCaption.Text);
+                            first.NeedsCheck=false;second.Generation=prior;
+                            s.SelectDrive(VolumeScreen.EveryDisk);Pump();
+                            Require(!Hint().Contains("尚未扫描") && !s.SpaceTools.IsVisible,"完成后仍有待扫描信息 "+Hint());
+                        }
+                        finally
+                        {
+                            second.Generation=prior;first.NeedsCheck=needs;
+                            s.SelectDrive(VolumeScreen.EveryDisk);
+                        }
+                    });
+                    Case("PC10 • 未知总量、真实比例、换肤、减弱动态与取消均由同一任务驱动",()=>
+                    {
+                        bool prior=db.Flag("disableMotion"),dark=Desk.Dark;
+                        var ready=new System.Threading.Tasks.TaskCompletionSource<IProgress<ProgressInfo>>();
+                        w.TestTimeline=true;db.Toggle("disableMotion",false);
+                        var work=w.Run("模拟计数",(ct,p)=>
+                        {
+                            ready.SetResult(p);
+                            ct.WaitHandle.WaitOne(18000);
+                            ct.ThrowIfCancellationRequested();
+                            return "超时";
+                        });
+                        ProgressBeam Beam()=>w.Bar.Template.FindName("PART_Indicator",w.Bar) as ProgressBeam;
+                        try
+                        {
+                            SpinUntil(()=>ready.Task.IsCompleted && w.ProgressArea.IsVisible);
+                            Pump(90);
+                            var progress=ready.Task.Result;
+                            var beam=Beam();
+                            Require(beam!=null && beam.Moving && w.Bar.IsIndeterminate && !w.ProgressPercent.IsVisible);
+                            foreach(var ratio in new[]{0,.29,.999999,1})
+                            {
+                                progress.Report(new ProgressInfo{Stage="核对示例",Progress=ratio,Count=87});
+                                Pump(80);
+                                Require(!w.Bar.IsIndeterminate && !beam.Moving && w.ProgressPercent.IsVisible);
+                                Eq(w.ProgressPercent.Text,ratio==.999999?"99%":ratio==.29?"29%":ratio==1?"100%":"0%");
+                                Require(Math.Abs(beam.ActualWidth-ratio*w.Bar.ActualWidth)<1.5,"进度宽度与数据不符");
+                            }
+                            progress.Report(new ProgressInfo{Stage="建立文件索引",Detail="正在读取属性",Count=528193});
+                            Pump(80);Require(beam.Moving && !w.ProgressPercent.IsVisible);
+                            w.SetAppearance(!dark);Pump();Require(Beam().Moving);
+                            w.SetSkin(SkinKind.Gel);Pump();Require(!beam.Moving && Beam()==null);
+                            w.SetSkin(SkinKind.Glass);Pump();beam=Beam();Require(beam.Moving);
+                            db.Toggle("disableMotion",true);w.UpdateProgressMotion();Require(!beam.Moving);
+                            db.Toggle("disableMotion",false);w.UpdateProgressMotion();Require(beam.Moving);
+                            Click(w.CancelWork);
+                            Require(!beam.Moving && !w.CancelWork.IsEnabled && w.ProgressStage.Text=="正在安全停止");
+                            SpinUntil(()=>work.IsCompleted);
+                            Require(work.Result==null && !w.ProgressArea.IsVisible && !w.Busy && !beam.Moving);
+                        }
+                        finally
+                        {
+                            if(!work.IsCompleted){Click(w.CancelWork);SpinUntil(()=>work.IsCompleted);}
+                            w.TestTimeline=false;db.Toggle("disableMotion",prior);
+                            w.SetSkin(SkinKind.Glass);w.SetAppearance(dark);
+                        }
+                    });
+                    Case("PC11 • 个性化缩略图跟随玻璃明暗偏好并共用总览的八类色层",()=>
+                    {
+                        bool original=Desk.Dark;
+                        void CheckPreview(bool night)
+                        {
+                            var choice=Descendants<RadioButton>(w.ContentArea).Single(b=>Equals(b.Tag,SkinKind.Glass));
+                            var picture=(DrawingImage)Descendants<Image>(choice).Single().Source;
+                            Require(picture.IsFrozen,"缩略图需可复用");
+                            var brushes=((DrawingGroup)picture.Drawing).Children.OfType<GeometryDrawing>().Select(x=>x.Brush).ToList();
+                            foreach(string key in Kind.Main.Concat(new[]{Kind.System}))
+                                Require(brushes.Contains(CategoryGlass.For(key,night).Body),"缺少分类 "+key);
+                        }
+                        try
+                        {
+                            w.Navigate(PageId.Personalization);Pump();
+                            w.SetAppearance(true);Pump();CheckPreview(true);
+                            w.SetAppearance(false);Pump();CheckPreview(false);
+                            w.SetSkin(SkinKind.Gel);Pump();CheckPreview(false);
+                        }
+                        finally{w.SetSkin(SkinKind.Glass);w.SetAppearance(original);w.Navigate(PageId.Home);}
+                    });
+                    Case("PC12 • 快捷键按页面分组，切换不移动按钮且辅助名称完整",()=>
+                    {
+                        w.Navigate(PageId.Settings);Pump();
+                        try
+                        {
+                            var open=Descendants<Button>(w.ContentArea).Single(b=>
+                                System.Windows.Automation.AutomationProperties.GetName(b)=="快捷键");
+                            open.BringIntoView();Pump();Click(open);Pump();
+                            Require(w.Shade.IsVisible && w.SheetShadow.IsVisible);
+                            var tabs=Descendants<RadioButton>(w.PaneContent).Where(b=>b.IsVisible).ToArray();
+                            Eq(tabs.Length,3);
+                            var center=tabs[0].TranslatePoint(new Point(),w);
+                            foreach(var tab in tabs)
+                            {
+                                tab.IsChecked=true;Pump();
+                                Require(tabs[0].TranslatePoint(new Point(),w)==center);
+                                var rows=Descendants<TextBlock>(w.PaneContent).Where(t=>t.IsVisible &&
+                                    !string.IsNullOrEmpty(System.Windows.Automation.AutomationProperties.GetAcceleratorKey(t))).ToArray();
+                                Require(rows.Length>=10 && rows.All(t=>System.Windows.Automation.AutomationProperties.GetName(t)
+                                    .Contains(System.Windows.Automation.AutomationProperties.GetAcceleratorKey(t))));
+                            }
+                        }
+                        finally{w.HideDrawer();w.Navigate(PageId.Home);}
+                    });
+                    SurfaceTests(w, s);
                 }
                 finally{w.ForceExit();Pump();}
             }

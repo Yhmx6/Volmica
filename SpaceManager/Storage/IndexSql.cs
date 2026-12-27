@@ -7,13 +7,14 @@ using Microsoft.Data.Sqlite;
 
 namespace SpaceManager
 {
-    internal sealed class IndexSql:IDisposable
+    internal sealed partial class IndexSql:IDisposable
     {
         internal readonly SqliteConnection Db;
         private SqliteTransaction tx;
         internal SqliteTransaction Transaction => tx;
         private readonly Dictionary<string,SqliteCommand> prepared=new Dictionary<string,SqliteCommand>();
-        internal IndexSql(string file,bool write)
+        internal bool PendingLookups {get;private set;}
+        internal IndexSql(string file,bool write,bool firstScan=false)
         {
             Db=new SqliteConnection(new SqliteConnectionStringBuilder{
                 DataSource=file,Mode=write?SqliteOpenMode.ReadWriteCreate:SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=6
@@ -27,11 +28,13 @@ namespace SpaceManager
                 Exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=6000; PRAGMA cache_size=-32768; PRAGMA temp_store=FILE;");
                 if(write)
                 {
-                    if(Long("PRAGMA user_version")>1)throw new IOException("文件索引由更高版本创建，已保留原数据。");
+                    long version=Long("PRAGMA user_version");
+                    if(version>1)throw new IOException("文件索引由更高版本创建，已保留原数据。");
                     Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=2048; PRAGMA journal_size_limit=16777216;");
-                    if(Long("PRAGMA user_version")==0)Initialize();
-                    Exec(ProductArtwork.CreateIndex);
-                    Exec(LocalClassifier.CreatePlatformIndex);
+                    if(version==0)Initialize();
+                    // 空库首次导入时在记录写完后顺序建索引。旧库不删除任何索引，普通写入也能补齐中断的首扫。
+                    PendingLookups=firstScan && (version==0 || Long("SELECT EXISTS(SELECT 1 FROM head)")==0);
+                    if(!PendingLookups)EnsureLookups();
                     Exec(FileIndex.PackageSchema);
                     Exec(FileIndex.LargeIndex);
                     Exec(FileIndex.CatalogSchema);
@@ -41,6 +44,14 @@ namespace SpaceManager
                 else {Exec("PRAGMA query_only=ON;");tx=Db.BeginTransaction(deferred:true);}
             }
             catch {Db.Dispose();throw;}
+        }
+        internal void EnsureLookups()
+        {
+            Exec("CREATE INDEX IF NOT EXISTS by_parent ON entry(g,p,n)");
+            Exec("CREATE INDEX IF NOT EXISTS by_identity ON entry(g,k) WHERE k<>''");
+            Exec(ProductArtwork.CreateIndex);
+            Exec(LocalClassifier.CreatePlatformIndex);
+            PendingLookups=false;
         }
         private void Initialize()
         {
@@ -60,8 +71,6 @@ CREATE TABLE entry(g INTEGER NOT NULL,n INTEGER NOT NULL,p INTEGER NOT NULL,dept
  PRIMARY KEY(g,n)) WITHOUT ROWID;
 CREATE INDEX skipped ON entry(g,skip) WHERE skip IS NOT NULL;
 CREATE INDEX markers ON entry(g,marker) WHERE marker IS NOT NULL;
-CREATE INDEX by_parent ON entry(g,p,n);
-CREATE INDEX by_identity ON entry(g,k) WHERE k<>'';
 CREATE INDEX by_directory ON entry(g,dir COLLATE NOCASE) WHERE folder=1;
 CREATE INDEX by_level ON entry(g,depth) WHERE folder=1;
 CREATE TABLE decision(t INTEGER PRIMARY KEY,g INTEGER NOT NULL,kind TEXT NOT NULL,owner TEXT NOT NULL,title TEXT NOT NULL,
@@ -132,6 +141,7 @@ PRAGMA user_version=1;");
         internal void Checkpoint()=>Exec("PRAGMA wal_checkpoint(PASSIVE)");
         public void Dispose()
         {
+            insertEntry?.Dispose();assignEntry?.Dispose();insertDecision?.Dispose();
             foreach(var cmd in prepared.Values)cmd.Dispose();
             tx?.Dispose();Db.Dispose();
         }
@@ -170,6 +180,7 @@ PRAGMA user_version=1;");
         }
         internal IndexSql Read()=>new IndexSql(FileName,false);
         internal IndexSql Write()=>new IndexSql(FileName,true);
+        internal IndexSql ScanWriter(bool firstScan)=>new IndexSql(FileName,true,firstScan);
         internal bool Exists=>File.Exists(FileName);
         internal static long Head(IndexSql sql,string vol)=>sql.Long("SELECT g FROM head WHERE vol=$0",vol);
         internal void MarkDirty(string vol,IEnumerable<string> paths,long seq)

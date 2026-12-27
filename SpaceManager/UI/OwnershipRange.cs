@@ -6,37 +6,81 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 
 namespace SpaceManager
 {
     public partial class MainWindow
     {
-        // 只处理用户在同一已发布目录里逐项选择的实体。换页保留勾选，批次可从更正历史一次撤销。
+        // 只处理用户在同一已发布目录里逐项选择的实体。滚动保留勾选，批次可从更正历史一次撤销。
+        internal static bool RangeMatches(IndexedDetail scope,NavFrame frame,Volume current)=>
+            current!=null && current.Id==scope.Volume && frame.Volume==scope.Volume && frame.Key==scope.Key &&
+            Ntfs.Same(frame.Path,scope.Path) && frame.Generation==scope.Generation &&
+            current.Generation==scope.Generation && current.Revision==scope.Revision;
+
         internal void SelectRange(IndexedDetail scope)
         {
             var disk = Data.Drive(scope.Volume);
             if (disk?.Supported!=true || !scope.Directory || scope.Key=="" || disk.Revision!=scope.Revision) return;
+            PresentRange(scope,disk,(frame,ct)=>Task.Run(()=>Index.BrowsePage(frame,disk,ct),ct));
+        }
+        private void PresentRange(IndexedDetail scope,Volume disk,Func<NavFrame,CancellationToken,Task<AnalysisPage>> read)
+        {
             var chosen = new Dictionary<string,AnalysisRow>(Info.CI);
             var panel=new StackPanel();
-            Ui.Explanation("只更正选中的文件或子目录。文件位置和保护状态保持不变。所选目录内独立的项目仍按已有边界判断。","Body").AddTo(panel);
-            Ui.PathText(scope.Path).Gap(7,10).AddTo(panel);
-            var summary=Ui.Text("已选择 0 项","Hint").AddTo(panel);
-            var rows=new StackPanel().Gap(6,3).AddTo(panel);
-            var pager=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center}.AddTo(panel);
-            Ui.Section("归入").AddTo(panel);
+            Ui.PathText(scope.Path).AddTo(panel);
+            var summary=Ui.Text("已选择 0 项","Hint","Sub",13);
+            summary.VerticalAlignment=VerticalAlignment.Center;
+            AutomationProperties.SetLiveSetting(summary,AutomationLiveSetting.Polite);
+            var count=Ui.Text("","Hint","Sub",13);
+            count.VerticalAlignment=VerticalAlignment.Center;
+            Ui.Pair(Ui.Text("文件与子目录","SectionTitle","Ink",15)
+                .Help("仅更正勾选项。保留独立项目边界，不改变位置和保护状态。"),count).Gap(12,5).AddTo(panel);
+            var rows=new StackPanel().AddTo(panel);
+            var fields=new StackPanel().AddTo(panel);
+            Ui.Text("归入","SectionTitle","Ink",15).Gap(12,6).AddTo(fields);
             var groups=Kind.Main.Select(Kind.Display).ToArray();
-            var kinds=new ComboBox{ItemsSource=groups,MinHeight=33}.AddTo(panel);
-            var owners=new ComboBox{MinHeight=33,IsTextSearchEnabled=true}.Gap(6).AddTo(panel);
-            var name=Ui.Edit("","新归属名称").Gap(6).AddTo(panel);name.MaxLength=90;
-            var info=Ui.Explanation("","Hint","Red").Gap(8).AddTo(panel);
+            var line=new DockPanel().AddTo(fields);
+            var kinds=new ComboBox{ItemsSource=groups,MinHeight=33,Width=122}.Gap(0,0,0,8).AddTo(line);
+            var owners=new ComboBox{MinHeight=33,IsTextSearchEnabled=true}.AddTo(line);
+            AutomationProperties.SetName(kinds,"归属分类");AutomationProperties.SetName(owners,"归属对象");
+            var name=Ui.Edit("","新归属名称").Gap(6).AddTo(fields);name.MaxLength=90;
+            var info=Ui.Explanation("","Hint","Red",13);
+            void Warn(string message="")
+            {
+                info.Text=message;
+                info.Visibility=Ui.Show(!string.IsNullOrEmpty(message));
+            }
+            info.Margin=new Thickness(0,0,0,8);
+            Warn();
+            AutomationProperties.SetLiveSetting(info,AutomationLiveSetting.Assertive);
+            var footer=new StackPanel();
+            info.AddTo(footer);
             var options=Targets();
-            int page=0, load=0;
+            const int batchSize=32;
+            const double rowHeight=38;
+            AnalysisPage cache=null;
+            ScrollingRows viewport=null;
+            CancellationTokenSource pending=null;
+            int requested=-1;
+            bool saving=false;
+            double savedOffset=0;
+            void CancelRead()
+            {
+                var old=pending;
+                pending=null;requested=-1;
+                old?.Cancel();
+            }
+            panel.Unloaded+=(s,e)=>CancelRead();
             var accept=Ui.Btn("预览更正",null,"Primary");
             accept.IsEnabled=false;
+            var retry=Ui.Btn("重试",null,"Primary");
+            retry.Click+=(s,e)=>Load(0);
+            retry.Visibility=Visibility.Collapsed;
             void Count()
             {
                 summary.Text="已选择 "+chosen.Count+" 项  ·  "+Info.Bytes(chosen.Values.Sum(x=>x.Bytes??0));
-                accept.IsEnabled=chosen.Count!=0;
+                accept.IsEnabled=chosen.Count!=0 && !saving && pending==null && retry.Visibility!=Visibility.Visible;
             }
             void Choices()
             {
@@ -46,58 +90,132 @@ namespace SpaceManager
                 owners.ItemsSource=matching;
                 owners.SelectedIndex=0;
             }
-            owners.SelectionChanged+=(s,e)=>name.Visibility=Ui.Show((owners.SelectedItem as OwnerOption)?.Id=="");
+            owners.SelectionChanged+=(s,e)=>
+            {
+                Warn();
+                var option=owners.SelectedItem as OwnerOption;
+                name.Visibility=Ui.Show(option?.Id=="");
+                owners.Help(option?.Label);
+            };
+            name.TextChanged+=(s,e)=>Warn();
             kinds.SelectionChanged+=(s,e)=>Choices();
             kinds.SelectedItem=Kind.Personal(scope.Category)?Kind.Display(scope.Category):Kind.Project;
+            (FrameworkElement,CheckBox) Make(int i)
+            {
+                var item=cache?.At(i);
+                if(item==null)return (null,null);
+                bool allowed=!item.Blocked && item.Key!="";
+                string size=Info.Bytes(item.Bytes);
+                var label=FileNameView.Heading(item.Name,13.5).Gap(0,0,0,12);
+                var meta=Ui.Text(allowed?size:"只读  ·  "+size,"Hint","Dim",12.5);
+                meta.VerticalAlignment=VerticalAlignment.Center;
+                var mark=new CheckBox{IsChecked=chosen.ContainsKey(item.Key),IsEnabled=allowed,Tag=item,
+                    HorizontalContentAlignment=HorizontalAlignment.Stretch,MinHeight=30,ToolTip=item.Path,
+                    Content=Ui.Pair(label,meta)}.Gap(1);
+                ToolTipService.SetShowOnDisabled(mark,true);
+                AutomationProperties.SetName(mark,item.Name+" "+meta.Text);
+                mark.OnToggle(value=>{
+                    if(!allowed || saving || PaneContent.Content!=panel)return;
+                    if(value)chosen[item.Key]=item;else chosen.Remove(item.Key);
+                    Count();
+                });
+                return (mark,mark);
+            }
+            void Scrolled()
+            {
+                if(viewport==null || cache==null || PaneContent.Content!=panel || saving)return;
+                savedOffset=viewport.Range.Offset;
+                int needed=cache.Missing(viewport.Range,batchSize);
+                if(needed<0){CancelRead();Count();return;}
+                viewport.Notice("正在读取目录…");
+                if(needed!=requested)Load(needed);
+            }
             async void Load(int number)
             {
-                int seq=++load;
-                var frame=new NavFrame{Volume=scope.Volume,Path=scope.Path,Key=scope.Key,Page=number,Size=12,ByName=true};
-                rows.Children.Clear();pager.Children.Clear();
+                CancelRead();
+                using var request=pending=new CancellationTokenSource();
+                requested=number;
+                var frame=new NavFrame{Volume=scope.Volume,Path=scope.Path,Key=scope.Key,Page=number,Size=batchSize,ByName=true};
+                bool first=viewport==null;
+                if(first)
+                {
+                    rows.Children.Clear();count.Text="";Warn();
+                    retry.Visibility=Visibility.Collapsed;accept.Visibility=Visibility.Visible;
+                    Ui.Explanation("正在读取目录…","Hint").Gap(12,8).AddTo(rows);
+                    fields.Visibility=Visibility.Collapsed;
+                }
+                accept.IsEnabled=false;
                 try
                 {
-                    var items=await Task.Run(()=>Index.BrowsePage(frame,disk,CancellationToken.None));
-                    if(shuttingDown || seq!=load || PaneContent.Content!=panel)return;
-                    if(!Ntfs.Same(frame.Path,scope.Path))throw new IOException("目录位置已变化，请重新核对。");
-                    page=number;
-                    foreach(var item in items.Items)
+                    if(!first)await Task.Delay(45,request.Token);
+                    var items=await read(frame,request.Token);
+                    if(shuttingDown || pending!=request || PaneContent.Content!=panel)return;
+                    var current=Data.Drive(scope.Volume);
+                    if(!RangeMatches(scope,frame,current))
+                        throw new IOException("目录或索引已变化，请返回重新核对。");
+                    if(first)
                     {
-                        var mark=new CheckBox{IsChecked=chosen.ContainsKey(item.Key),IsEnabled=!item.Blocked && item.Key!="",
-                            HorizontalContentAlignment=HorizontalAlignment.Stretch,ToolTip=item.Path,Content=Ui.Pair(
-                                Ui.Text(item.Name,"Body","Ink",13),Ui.Text(Info.Bytes(item.Bytes),"Hint"))}.Gap(2,3).AddTo(rows);
-                        System.Windows.Automation.AutomationProperties.SetName(mark,item.Name+" "+Info.Bytes(item.Bytes));
-                        mark.Click+=(s,e)=>{if(mark.IsChecked==true)chosen[item.Key]=item;else chosen.Remove(item.Key);Count();};
+                        if(items.Items.Count!=Math.Min(items.Total,batchSize))throw new IOException("索引已变化，请重新核对。");
+                        cache=items;
+                        rows.Children.Clear();
+                        count.Text=items.Total.ToString("N0")+" 项";
+                        fields.Visibility=Ui.Show(items.Total>0 || chosen.Count>0);
+                        if(items.Total==0)
+                            EmptyArt.Message(EmptySubject.Folder,"暂无可更正的项目","本目录没有可单独更正的已计量项。").Gap(18,12).AddTo(rows);
+                        else
+                        {
+                            viewport=new ScrollingRows(items.Total,rowHeight,savedOffset,i=>Make(i));
+                            AutomationProperties.SetName(viewport,"文件与子目录，"+count.Text);
+                            viewport.Changed=Scrolled;
+                            DrawerRows.Attach(this,viewport,items.Total,405,96,380).AddTo(rows);
+                        }
+                        PaneScroll.ScrollToTop();
                     }
-                    int last=Math.Max(1,(items.Total+frame.Size-1)/frame.Size);
-                    if (last>1)
-                    {
-                        Ui.PageButton("上一页",()=>Load(page-1),page+1>=last).AddTo(pager).IsEnabled=number>0;
-                        Ui.Text((page+1)+" / "+last,"Hint").Gap(9,0,5,5).AddTo(pager);
-                        Ui.PageButton("下一页",()=>Load(page+1)).AddTo(pager).IsEnabled=page+1<last;
-                    }
-                    if(items.Total==0)Ui.Explanation("本目录没有可单独更正的已计量项。").AddTo(rows);
+                    else cache.Include(items,number,batchSize,viewport.Range);
+                    pending=null;requested=-1;
+                    Count();
+                    if(!first)viewport.UpdateRows();
                 }
-                catch (Exception ex) { if(seq==load)info.Text=Info.ShortError(ex); }
+                catch(OperationCanceledException)when(request.IsCancellationRequested){}
+                catch(Exception ex)
+                {
+                    if(pending!=request || PaneContent.Content!=panel || shuttingDown)return;
+                    if(viewport!=null)viewport.Changed=null;
+                    viewport=null;cache=null;
+                    rows.Children.Clear();
+                    fields.Visibility=Visibility.Collapsed;
+                    accept.Visibility=Visibility.Collapsed;
+                    retry.Visibility=Visibility.Visible;
+                    var error=Ui.Explanation(Info.ShortError(ex),"Hint","Red",13).Gap(7,8);
+                    AutomationProperties.SetLiveSetting(error,AutomationLiveSetting.Assertive);
+                    error.TextAlignment=TextAlignment.Center;
+                    EmptyArt.Message(EmptySubject.Unsupported,"目录读取失败",null).Gap(14).AddTo(rows);
+                    error.AddTo(rows);
+                    PaneScroll.ScrollToTop();
+                }
+                finally{if(pending==request){pending=null;requested=-1;}}
             }
             accept.Click+=async(s,e)=>
             {
                 var target=owners.SelectedItem as OwnerOption;
-                if (target==null || chosen.Count==0) return;
+                if (target==null || chosen.Count==0 || saving || pending!=null || viewport==null) return;
                 string title=target.Id==""?Info.Clean(name.Text,90):target.Label;
-                if(title==""){info.Text="请填写归属名称。";name.Focus();return;}
+                if(title==""){Warn("请填写归属名称。");name.Focus();name.BringIntoView();return;}
                 var selected=chosen.Values.ToArray();
                 if(!Ui.Confirm(this,"确认更正所选范围","把选中的 "+selected.Length+" 项归入 "+Kind.Display(target.Kind)+" / "+title+
                     "。\n\n"+summary.Text+"。只影响本机分类，可整批撤销。","保存更正"))return;
-                accept.IsEnabled=false;
+                saving=true;panel.IsEnabled=false;accept.IsEnabled=false;
                 try
                 {
                     var batch=await Task.Run(()=>BuildSelection(scope,disk,selected,target.Kind,target.Id,title));
                     if(!shuttingDown && PaneContent.Content==panel)await ApplyReviews(batch);
                 }
-                catch(Exception ex){info.Text=Info.ShortError(ex);}
-                finally{Count();}
+                catch(Exception ex){Warn(Info.ShortError(ex));}
+                finally{saving=false;panel.IsEnabled=true;Count();if(PaneContent.Content==panel)Scrolled();}
             };
-            ShowPanel("选择更正范围",panel,Ui.Row(Ui.Btn("返回",()=>EditOwnership(scope.Volume,scope.Key,scope.Path)),accept.Gap(0,0,10)),520);
+            var back=Ui.Btn("返回",()=>EditOwnership(scope.Volume,scope.Key,scope.Path),"Quiet");
+            Ui.Pair(summary,Ui.Row(back,accept.Gap(0,0,8),retry.Gap(0,0,8))).AddTo(footer);
+            ShowPanel("选择更正范围",panel,footer,554);
             Load(0);
         }
 

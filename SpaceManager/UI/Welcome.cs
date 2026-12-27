@@ -3,6 +3,8 @@ using System.IO;
 using System.Linq;
 using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Automation;
 using System.Windows.Input;
 using System.Windows.Threading;
 
@@ -10,22 +12,45 @@ namespace SpaceManager
 {
     public partial class MainWindow
     {
+        private System.Collections.Generic.Dictionary<string,string> welcomeRoots;
         internal bool OfferWelcome()
         {
             if(Db.Flag("startedLocal5") || Db.Flag("offeredIndex3") || Data.Volumes.Any(v=>v.Generation>0))return false;
+            LoadWelcomeDrives();
+            WelcomeCard.Capture(ContentArea);
+            Rail.IsEnabled=ContentArea.IsEnabled=false;
+            WelcomeLayer.Visibility=Visibility.Visible;
+            if(WelcomeDisk.Items.Count>0)WelcomeDisk.Focus();else WelcomeSkip.Focus();
+            return true;
+        }
+        private void LoadWelcomeDrives()
+        {
+            var disks=ScanTargets();
+            welcomeRoots=disks.ToDictionary(v=>v.Id,v=>v.Root,Info.CI);
+            var names=disks.Select(v=>v.Name+" "+Desk.Label(v)).ToArray();
+            bool list=names.Length>3 || names.Sum(text=>text.Length)>25;
+            WelcomeScope.TextAlignment=list?TextAlignment.Left:TextAlignment.Center;
+            WelcomeScope.Text=string.Join(list?"\n":"　",names);
             WelcomeDisk.Items.Clear();
-            foreach(var v in Data.Volumes.Where(v=>v.Supported))
-                WelcomeDisk.Items.Add(new System.Windows.Controls.ComboBoxItem{Content=v.Name+"  "+Desk.Label(v)+"   ·   可用 "+Desk.Amount(v.Available),Tag=v.Id});
+            foreach(var v in disks)
+            {
+                var choice=new ComboBoxItem
+                {
+                    Tag=v.Id,Content=new{Drive=v.Name,Label=Desk.Label(v),Available="可用 "+Desk.Amount(v.Available)},
+                    ContentTemplate=(DataTemplate)WelcomeDisk.FindResource("WelcomeChoice")
+                };
+                var label=v.Name+"  "+Desk.Label(v)+"   ·   可用 "+Desk.Amount(v.Available);
+                choice.Help(label);
+                TextSearch.SetText(choice,v.Name+" "+Desk.Label(v));
+                AutomationProperties.SetName(choice,label);
+                WelcomeDisk.Items.Add(choice);
+            }
             if(WelcomeDisk.Items.Count>1)
                 WelcomeDisk.Items.Add(new System.Windows.Controls.ComboBoxItem{Content="全部在线 NTFS 磁盘",Tag="*"});
             int index=WelcomeDisk.Items.OfType<System.Windows.Controls.ComboBoxItem>().ToList()
                 .FindIndex(x=>HostDisk(x)?.Name=="C:");
             WelcomeDisk.SelectedIndex=WelcomeDisk.Items.Count==0?-1:Math.Max(0,index);
             WelcomeDiskChanged(null,null);
-            Rail.IsEnabled=ContentArea.IsEnabled=false;
-            WelcomeLayer.Visibility=Visibility.Visible;
-            WelcomeDisk.Focus();
-            return true;
         }
         private Volume HostDisk(System.Windows.Controls.ComboBoxItem item)=>Data.Drive(item?.Tag as string??"");
         private void WelcomeDiskChanged(object sender,System.Windows.Controls.SelectionChangedEventArgs e)
@@ -34,10 +59,22 @@ namespace SpaceManager
             var choice=WelcomeDisk.SelectedItem as System.Windows.Controls.ComboBoxItem;
             var disk=HostDisk(choice);
             bool all=choice?.Tag as string=="*";
-            WelcomeSave.Content=all?"扫描全部磁盘":disk!=null?"开始扫描 "+disk.Name:"开始扫描";
+            bool hasOptions=WelcomeDisk.Items.Count>0;
+            WelcomeDisk.Visibility=WelcomeSave.Visibility=Ui.Show(hasOptions);
+            WelcomeTitle.Text=hasOptions?"选择扫描磁盘":"暂无在线 NTFS 磁盘";
+            WelcomeTitle.Margin=new Thickness(0,12,0,hasOptions?18:2);
+            WelcomeSkip.Content=hasOptions?"稍后":"进入总览";
+            WelcomeSkip.Style=Ui.Style(hasOptions?"Flat":"Primary");
+            Grid.SetColumnSpan(WelcomeSkip,hasOptions?1:3);
+            string scope=all?WelcomeScope.Text:disk==null?"":disk.Name+"  "+Desk.Label(disk)+"   ·   可用 "+Desk.Amount(disk.Available);
+            WelcomeDisk.Help(scope+"\n仅在本机建立索引，可取消。不会移动或删除文件。浏览时按需读取预览和关联信息。");
+            WelcomeScope.Visibility=Ui.Show(all);
+            WelcomeList.ScrollToTop();
+            WelcomeSave.Content=all?"扫描全部 "+welcomeRoots.Count+" 块磁盘":disk!=null?"开始扫描 "+disk.Name:"开始扫描";
             WelcomeSave.IsEnabled=all || disk?.Supported==true;
-            WelcomeError.Visibility=Ui.Show(!WelcomeSave.IsEnabled);
-            WelcomeError.Text="暂未找到可扫描的 NTFS 磁盘。可以先浏览，接入磁盘后按 F5。";
+            WelcomeError.Visibility=Ui.Show(hasOptions && !WelcomeSave.IsEnabled);
+            WelcomeError.Text="暂无可扫描的 NTFS 磁盘";
+            WelcomeSave.Help("仅在本机建立索引，可随时取消。不会移动或删除文件。");
         }
         private void OpenDeepSeekKeys()
         {
@@ -55,14 +92,22 @@ namespace SpaceManager
             var choice=WelcomeDisk.SelectedItem as System.Windows.Controls.ComboBoxItem;
             var disk=HostDisk(choice);
             bool all=choice?.Tag as string=="*";
-            if(scan && !all && disk?.Supported!=true){WelcomeDiskChanged(null,null);return;}
+            if(scan && (all ? !MatchesTargets(welcomeRoots) || ScanTargets().Length!=welcomeRoots.Count :
+                disk?.Supported!=true || !welcomeRoots.TryGetValue(disk.Id,out var root) || !Info.CI.Equals(root,disk.Root)))
+            {
+                LoadWelcomeDrives();
+                WelcomeError.Text=WelcomeDisk.Items.Count>0?"磁盘连接已变化，请重新选择。":"磁盘已断开，未开始扫描。";
+                WelcomeError.Visibility=Visibility.Visible;
+                return;
+            }
             try { Db.Toggle("startedLocal5",true);Db.Toggle("offeredIndex3",true); }
             catch {WelcomeError.Text="无法保存启动偏好，请检查本机数据目录。";WelcomeError.Visibility=Visibility.Visible;if(scan)return;}
             WelcomeLayer.Visibility=Visibility.Collapsed;
+            WelcomeCard.Release();
             Rail.IsEnabled=ContentArea.IsEnabled=true;
             Home.Surface.Focus();
             if(!scan)return;
-            if(all){Home.Surface.SelectDrive(VolumeScreen.EveryDisk);await RefreshAll();}
+            if(all){Home.Surface.SelectDrive(VolumeScreen.EveryDisk);await ScanConfirmed(welcomeRoots);}
             else{Home.Surface.SelectDrive(disk.Id);await RefreshDisk(disk);}
         }
         internal async Task ContinueStartup()

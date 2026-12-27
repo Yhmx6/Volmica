@@ -77,7 +77,7 @@ namespace SpaceManager.Tests
                                     Eq(ui.Map.Data.PrimaryBytes+ui.Map.Data.AccountingOnly.Sum(n=>n.Bytes??0),selected.Used);
                                 }
                                 Require(ui.Map.Tiles.All(t=>t.ActualWidth>=38 && t.ActualHeight>=31));
-                                foreach(var b in new[]{ui.FilesButton,ui.RefreshButton,ui.SearchButton,ui.OptionButton})
+                                foreach(var b in new[]{ui.CompareButton,ui.RefreshButton,ui.AllDisks})
                                 {
                                     var pt=b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),win);
                                     Require(Ui.Parent<MapButton>(win.InputHitTest(pt) as DependencyObject)==b);

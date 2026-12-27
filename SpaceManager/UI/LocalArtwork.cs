@@ -70,7 +70,9 @@ namespace SpaceManager
                         if(!LargeIcon(path,0,out icon,pixels))return null;
                     }
                     var result=Imaging.CreateBitmapSourceFromHIcon(icon,Int32Rect.Empty,BitmapSizeOptions.FromEmptyOptions());
-                    result.Freeze();return result;
+                    result.Freeze();
+                    if(!ToolMarks.HasPixels(result)){reason="图标完全透明";return null;}
+                    return result;
                 }
                 if(fact.Size>4194304)return null;
                 using var file=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read);
@@ -80,11 +82,13 @@ namespace SpaceManager
                 if((item.Source=="Steam 游戏库" || item.Source=="当前应用包清单" || item.Source=="应用包统一标志") && Math.Abs(preview.PixelWidth-preview.PixelHeight)>2){reason="已排除非方形资源";return null;}
                 file.Position=0;
                 var logo=new BitmapImage();
-                logo.BeginInit();logo.StreamSource=file;logo.CreateOptions=BitmapCreateOptions.IgnoreColorProfile;
+                logo.BeginInit();logo.StreamSource=file;
                 logo.CacheOption=BitmapCacheOption.OnLoad;
                 if(preview.PixelWidth>=preview.PixelHeight)logo.DecodePixelWidth=Math.Min(Math.Max(128,pixels),preview.PixelWidth);
                 else logo.DecodePixelHeight=Math.Min(Math.Max(128,pixels),preview.PixelHeight);
-                logo.EndInit();logo.Freeze();return logo;
+                logo.EndInit();logo.Freeze();
+                if(!ToolMarks.HasPixels(logo)){reason="图标完全透明";return null;}
+                return logo;
             }
             catch(Exception){reason="文件受限或图像解码失败";return null;}
             finally{if(icon!=IntPtr.Zero)DestroyIcon(icon);}
@@ -137,7 +141,7 @@ namespace SpaceManager
             view.Loaded+=(s,e)=>ArtworkUpdated+=Update;
             view.Unloaded+=(s,e)=>ArtworkUpdated-=Update;
         }
-        private FrameworkElement ArtworkControls(string id,Action reopen)
+        private Expander ArtworkControls(string id,FrameworkElement heading,Action reopen)
         {
             void Apply(IconCandidate item)
             {
@@ -161,7 +165,8 @@ namespace SpaceManager
                 catch(Exception e){Alert("没有保存图标",e);}
             },"Link");
             choose.ToolTip="只记录本机选择。不会上传图片或启动所选程序。";
-            var buttons=Ui.Row(choose);
+            var buttons = new WrapPanel();
+            choose.AddTo(buttons);
             if(Icons.HasChoice(id))Ui.Btn("恢复自动匹配",()=>Try(()=>Apply(null)),"Link").Gap(0,0,8).AddTo(buttons);
             Ui.Btn("重试图标", ()=>
             {
@@ -169,22 +174,41 @@ namespace SpaceManager
                 Reload();
                 reopen();
             },"Link").Gap(0,0,8).AddTo(buttons);
-            var status=Ui.Explanation("核对本机图标…","Hint","Dim",12.5);
+            var badge = Ui.Text("图标", "Hint", "Sub", 13).Gap(0, 0, 10);
+            badge.VerticalAlignment = VerticalAlignment.Center;
+            var status = Ui.Explanation("正在核对图标…", "Hint", "Sub", 12.5);
+            var original = new Image { Width = 42, Height = 42, Stretch = Stretch.Uniform, IsHitTestVisible = false };
+            System.Windows.Automation.AutomationProperties.SetName(original, "原始图标");
+            var body = new DockPanel();
+            var sample = new Border { Child = original, Padding = new Thickness(6), CornerRadius = new CornerRadius(11),
+                VerticalAlignment = VerticalAlignment.Center };
+            DockPanel.SetDock(sample, Dock.Left);
+            sample.Gap(0, 0, 0, 10).AddTo(body);
+            var tools = new StackPanel { VerticalAlignment = VerticalAlignment.Center }.AddTo(body);
+            status.Gap(0, 1, 5).AddTo(tools);
+            buttons.AddTo(tools);
+            var panel = Ui.Disclosure("图标与来源", Ui.Card(body, 12).Gap(6, 2), Ui.Pair(heading, badge));
+            int revision = 0;
             async void Describe()
             {
-                var ticket=Icons.Ticket(id);
-                await Icons.ForOwner(id,Data);
-                if(shuttingDown || Icons.Ticket(id)!=ticket)return;
-                var info=Icons.InfoFor(id);
-                status.Text=info?.Label??"未找到可信图标，显示本机占位图";
-                status.ToolTip=info?.Path!=""?info?.Path:null;
+                int mine = ++revision;
+                var ticket = Icons.Ticket(id);
+                var source = await Icons.ForOwner(id, Data);
+                if (shuttingDown || mine != revision || Icons.Ticket(id) != ticket) return;
+                var info = Icons.InfoFor(id);
+                status.Text = info?.Label ?? "未找到可信图标，正在使用占位图";
+                status.Help(info?.Path);
+                original.Source = source;
+                sample.Background = IconContrast.OriginalBacking(source);
+                sample.Visibility = Ui.Show(source != null);
+                bool expired = Icons.HasChoice(id) && !string.IsNullOrWhiteSpace(info?.Note);
+                badge.Text = expired ? "图标待核对" : "图标";
+                badge.SetResourceReference(TextBlock.ForegroundProperty, expired ? "Accent" : "Sub");
+                panel.Help(status.Text);
             }
             Describe();
-            TrackArtwork(status,id,Describe);
-            var body=new StackPanel();
-            buttons.AddTo(body);
-            status.Gap(2,5).AddTo(body);
-            return body;
+            TrackArtwork(panel, id, Describe);
+            return panel;
         }
         internal async void AttachArtwork(Panel area,string id,FrameworkElement fallback,int width=20)
         {
@@ -194,8 +218,9 @@ namespace SpaceManager
             if(ticket!=Icons.Ticket(id))return;
             if(source==null || shuttingDown || !area.Children.Contains(fallback))return;
             int pos=area.Children.IndexOf(fallback);
-            var image=new Image{Source=source,Width=width,Height=width,Stretch=Stretch.Uniform,Margin=fallback.Margin};
-            RenderOptions.SetBitmapScalingMode(image,BitmapScalingMode.HighQuality);
+            var image=AppSymbol.Element(source,width);
+            if(image==null)return;
+            image.Margin=fallback.Margin;
             area.Children.RemoveAt(pos);area.Children.Insert(pos,image);
         }
     }

@@ -62,12 +62,13 @@ namespace SpaceManager
         }
         internal void LoadGameEvidence(IndexSql db,long g)
         {
+            // rail: 由 ReadMarker 统一小写写入。用二进制前缀范围避开同一索引内的大量 ref:photo。
             db.Read(@"SELECT app.n,app.p,mark.marker,lib.name,EXISTS(
  SELECT 1 FROM entry l INDEXED BY by_parent CROSS JOIN entry exe INDEXED BY by_parent ON exe.g=l.g AND exe.p=l.n
  WHERE l.g=$0 AND l.p=app.n AND l.name='WeGameLauncher' COLLATE NOCASE AND exe.name='launcher.exe' COLLATE NOCASE AND exe.skip IS NULL AND exe.folder=0)
  FROM entry mark INDEXED BY markers CROSS JOIN entry rail ON rail.g=mark.g AND rail.n=mark.p
  JOIN entry app ON app.g=rail.g AND app.n=rail.p JOIN entry lib ON lib.g=app.g AND lib.n=app.p
- WHERE mark.g=$0 AND mark.marker IS NOT NULL AND mark.marker LIKE 'rail:%' AND mark.skip IS NULL
+ WHERE mark.g=$0 AND mark.marker IS NOT NULL AND mark.marker GLOB 'rail:*' AND mark.skip IS NULL
  AND rail.name='rail_files' COLLATE NOCASE AND rail.skip IS NULL AND app.skip IS NULL",r=>
             {
                 if(r.GetInt32(4)==0 && !(wegame!=null && Kind.Is(r.GetString(3),"WeGameApps")))return;

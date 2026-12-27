@@ -1,6 +1,8 @@
 using System;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Runtime.CompilerServices;
 using static SpaceManager.MapPaint;
 
 namespace SpaceManager
@@ -9,6 +11,54 @@ namespace SpaceManager
     {
         internal long Basis;
         internal bool Lifted { get; set; }
+        // 缓存随图标对象释放。只在绘制线程复用已冻结的图片，不共享随窗口尺寸变化的位图。
+        [ThreadStatic] private static ConditionalWeakTable<BitmapSource,IconMaterial> materials;
+        private sealed class IconMaterial
+        {
+            internal readonly SolidColorBrush Tint;
+            private (Color Tone,Frost Value) normal,dense;
+            internal IconMaterial(BitmapSource bitmap)
+            {
+                try
+                {
+                    var small = new System.Windows.Media.Imaging.TransformedBitmap(bitmap,
+                        new ScaleTransform(8d/bitmap.PixelWidth,8d/bitmap.PixelHeight));
+                    var pixels=new System.Windows.Media.Imaging.FormatConvertedBitmap(small,PixelFormats.Bgra32,null,0);
+                    var data=new byte[pixels.PixelWidth*pixels.PixelHeight*4];
+                    pixels.CopyPixels(data,pixels.PixelWidth*4,0);
+                    double r=0,g=0,b=0,total=0;
+                    for(int i=0;i<data.Length;i+=4)
+                    {
+                        int high=Math.Max(data[i],Math.Max(data[i+1],data[i+2]));
+                        int low=Math.Min(data[i],Math.Min(data[i+1],data[i+2]));
+                        if(data[i+3]<96 || high-low<35)continue;
+                        double weight=(high-low)*data[i+3];
+                        b+=weight*data[i]; g+=weight*data[i+1]; r+=weight*data[i+2]; total+=weight;
+                    }
+                    if(total>0)
+                    {
+                        var c=new SolidColorBrush(Color.FromRgb((byte)(r/total),(byte)(g/total),(byte)(b/total)));
+                        c.Freeze();
+                        Tint=Mix(c,.94,"#63729B");
+                    }
+                }
+                catch(InvalidOperationException){}
+                catch(ArgumentException){}
+                catch(NotSupportedException){}
+            }
+            internal Frost Glass(BitmapSource source,Color fallback,bool compact)
+            {
+                ref var slot=ref (compact?ref dense:ref normal);
+                if(slot.Value==null || slot.Tone!=fallback)slot=(fallback,new Frost(source,fallback,true,compact));
+                return slot.Value;
+            }
+        }
+        private static IconMaterial MaterialFor(BitmapSource bitmap)
+        {
+            if(!bitmap.IsFrozen)return new IconMaterial(bitmap);
+            materials??=new ConditionalWeakTable<BitmapSource,IconMaterial>();
+            return materials.GetValue(bitmap,source=>new IconMaterial(source));
+        }
         private SolidColorBrush PanelColor()
         {
             if(unknown) return Brush("#9BACC1");
@@ -30,36 +80,7 @@ namespace SpaceManager
                 return Brush(Subject(item) switch{
                     "剪辑工程"=>"#7058D9","建模工程"=>"#247D9B","设计工程"=>"#C64B62","开发工程"=>"#287559",
                     "网页工程"=>"#3067B1","AI 工作流"=>"#A158BB","剪辑归档"=>"#AD6831",_=>"#56698A"});
-            if(logo is System.Windows.Media.Imaging.BitmapSource bitmap)
-            {
-                // Read a small sample of the existing local icon, never the screen.
-                try
-                {
-                    var small = new System.Windows.Media.Imaging.TransformedBitmap(bitmap,
-                        new ScaleTransform(8d/bitmap.PixelWidth,8d/bitmap.PixelHeight));
-                    var pixels=new System.Windows.Media.Imaging.FormatConvertedBitmap(small,PixelFormats.Bgra32,null,0);
-                    var data=new byte[pixels.PixelWidth*pixels.PixelHeight*4];
-                    pixels.CopyPixels(data,pixels.PixelWidth*4,0);
-                    double r=0,g=0,b=0,total=0;
-                    for(int i=0;i<data.Length;i+=4)
-                    {
-                        int high=Math.Max(data[i],Math.Max(data[i+1],data[i+2]));
-                        int low=Math.Min(data[i],Math.Min(data[i+1],data[i+2]));
-                        if(data[i+3]<96 || high-low<35)continue;
-                        double weight=(high-low)*data[i+3];
-                        b+=weight*data[i]; g+=weight*data[i+1]; r+=weight*data[i+2]; total+=weight;
-                    }
-                    if(total>0)
-                    {
-                        var c=new SolidColorBrush(Color.FromRgb((byte)(r/total),(byte)(g/total),(byte)(b/total)));
-                        c.Freeze();
-                        return Mix(c,.94,"#63729B");
-                    }
-                }
-                catch(InvalidOperationException){}
-                catch(ArgumentException){}
-                catch(NotSupportedException){}
-            }
+            if(logo is BitmapSource bitmap && bitmap.CheckAccess() && MaterialFor(bitmap).Tint is SolidColorBrush tint)return tint;
             // Stable neutral fallback for apps without an accessible local icon.
             int hue=0;
             foreach(char letter in Node.Name??"") hue=(hue*31+letter)%8;

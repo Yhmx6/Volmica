@@ -168,7 +168,7 @@ namespace SpaceManager
             {
                 var missing=Data.Volumes.Where(x=>x.Supported && (x.Generation==0 || x.IndexError!=null)).Select(x=>x.Name).ToList();
                 Toast("已更新 "+targets.Length+" 个磁盘的本机分类。"+(confirmed>0?"待确认减少 "+Info.Bytes(confirmed)+"。":"")+
-                    (missing.Count>0?string.Join("、",missing)+" 索引未完成，可从右上菜单补齐。":"磁盘文件保持原样。"));
+                    (missing.Count>0?string.Join("、",missing)+" 索引未完成，可在设置的“扫描与本机数据”中补齐。":"磁盘文件保持原样。"));
             }
         }
         internal async Task Scan(bool whole=false,bool quiet=false)
@@ -224,7 +224,9 @@ namespace SpaceManager
                 var snap = !IsTest && request.Manual ? Discovery.Discover(before,prefs,ct,p) : before.Copy();
                 if (!all && request.Manual) RefreshCoordinator.PreserveOtherVolumes(before,snap,request.Volume);
                 var registered = !IsTest && request.Manual ? PackageCatalog.Current(ct) : null;
-                var targets = snap.Volumes.Where(v=>v.Supported && (all || v.Id==request.Volume)).Select(v=>v.Id).ToArray();
+                var targets = snap.Volumes.Where(request.Covers).Select(v=>v.Id).Distinct(Info.CI).ToArray();
+                if(request.ConfirmedRoots!=null && targets.Length!=request.ConfirmedRoots.Count)
+                    throw new IOException("磁盘已断开或盘符已变化，请重新确认扫描范围。");
                 if (targets.Length==0) throw new IOException("没有可核对的本机 NTFS 卷。");
                 foreach (string id in targets)
                 {

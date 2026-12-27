@@ -26,6 +26,7 @@ namespace SpaceManager
             RelationHost.Content=view;
             RelationHost.Visibility=Visibility.Visible;
             view.Start(start);
+            FadeView(RelationHost);
         }
         internal void CloseBoard(bool restore=true)
         {
@@ -40,6 +41,7 @@ namespace SpaceManager
             {
                 if(action!=null)action();
                 else if(Current==PageId.Collections)Reload();
+                if(!Shade.IsVisible)FadeView(ContentArea);
             }
         }
         internal async void CollectFileRows(string volume,List<FileRow> rows)
@@ -110,7 +112,8 @@ namespace SpaceManager
                     var captured=Data;
                     var state=await Task.Run(()=>Index.Relations(captured,selected,token),token);
                     if(token.IsCancellationRequested)return;
-                    int n=state.Items.Count;
+                    state.Items.RemoveAll(link=>Privacy.Hidden(link.Other));
+                int n=state.Items.Count;
                     int cross=state.CrossDisk;
                     message=cross>0?"发现 "+cross+" 项跨盘线索，共 "+n+" 项关联":
                         n>0?"发现 "+n+" 项关联线索":state.Missing>0?state.Missing+" 条引用暂未定位":
@@ -171,8 +174,8 @@ namespace SpaceManager
     {
         partial void ExtraMemberActions(CollectionMember member,Panel actions)
         {
-            var related=LibraryUi.Compact("关联",()=>host.OpenBoard(member.Entry),"Link");
-            related.ToolTip="以这个成员为中心查看关联";related.Tag=member;related.IsEnabled=member.Ready;
+            var related=LibraryUi.Tool(ToolSymbol.Relation,"关联","以这个成员为中心查看关联",()=>host.OpenBoard(member.Entry));
+            related.Tag=member;related.IsEnabled=member.Ready;
             related.AddTo(actions);
         }
     }

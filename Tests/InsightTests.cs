@@ -132,19 +132,62 @@ namespace SpaceManager.Tests
                 Button Find(string text)=>Descendants<Button>(w.PaneContent).First(x=>AutomationProperties.GetName(x)==text);
                 Case("SA04 • 区间、缺少历史、手选起止时间与摘要图表",()=>
                 {
-                    Click(w.Home.Surface.GrowthLink);SpinUntil(()=>Has("已用变化"));
+                    ChooseAnalysis(w.Home.Surface,"空间变化");SpinUntil(()=>Has("已用变化"));
                     Select("起始扫描记录").SelectedIndex=5;Pump();Require(Has("变化明细"));Shot(w.Frame,"space-growth");
                     Select("比较周期").SelectedIndex=3;Pump();Require(Has("没有覆盖这个时段"));
                     Select("比较周期").SelectedIndex=1;Pump();Require(Has("变化明细"));
                     w.HideDrawer();
                 });
+                Case("SA08 • 变化曲线按实际时距定位，键盘可逐点查看，小窗切换日期保留比较对象",()=>
+                {
+                    double min=w.MinWidth,minH=w.MinHeight;
+                    int original=db.Jobs().Count;
+                    try
+                    {
+                        w.MinWidth=620;w.MinHeight=455;w.Width=620;w.Height=465;Pump(125);
+                        w.ShowSpaceTool("growth",d.Id);SpinUntil(()=>Has("已用变化"));
+                        Select("起始扫描记录").SelectedIndex=5;Pump(110);
+                        var a=Select("起始扫描记录");var b=Select("结束扫描记录");
+                        Require(Math.Abs(a.TranslatePoint(new Point(),w).Y-b.TranslatePoint(new Point(),w).Y)<2);
+                        var graph=Descendants<SpaceTrend>(w.PaneContent).Single();
+                        for(int i=0;i<6;i++)
+                        {
+                            graph.Track(graph.Position(i).X);
+                            Eq(graph.SelectedIndex,i);
+                            Require(AutomationProperties.GetName(graph).Contains("第 "+(i+1)+" 次"));
+                        }
+                        graph.Focus();
+                        void Show(System.Windows.Input.Key key,int pos)
+                        {
+                            var args=new System.Windows.Input.KeyEventArgs(System.Windows.Input.Keyboard.PrimaryDevice,
+                                PresentationSource.FromVisual(graph),Environment.TickCount,key)
+                                {RoutedEvent=System.Windows.Input.Keyboard.KeyDownEvent};
+                            graph.RaiseEvent(args);Require(args.Handled);Eq(graph.SelectedIndex,pos);
+                        }
+                        Show(System.Windows.Input.Key.Home,0);Show(System.Windows.Input.Key.Right,1);
+                        Show(System.Windows.Input.Key.End,5);Show(System.Windows.Input.Key.Left,4);
+                        w.Dismiss.Focus();Pump();Eq(graph.SelectedIndex,-1);
+                        Select("比较对象").SelectedIndex=1;Select("起始扫描记录").SelectedIndex=4;Pump();
+                        Eq(Select("比较对象").SelectedIndex,1);
+                        Select("比较周期").SelectedIndex=3;Pump();Require(!Descendants<SpaceTrend>(w.PaneContent).Any());
+                        Eq(db.Jobs().Count,original);
+                    }
+                    finally
+                    {
+                        w.HideDrawer();w.MinWidth=min;w.MinHeight=minH;w.Width=1360;w.Height=820;Pump(100);
+                    }
+                });
                 Case("SA05 • 从大文件到定位再返回，显示小窗与更多工具",()=>
                 {
                     w.ShowSpaceTool("large",d.Id);SpinUntil(()=>Has("海边的一天.mp4"));Pump();
+                    Require(Descendants<ScrollingRows>(w.PaneContent).Any());
+                    var filter=Descendants<TextBox>(w.PaneContent).Single(t=>AutomationProperties.GetName(t)=="在结果中筛选名称、路径或类型");
+                    filter.Text="不存在的模拟文件名";Pump();Require(Has("没有匹配的项目"));
+                    filter.Clear();SpinUntil(()=>Has("海边的一天.mp4"));
                     Click(Find("海边的一天.mp4"));Pump();Click(Find("在文件整理中定位"));
                     SpinUntil(()=>w.Current==PageId.Files && w.Files.Listing.Items.Cast<FileRow>().Any(x=>x.Highlight));Eq(w.Files.Listing.SelectedItems.Count,0);
                     Click(w.Files.ReturnAnalysis);SpinUntil(()=>w.Current==PageId.Home && Has("海边的一天.mp4"));
-                    w.HideDrawer();w.Width=840;w.Height=545;Click(w.Home.Surface.MoreTools);Pump();Shot(w.Frame,"more-narrow");
+                    w.HideDrawer();w.Width=840;w.Height=545;Pump();ChooseAnalysis(w.Home.Surface,"大文件");Pump();Shot(w.Frame,"more-narrow");
                     w.Width=1360;w.Height=820;Pump(180);Shot(w.Frame,"space-tools");w.HideDrawer();
                 });
                 Case("SA06 • 查重先预览、手动确认才读文件，无文件操作记录",()=>

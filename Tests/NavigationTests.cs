@@ -56,19 +56,19 @@ namespace SpaceManager.Tests
                     }
                     SpinUntil(()=>v.VisiblePage?.Total==48);
                     Eq(v.Analysis.Path,child);
-                    v.PageOffset(1);SpinUntil(()=>v.VisiblePage!=null);
+                    v.PageOffset(1);SpinUntil(()=>v.Analysis.ScrollY>0);
                     Shot(win.Frame,"navigation-page");
-                    v.OpenRow(v.VisiblePage.Items[1]);Require(win.Shade.IsVisible);
-                    win.HideDrawer();Eq(v.Analysis.Page,1);Require(db.Jobs().Count==0);
+                    v.OpenRow(v.VisiblePage.At((int)(v.Analysis.ScrollY/44)));Require(win.Shade.IsVisible);
+                    win.HideDrawer();Require(v.Analysis.ScrollY>0);Require(db.Jobs().Count==0);
                 });
-                Case("NAV-03 • 原地整理与返回恢复页码",()=>
+                Case("NAV-03 • 原地整理与返回恢复滚动位置",()=>
                 {
                     v.OrganizeHere(v.Analysis);
                     SpinUntil(()=>win.Current==PageId.Files && win.Files.Listing.Items.Count==48);
                     Require(win.Files.ReturnAnalysis.IsVisible && win.Files.ListMode.IsChecked==true);
                     Click(win.Files.ReturnAnalysis);
                     SpinUntil(()=>v.VisiblePage?.Total==48);
-                    Eq(v.Analysis.Page,1);Eq(win.Current,PageId.Home);
+                    Require(v.Analysis.ScrollY>0);Eq(win.Current,PageId.Home);
                     for(int i=0;i<3;i++){Click(v.BackButton);SpinUntil(()=>v.VisiblePage?.Total==1);}
                     Eq(v.Analysis.Path,root);
                     Click(v.BackButton);Eq(v.Level,"媒体");Click(v.BackButton);Eq(v.Level,"");

@@ -13,7 +13,7 @@ namespace SpaceManager
         internal sealed class PictureStatus
         {
             internal string Id,Name,Note,Pixels,AlsoUsedBy,Path;
-            internal bool Mark;
+            internal bool NeedsReview;
             internal Installed App;
             internal long Amount;
             internal ImageSource Image;
@@ -51,26 +51,38 @@ namespace SpaceManager
             }
             return groups;
         }
+        internal static List<PictureStatus> MatchingArt(IEnumerable<PictureStatus> items,string find,int mode)=>
+            items.Where(r=>find=="" || r.Name.IndexOf(find,StringComparison.CurrentCultureIgnoreCase)>=0)
+                .Where(r=>mode switch {
+                    0=>r.Image==null,1=>!string.IsNullOrEmpty(r.AlsoUsedBy),2=>r.NeedsReview && r.Image!=null,_=>true
+                }).ToList();
+
         internal async Task CheckArtwork(int threshold=2,int filter=0)
         {
             if(shuttingDown || !Idle())return;
             var sample=Data;
             var panel=new StackPanel();
             var min=new ComboBox{Width=130,ItemsSource=new[]{"至少 100 MiB","至少 1 GiB","全部大小"},SelectedIndex=threshold};
-            var mode=new ComboBox{Width=130,ItemsSource=new[]{"只看缺失","共用图标","离线标志","查看全部"},SelectedIndex=filter};
+            var mode=new ComboBox{Width=130,ItemsSource=new[]{"只看缺失","共用图标","待核实","查看全部"},SelectedIndex=filter};
             AutomationProperties.SetName(min,"图标核对大小");AutomationProperties.SetName(mode,"图标核对结果");
-            var query=new TextBox{Width=180,MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center,ToolTip="按应用或游戏名称查找"};
+            var query=new TextBox{MinWidth=110,MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center,ToolTip="按应用或游戏名称查找"};
             AutomationProperties.SetName(query,"查找图标");
             var hint=Ui.Text("查找名称","Hint","Sub",12);
             hint.Margin=new Thickness(10,0,0,0);hint.VerticalAlignment=VerticalAlignment.Center;hint.IsHitTestVisible=false;
             var field=new Grid();field.Children.Add(query);field.Children.Add(hint);
-            Ui.Row(min,mode.Gap(0,0,9),field.Gap(0,0,9)).AddTo(panel);
-            Ui.Explanation("只在本机核对。相同的图可能来自同一厂商，不一定匹配有误。点开条目可以查看来源或手动更换。","Body","Sub",13).Gap(10,9).AddTo(panel);
-            var status=Ui.Text("正在检查…","Body","Green",13).Gap(5,4).AddTo(panel);
+            var fields = new DockPanel();
+            DockPanel.SetDock(min, Dock.Left);
+            min.AddTo(fields);
+            mode.Gap(0, 0, 9).AddTo(fields);
+            field.Gap(0, 0, 9).AddTo(fields);
+            fields.AddTo(panel);
+            var status = Ui.Explanation("正在检查…", "Body", "Dim", 12.5)
+                .Help("仅核对本机资源。相同图标可能来自同一厂商。").Gap(12, 9).AddTo(panel);
             var body=new StackPanel().AddTo(panel);
             var footer=Ui.Row();
-            ShowPanel("核对应用和游戏图标",panel,footer,570,"image-review");
+            ShowPanel("核对图标",panel,footer,570,"image-review");
             var items=ArtworkTargets(sample,threshold==0?100L<<20:threshold==1?1L<<30:1);
+            items.RemoveAll(row=>Privacy.Owner(row.Id));
             min.SelectionChanged+=(s,e)=>{
                 if(PaneContent.Content==panel && min.SelectedIndex>=0)_=CheckArtwork(min.SelectedIndex,mode.SelectedIndex);
             };
@@ -87,7 +99,7 @@ namespace SpaceManager
                     var trace=Icons.InfoFor(row.Id);
                     row.Note=trace?.Label??"没有对应的本机资源";
                     row.Path=trace?.Path;
-                    row.Mark=trace?.Source?.StartsWith("离线工具标志",StringComparison.Ordinal)==true;
+                    row.NeedsReview = row.Image == null || !string.IsNullOrWhiteSpace(trace?.Note);
                     if(++progress%10==0)status.Text="已检查 "+progress+" / "+items.Count;
                 }
                 int groups=await Task.Run(()=>{
@@ -97,49 +109,55 @@ namespace SpaceManager
                 });
                 if(shuttingDown || PaneContent.Content!=panel)return;
                 var missing=items.Where(t=>t.Image==null).ToList();
-                int marks=items.Count(t=>t.Mark);
-                status.Text=$"共 {items.Count} 项    本机图标 {items.Count-missing.Count-marks}    离线标志 {marks}    缺失 {missing.Count}    共用 {groups} 组";
-                mode.SelectionChanged+=(s,e)=>Present(0);
-                query.TextChanged+=(s,e)=>Present(0);
-                Present(0);
-                void Present(int page)
+                var summary=$"共 {items.Count} 项    本机图标 {items.Count-missing.Count}    缺失 {missing.Count}    共用 {groups} 组";
+                mode.SelectionChanged+=(s,e)=>Present();
+                query.TextChanged+=(s,e)=>Present();
+                Present();
+                void Present()
                 {
                     if(PaneContent.Content!=panel)return;
                     hint.Visibility=Ui.Show(query.Text=="");
                     string find=query.Text.Trim();
-                    var list=items.Where(r=>find=="" || r.Name.IndexOf(find,StringComparison.CurrentCultureIgnoreCase)>=0)
-                        .Where(r=>mode.SelectedIndex switch {
-                            0=>r.Image==null,1=>r.AlsoUsedBy!="",2=>r.Mark,_=>true
-                        }).ToList();
+                    var list=MatchingArt(items,find,mode.SelectedIndex);
                     body.Children.Clear();footer.Children.Clear();
+                    status.Text=summary+(list.Count==items.Count?"":"    当前 "+list.Count+" 项");
                     if(list.Count==0)Ui.Explanation(find!=""?"当前筛选没有符合的名称。":mode.SelectedIndex switch{
-                        0=>"当前范围没有缺失图标。",1=>"没有发现像素完全相同的图标。",2=>"当前范围没有使用离线工具标志。",_=>"当前范围内没有可核对的对象。"
+                        0=>"当前范围没有缺失图标。",1=>"没有发现像素完全相同的图标。",2=>"已显示的图标没有待核实的来源。",_=>"当前范围内没有可核对的对象。"
                     }).Gap(16).AddTo(body);
-                    page=Math.Max(0,Math.Min(page,Math.Max(0,(list.Count-1)/8)));
-                    foreach(var row in list.Skip(page*8).Take(8))
+                    if(list.Count>0)
                     {
-                        var item=new StackPanel();
+                        var pitch=list.Any(x=>x.NeedsReview && x.AlsoUsedBy!="")?82:64;
+                        var viewport=new ScrollingRows(list.Count,pitch,0,i=>Build(list[i]));
+                        AutomationProperties.SetName(viewport,"核对图标，"+list.Count.ToString("N0")+" 项");
+                        DrawerRows.Attach(this,viewport,list.Count,300,96,552).AddTo(body);
+                    }
+                    (FrameworkElement,Button) Build(PictureStatus row)
+                    {
+                        var item = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
                         var title=Ui.Text(row.Name,"Body","Ink",14);
                         title.TextWrapping=TextWrapping.NoWrap;title.TextTrimming=TextTrimming.CharacterEllipsis;title.ToolTip=row.Name;
                         Ui.Pair(title,Ui.Text(Info.Bytes(row.Amount,2),"Hint")).AddTo(item);
-                        Ui.Explanation(row.Note,"Hint","Sub",12.5).Gap(3).AddTo(item);
-                        if(row.AlsoUsedBy!="")Ui.Explanation("与 "+row.AlsoUsedBy+" 共用图标","Hint","Green",12).Gap(2).AddTo(item);
+                        if(row.NeedsReview)LibraryUi.Trimmed(row.Note??"",12.5,"Sub").Help(row.Note).Gap(3).AddTo(item);
+                        if(row.AlsoUsedBy!="")LibraryUi.Trimmed("与 "+row.AlsoUsedBy+" 共用图标",12,"Green").Help(row.AlsoUsedBy).Gap(2).AddTo(item);
                         var b=Ui.Btn("查看详情与更换图标",()=>{
-                            if(Data.Get(row.Id) is Installed app)InspectApp(app);
-                            else ShowOwnership(row.Id,row.Name);
+                            if(Data.Get(row.Id) is Installed app)InspectApp(app, 0, true);
+                            else ShowOwnership(row.Id,row.Name,true);
                         },"Quiet");
-                        FrameworkElement mark=row.Image!=null?new Image{Source=row.Image,Width=31,Height=31}:Ui.Glyph("\uE91B",20,"Dim");
-                        var h=new DockPanel();mark.Width=32;mark.Gap(0,0,1,11).AddTo(h);item.AddTo(h);
+                        FrameworkElement mark=row.Image!=null?new Border{Background=IconContrast.OriginalBacking(row.Image),
+                            Height=38,CornerRadius=new CornerRadius(8),VerticalAlignment=VerticalAlignment.Center,
+                            Child=new Image{Source=row.Image,Width=30,Height=30}}:
+                            new ToolGlyph{Symbol=ToolSymbol.Info,Width=20,Height=20,Foreground=Desk.Dim};
+                        var h=new DockPanel();mark.Width=38;mark.Gap(0,0,1,11).AddTo(h);item.AddTo(h);
                         b.Content=h;b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
                         AutomationProperties.SetName(b,"核对 "+row.Name);
-                        b.ToolTip=string.IsNullOrEmpty(row.Path)?"查看详情与更换图标":row.Path+"\n点击查看详情与更换图标";
-                        b.AddTo(body);Ui.Line().AddTo(body);
-                    }
-                    if(list.Count>8)
-                    {
-                        Ui.PageButton("上一页",()=>Present(page-1),page*8+8>=list.Count).AddTo(footer).IsEnabled=page>0;
-                        Ui.Text((page+1)+" / "+((list.Count+7)/8),"Hint").Gap(0,0,6,6).AddTo(footer);
-                        Ui.PageButton("下一页",()=>Present(page+1)).AddTo(footer).IsEnabled=page*8+8<list.Count;
+                        b.Help(string.Join("\n", new[] { row.Note, row.Path, "查看详情与更换图标" }
+                            .Where(x => !string.IsNullOrWhiteSpace(x))));
+                        b.Padding = new Thickness(6, 6, 6, 6);
+                        var line=new DockPanel();
+                        var rule=Ui.Line().Gap(0,0,57);
+                        DockPanel.SetDock(rule,Dock.Bottom);rule.AddTo(line);
+                        b.AddTo(line);
+                        return (line,b);
                     }
                     if(missing.Count>0)
                         Ui.Btn("重试缺失项",()=>{
@@ -147,7 +165,7 @@ namespace SpaceManager
                             ShortcutArtwork.Refresh();
                             _=CheckArtwork(min.SelectedIndex,mode.SelectedIndex);
                         },"Flat").Gap(0,0,10).AddTo(footer);
-                    Ui.Btn("关闭",HideDrawer,"Quiet").Gap(0,0,5).AddTo(footer);
+                    PaneFoot.Visibility = Ui.Show(footer.Children.Count != 0);
                     if(Ui.Parent<ScrollViewer>(panel) is ScrollViewer scroller)scroller.ScrollToTop();
                 }
             }

@@ -4,6 +4,10 @@ using System.Collections.Generic;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
+using System.Windows.Automation.Peers;
+using System.Windows.Automation.Provider;
+using System.Threading.Tasks;
 namespace SpaceManager.Tests
 {
     internal static partial class Program
@@ -190,6 +194,112 @@ namespace SpaceManager.Tests
                     ui.UsageFind.Text="演示";Pump(80);Require(sv.VerticalOffset<1);
                     ui.UsageFind.Clear();Pump(60);sv.ScrollToVerticalOffset(470);Pump(60);
                     ui.Sort.SelectedIndex=0;Pump(80);Require(sv.VerticalOffset<1);
+                });
+                Case("H09 • 顶栏范围、窄窗排序列、表头对齐与读屏内容", () =>
+                {
+                    var ui = (StatsView)win.ContentArea.Content;
+                    var peer = (TabControlAutomationPeer)UIElementAutomationPeer.CreatePeerForElement(ui.Scope);
+                    double mw = win.MinWidth, mh = win.MinHeight, oldW = win.Width, oldH = win.Height;
+                    void CheckColumns()
+                    {
+                        var first = (ListBoxItem)ui.Leaders.ItemContainerGenerator.ContainerFromIndex(0);
+                        Require(first != null && first.IsVisible);
+                        Require(AutomationProperties.GetHelpText(first).Contains("前台次数") &&
+                            first.ToolTip is string description && description.Contains("最近记录"));
+                        var cells = Descendants<TextBlock>(first).ToArray();
+                        void Check(string name, TextBlock caption, bool left, bool required)
+                        {
+                            var cell = cells.Single(x => x.Name == name);
+                            if (required) Require(cell.ActualWidth > 1 && caption.ActualWidth > 1, name + " 不应隐藏");
+                            if (cell.ActualWidth < 1) return;
+                            double Edge(TextBlock t) => t.TranslatePoint(new Point(left ? 0 : t.ActualWidth, 0), ui).X;
+                            Require(Math.Abs(Edge(caption) - Edge(cell)) < 2.2, name + " 与标题错列");
+                        }
+                        Check("RowName", ui.NameHead, true, true);
+                        Check("RowTime", ui.TimeHead, false, true);
+                        Check("RowCount", ui.CountHead, false, ui.Sort.SelectedIndex == 2);
+                        Check("RowDate", ui.DateHead, false, ui.Sort.SelectedIndex == 1);
+                        Check("RowSpace", ui.SpaceHead, false, ui.Sort.SelectedIndex == 4);
+                    }
+                    try
+                    {
+                        win.MinWidth = 620;
+                        win.MinHeight = 455;
+                        foreach (var w in new[] { 620, 760, 840, 990, 1320 })
+                        {
+                            win.Width = w;
+                            win.Height = w == 620 ? 465 : 715;
+                            Pump(105);
+                            Require(Math.Abs(win.ActualWidth - w) < 1);
+                            foreach (int i in new[] { 1, 2, 0 })
+                            {
+                                var choice = (ISelectionItemProvider)peer.GetChildren()[i].GetPattern(PatternInterface.SelectionItem);
+                                choice.Select();
+                                Pump(40);
+                                var tab = (TabItem)ui.Scope.Items[i];
+                                Require(choice.IsSelected && ui.Scope.SelectedIndex == i && tab.ActualWidth >= 42);
+                                var pt = tab.TranslatePoint(new Point(tab.ActualWidth * .5, tab.ActualHeight * .5), win);
+                                var target = win.InputHitTest(pt) as DependencyObject;
+                                Require(target == tab || target != null && tab.IsAncestorOf(target), $"宽 {w} 时范围 {i} 无法命中");
+                                Require(ui.Summary.Destination.Contains(win.TranslatePoint(pt, ui.Summary)), "选中底色错位");
+                                Require(ui.Leaders.Items.Count > 0 && ui.Leaders.Items.Cast<HistoryItem>()
+                                    .All(row => i == 0 || row.Source == (i == 1 ? Kind.App : Kind.Game)));
+                            }
+                            for (int order = 0; order < 5; order++)
+                            {
+                                ui.Sort.SelectedIndex = order;
+                                Pump(34);
+                                CheckColumns();
+                            }
+                        }
+                        ui.UsageFind.Text = "这个名称不会存在";
+                        Pump(65);
+                        Require(ui.ClearSearch.IsVisible && ui.Empty.IsVisible && !ui.LeaderHeader.IsVisible && !ui.Export.IsEnabled);
+                        Click(ui.ClearSearch);
+                        Pump(65);
+                        Require(ui.Leaders.Items.Count > 0 && ui.LeaderHeader.IsVisible && ui.Export.IsEnabled);
+                    }
+                    finally
+                    {
+                        ui.UsageFind.Clear();
+                        ui.Sort.SelectedIndex = 0;
+                        ui.Scope.SelectedIndex = 0;
+                        win.MinWidth = mw;
+                        win.MinHeight = mh;
+                        win.Width = oldW;
+                        win.Height = oldH;
+                    }
+                });
+                Case("H10 • 读取失败只重试一次，恢复后保留当前筛选", () =>
+                {
+                    var ui = (StatsView)win.ContentArea.Content;
+                    var wait = new TaskCompletionSource<HistoryRead>();
+                    int calls = 0;
+                    win.History.SetFixture(new HistoryRead { Issue = "模拟历史读取失败" }, win.Data, win.Prefs);
+                    ui.Scope.SelectedIndex = 1;
+                    ui.UpdateAmounts();
+                    Pump(80);
+                    Require(ui.Empty.IsVisible && ui.Retry.IsVisible && !ui.Export.IsEnabled);
+                    win.History.SetReaderForTest(() => { calls++; return wait.Task; });
+                    try
+                    {
+                        Click(ui.Retry);
+                        Pump(70);
+                        Require(calls == 1 && !ui.Refresh.IsEnabled && !ui.Retry.IsEnabled && !ui.Export.IsEnabled);
+                        var result = new HistoryRead { ReadAt = new DateTime(2026, 12, 24, 11, 5, 0) };
+                        var app = win.Data.Apps.First(a => a.Kind == "桌面应用" && !string.IsNullOrEmpty(a.Exe));
+                        result.Rows.Add(new HistoryRecord { Identity = "exe:" + app.Exe, Program = app.Exe, Label = app.Name,
+                            Millis = 2160000, Switches = 15, Stamp = DateTime.UtcNow });
+                        wait.SetResult(result);
+                        SpinUntil(() => ui.Refresh.IsEnabled);
+                        Require(calls == 1 && !ui.Retry.IsVisible && !ui.Empty.IsVisible && ui.LeaderHeader.IsVisible);
+                        Require(ui.Scope.SelectedIndex == 1 && ui.Export.IsEnabled && ui.Leaders.Items.Count == 1);
+                    }
+                    finally
+                    {
+                        wait.TrySetResult(new HistoryRead());
+                        win.History.SetReaderForTest(null);
+                    }
                 });
             }finally{win.ForceExit();Pump();app.Shutdown();}
         }

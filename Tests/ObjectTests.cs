@@ -87,25 +87,18 @@ namespace SpaceManager.Tests
                     OpenObjectFolder(win);SpinUntil(()=>s.VisiblePage!=null);
                     Eq(s.Analysis.Path,edit);s.Back();Eq(s.Level,Kind.Project);
                 });
-                Case("O02 • 26 个文档逐页核账、无尾组，长文件名、窄窗、模拟 150% 与深色",()=>{
+                Case("O02 • 26 个文档同屏核账、无尾组，长文件名、窄窗、模拟 150% 与深色",()=>{
                     Select(Kind.Docs);
-                    Click(s.DensityOne);SpinUntil(()=>!s.LoadingObjects);
+                    Click(s.ExpandAll);SpinUntil(()=>!s.LoadingObjects && s.IsFitAll && cols.Tiles.Count==26);
                     var found=new HashSet<string>();
                     long total=0,previous=long.MaxValue;
-                    while(true)
+                    foreach(var t in cols.Tiles)
                     {
-                        SpinUntil(()=>!s.LoadingObjects);
-                        Require(cols.Tiles.Count>0 && cols.Tiles.All(t=>!t.Node.IsGroup));
-                        foreach(var t in cols.Tiles)
-                        {
-                            Require(found.Add(t.Node.Key));Require(t.Node.Bytes<=previous);
-                            total+=t.Node.Bytes.Value;previous=t.Node.Bytes.Value;
-                            Require(t.BaseHint.Contains(t.Node.Name));
-                        }
-                        if(!s.NextObjects.IsEnabled)break;
-                        Click(s.NextObjects);
+                        Require(found.Add(t.Node.Key));Require(t.Node.Bytes<=previous);
+                        total+=t.Node.Bytes.Value;previous=t.Node.Bytes.Value;
+                        Require(t.BaseHint.Contains(t.Node.Name));
                     }
-                    Eq(found.Count,26);Eq(total,cols.Group.Bytes.Value);Require(s.PrevObjects.IsVisible);
+                    Eq(found.Count,26);Eq(total,cols.Group.Bytes.Value);Require(cols.Expanded==null);
                     int offset=s.ObjectOffset;
                     var target=cols.Tiles.First();Click(target);Pump(120);Bounds();
                     Require(Text().Contains(target.Node.Name));Click(win.Dismiss);Eq(s.ObjectOffset,offset);
@@ -115,31 +108,26 @@ namespace SpaceManager.Tests
                     Shot(win.Frame,"objects-compact",1.5);win.HideDrawer();
                     s.ToggleNight();win.Width=1360;win.Height=760;Pump(160);
                 });
-                Case("O05 • 归档与待核对文件分页，忽略零实占，快速选档、查询取消与后台刷新",()=>{
+                Case("O05 • 归档与待核对文件滚动，忽略零实占，快速切换视图、查询取消与后台刷新",()=>{
+                    // 单行顶栏释放了更多高度。固定可滚动的测试尺寸，确保 87 行仍跨越多个分带。
+                    win.Height=645;Pump(250);
                     Select(Kind.Archive);
-                    int count=s.PageSize;
-                    Require(s.NextObjects.IsEnabled && s.LocationsMode.IsVisible);
-                    Click(s.NextObjects);SpinUntil(()=>!s.LoadingObjects && cols.Tiles.Count>0);
-                    var key=cols.PageObjects.First().Id;
-                    Click(s.ExpandAll);Click(s.DensityOne);Click(s.DensityAuto);
-                    SpinUntil(()=>!s.LoadingObjects && cols.PageObjects.Length>0);
-                    Require(cols.PageObjects.Any(x=>x.Id==key));Require(s.PageSize>count);
-                    CheckMap(s,1);Eq(s.ObjectOffset,0);
+                    SpinUntil(()=>!s.LoadingObjects && cols.Expanded!=null && cols.Expanded.Rendered.Any());
+                    Require(s.IsExpanded && s.LocationsMode.IsVisible);
+                    var key=cols.Expanded.Rendered.First().Id;
+                    Click(s.ExpandAll);Click(s.ExpandAll);Click(s.ExpandAll);
+                    SpinUntil(()=>!s.LoadingObjects && cols.PageObjects?.Length==87);
+                    Require(s.IsFitAll && cols.PageObjects.Any(x=>x.Id==key));
+                    Pump(120);CheckMap(s,1);Eq(s.ObjectOffset,0);
                     var first=cols.Tiles[0];
                     s.Publish(new Dictionary<string,HashSet<string>>{{disk.Id,new HashSet<string>()}});
-                    Require(cols.Tiles.Count>0 && first==cols.Tiles.First(),"同页刷新不白屏");
+                    Require(cols.Tiles.Count>0 && first==cols.Tiles.First(),"同屏刷新不白屏");
                     SpinUntil(()=>!s.LoadingObjects);Require(first==cols.Tiles.First());
                     var ids=new HashSet<string>(Info.CI);long bytes=0;
-                    for(int i=0;i<10;i++)
-                    {
-                        foreach(var row in cols.PageObjects){Require(ids.Add(row.Id));bytes+=row.Bytes.Value;}
-                        if(!s.NextObjects.IsEnabled)break;
-                        Click(s.NextObjects);SpinUntil(()=>!s.LoadingObjects);
-                    }
+                    foreach(var row in cols.PageObjects){Require(ids.Add(row.Id));bytes+=row.Bytes.Value;}
                     Eq(ids.Count,87);Eq(bytes,cols.Group.Bytes.Value);Require(s.MapCaption.Text.Contains("87 项"));
-                    int priorOffset=s.ObjectOffset;
                     Click(s.ExpandAll);SpinUntil(()=>!s.LoadingObjects && cols.Expanded!=null && cols.Expanded.Rendered.Any());
-                    Require(!s.PageSteps.IsVisible && s.IsExpanded);
+                    Require(s.IsExpanded);
                     var expanded=cols.Expanded;
                     expanded.ScrollToTop();Pump(180);
                     var expandedIds=new HashSet<string>(Info.CI);
@@ -150,9 +138,9 @@ namespace SpaceManager.Tests
                         if(expanded.VerticalOffset>=expanded.ScrollableHeight-1)break;
                         expanded.PageDown();Pump(180);
                     }
-                    Require(ids.SetEquals(expandedIds),"分页与全展开的文件集合不同");
-                    Click(s.ExpandAll);SpinUntil(()=>!s.LoadingObjects);Eq(s.ObjectOffset,priorOffset);
-                    Click(s.LocationsMode);Pump(80);Require(!s.LoadingObjects && !s.PageSteps.IsVisible);
+                    Require(ids.SetEquals(expandedIds),"一屏总览与滚动浏览的文件集合不同");
+                    int priorOffset=s.ObjectOffset;Click(s.ExpandAll);SpinUntil(()=>!s.LoadingObjects);Eq(s.ObjectOffset,priorOffset);
+                    Click(s.LocationsMode);Pump(80);Require(!s.LoadingObjects && s.IsFitAll && cols.Expanded==null);
                     Click(s.LocationsMode);SpinUntil(()=>!s.LoadingObjects);
                     s.SelectDrive(disk.Id);Pump(70);Click(cols.OtherUsed);Pump();
                     var button=Descendants<Button>(win.PaneContent).Single(x=>AutomationProperties.GetName(x)==Kind.Display(Kind.Pending));
@@ -160,7 +148,7 @@ namespace SpaceManager.Tests
                     var item=cols.Tiles.First();Require(MapSelection.FromTile(cols.Data.Disk,item.Node)==null);
                     Click(item);Pump(120);Bounds();
                     Require(Descendants<Button>(win.PaneFoot).Any(x=>AutomationProperties.GetName(x)=="核对归属"));
-                    win.HideDrawer();Click(s.DensityOne);SpinUntil(()=>!s.LoadingObjects);
+                    win.HideDrawer();Click(s.ExpandAll);SpinUntil(()=>!s.LoadingObjects);
                     Eq(db.Jobs().Count,0);
                 });
                 Case("O06 • 全机只读核对、取消、返回单盘并查看已测证据，索引和原件不变",()=>{

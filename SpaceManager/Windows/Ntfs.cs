@@ -12,14 +12,17 @@ namespace SpaceManager
 {
     internal readonly struct DiskItem
     {
-        public readonly string Path;
+        public readonly string Path,Name;
         public readonly uint Flags;
         public readonly long Length;
         public readonly long Modified;
         public bool Directory => (Flags & 0x10) != 0;
         public bool Indirect => Ntfs.Indirect(Flags);
-        public DiskItem(string path, uint flags, long length, long modified)
+        internal readonly FileFact? BatchFact;
+        public DiskItem(string path, uint flags, long length, long modified, FileFact? batchFact=null, string name=null)
         {
+            Name=name;
+            BatchFact = batchFact;
             Path = path;
             Flags = flags;
             Length = length;
@@ -46,7 +49,24 @@ namespace SpaceManager
         public readonly long Size, Allocated, Created, Modified, Changed;
         public readonly uint Flags, Links;
         public bool Folder => (Flags & 16) != 0;
-        public string TagKey => Key + "-" + Created.ToString("X16", System.Globalization.CultureInfo.InvariantCulture);
+        // 保持旧版卷、128 位文件号和创建时间的十六进制格式。每次只生成最终字符串。
+        [ThreadStatic] private static char[] tagBuffer;
+        private static void WriteHex(char[] target,int end,ulong value)
+        {
+            const string digits="0123456789ABCDEF";
+            for(int i=end-1;i>=end-16;i--){target[i]=digits[(int)(value&15)];value>>=4;}
+        }
+        public string TagKey
+        {
+            get
+            {
+                var result=tagBuffer??=new char[66];
+                WriteHex(result,16,Key.Volume);result[16]='-';
+                WriteHex(result,33,Key.High);WriteHex(result,49,Key.Low);result[49]='-';
+                WriteHex(result,66,unchecked((ulong)Created));
+                return new string(result);
+            }
+        }
         public FileFact(FileKey key, long length, long bytes, long created, long modified, long changed, uint flags, uint links)
         {
             Key = key;
@@ -296,7 +316,7 @@ namespace SpaceManager
                     if (info.Name == "." || info.Name == "..")
                         continue;
                     yield return new DiskItem(Combine(directory, info.Name), info.Flags, ((long)info.SizeHigh << 32) | info.SizeLow,
-                        ((long)info.WriteHigh << 32) | info.WriteLow);
+                        ((long)info.WriteHigh << 32) | info.WriteLow, name:info.Name);
                 } while (FindNextFileW(f, out info));
                 int error = Marshal.GetLastWin32Error();
                 if (error != 18)

@@ -149,9 +149,8 @@ namespace SpaceManager
             if(upper==null && (Exchange.Contains(Path.GetExtension(name)) || name.EndsWith(".dra",StringComparison.OrdinalIgnoreCase)))
                 f.Boundary=Identify(f,Kind.Pending,name,"candidate:"+f.Key,"疑似项目","仅凭扩展名无法确认工程边界。");
         }
-        private partial Ownership FileRole(FolderFacts dir,IndexedChild file,Ownership current)
+        private partial Ownership FileRole(FolderFacts dir,IndexedChild file,Ownership current,string ext)
         {
-            var ext=Path.GetExtension(file.Name);
             if(current==null)
             {
                 if(dir.ManagerStore && IsManagerFile(file.Name))

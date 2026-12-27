@@ -18,7 +18,13 @@ namespace SpaceManager
 {
     internal enum PageId
     {
-        Home, Files, Stats, Apps, Jobs, Settings, Collections
+        Home, Files, Stats, Apps, Jobs, Settings, Collections, Personalization
+    }
+    public sealed class OverviewTab : RadioButton
+    {
+        // 默认 OnToggle 先触发 Checked，Click 就无法区分切回总览和再次点击总览。
+        // 鼠标和键盘统一由 ShowHome 选中此项，辅助技术直接选中仍走 NavChecked。
+        protected override void OnToggle() { }
     }
     public partial class MainWindow : Window
     {
@@ -26,9 +32,15 @@ namespace SpaceManager
         {
             get;
         }
+        private Snapshot data;
         internal Snapshot Data
         {
-            get; private set;
+            get=>data;
+            private set
+            {
+                data=value;
+                if(Privacy.Active)Privacy=new PrivateSpace(Privacy.Items,value);
+            }
         }
         internal Dictionary<string, Preference> Prefs
         {
@@ -50,6 +62,7 @@ namespace SpaceManager
         }
         internal string Scope { get; set; } = "";
         private readonly RadioButton[] nav;
+        private PageId beforePersonalization;
         private readonly Dictionary<PageId, ISpaceView> views = new Dictionary<PageId, ISpaceView>();
         private readonly DispatcherTimer toastTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(5) };
         private readonly DispatcherTimer volumeTimer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(16) };
@@ -62,27 +75,33 @@ namespace SpaceManager
         private System.Drawing.Icon trayIcon;
         private HwndSource source;
         private bool exiting;
+        internal readonly WheelMotion Wheel;
 
         internal MainWindow(Store db, bool testMode = false)
         {
             Db = db;
             Index = new FileIndex(db);
             Icons.UseProfile(db);
-            Appearance.Apply(db.Flag("night"));
+            Appearance.Load(db);
             IsTest = testMode;
             Data = db.ReadSnapshot();
+            Privacy=PrivateSpace.Read(db.Get(PrivateSpace.Setting),Data);
             Prefs = db.Preferences();
             if (!testMode)
                 Data.RefreshOnline(Ntfs.Drives());
             Index.Restore(Data);
             InitializeComponent();
+            Wheel=new WheelMotion(this);
+            WheelMotion.Attach(PaneScroll);
+            StyleNavigation();
+            PrepareNavigation();
             PreviewMouseDown+=(s,e)=>{
                 if(e.ChangedButton==MouseButton.XButton1 && !e.Handled)e.Handled=TryBack();
                 if(e.ChangedButton==MouseButton.XButton2 && !e.Handled && Current==PageId.Files && !Shade.IsVisible)e.Handled=Files.ForwardOne();
             };
-            Frame.Background = Desk.Paper;
+            Frame.SetResourceReference(Border.BackgroundProperty, "WindowLight");
             Background=Desk.Paper;
-            nav = new[] { HomeNav, FilesNav, StatsNav, AppsShortcut, JobsNav, SetNav, CollectionsNav };
+            nav = new[] { HomeNav, FilesNav, StatsNav, AppsShortcut, JobsNav, SetNav, CollectionsNav, PersonalNav };
             var max = SystemParameters.WorkArea;
             MinWidth = Math.Min(840, Math.Max(620, max.Width - 14));
             MinHeight = Math.Min(545, Math.Max(410, max.Height - 14));
@@ -124,10 +143,12 @@ namespace SpaceManager
         {
             if (initialized)
                 return;
+            RestoreMapStyle();
             History = new HistoryBook(IsTest);
             initialized = true;
             Adapt();
             Navigate(PageId.Home);
+            if(Privacy.Damaged)Toast("隐私空间清单无法读取，隐藏可能未生效。原记录已保留。",true);
             if (!IsTest)
             {
                 volumeTimer.Start();
@@ -218,6 +239,7 @@ namespace SpaceManager
             PageId.Collections => new CollectionsView(this),
             PageId.Jobs => new JobsView(this),
             PageId.Settings => new SettingsView(this),
+            PageId.Personalization => new SettingsView(this,personalization:true),
             _ => new HomeView(this)
         };
         internal HomeView Home => (HomeView)views[PageId.Home];
@@ -226,6 +248,7 @@ namespace SpaceManager
         {
             if (!initialized)
                 return;
+            Wheel.Stop();
             if(RelationHost.Content!=null)CloseBoard(false);
             HideDrawer();
             if (nav[(int)page].IsChecked != true)
@@ -233,17 +256,26 @@ namespace SpaceManager
                 nav[(int)page].IsChecked = true;
                 return;
             }
-            bool fromCatalog=Current==PageId.Apps && page==PageId.Home;
             if (Current == PageId.Apps && views.TryGetValue(PageId.Home, out var prior))
                 ((HomeView)prior).SaveListSpot();
+            bool changed=Current!=page;
+            if(changed && page==PageId.Personalization)beforePersonalization=Current;
+            if(changed && views.TryGetValue(PageId.Home,out var overview))((HomeView)overview).Surface.Reveal.Stop();
             Current = page;
+            PageBack.Visibility=Ui.Show(page!=PageId.Home);
+            CollectionsNav.Visibility=Ui.Show(page==PageId.Collections);
+            StatsNav.Visibility=Ui.Show(page==PageId.Stats);
+            JobsNav.Visibility=Ui.Show(page==PageId.Jobs);
+            FitNavigation(false);
+            PageSelection.Select(page is PageId.Settings or PageId.Personalization ? null : nav[(int)page]);
             if (page != PageId.Home) UseCanvas(false);
             if (!views.TryGetValue(page, out var view))
                 views[page] = view = BuildView(page);
+            foreach(var pair in headers)pair.Key.Visibility=Ui.Show(pair.Value==page);
+            ActionsTray.Visibility=Ui.Show(PageActions.Children.OfType<FrameworkElement>().Any(item=>item.Visibility==Visibility.Visible));
             ContentArea.Content = view;
-            Crumb.Text = nav[(int)page].Content.ToString();
-            if(fromCatalog)Home.Surface.Selected=string.IsNullOrEmpty(Scope)?VolumeScreen.EveryDisk:Scope;
             view.Reload();
+            if(changed)FadeView(ContentArea);
         }
         private void NavChecked(object sender, RoutedEventArgs e)
         {
@@ -271,19 +303,33 @@ namespace SpaceManager
         }
         internal void ShowPanel(string title, FrameworkElement content, UIElement footer = null, double width = 453, string key = "")
         {
+            Wheel.Stop();
             CancelQuestion();StopSpaceTool();StopSheet();
-            if (!Shade.IsVisible)
-                beforeDrawer = Keyboard.FocusedElement;
+            bool opening=!Shade.IsVisible;
+            if(opening)
+            {
+                EndFade();
+                if(Current==PageId.Home)
+                {
+                    Home.Surface.Reveal.Stop();
+                    Home.Surface.Slide.Stop();
+                    Home.Surface.Zoom.Stop();
+                }
+                beforeDrawer=Keyboard.FocusedElement;
+                Drawer.Capture(RelationHost.IsVisible?RelationHost:ContentArea);
+            }
             bool sheet=key.StartsWith("sheet:",StringComparison.Ordinal);
+            bool rounded=sheet || GlassArt.Active;
             Drawer.HorizontalAlignment=sheet?HorizontalAlignment.Center:HorizontalAlignment.Right;
             Drawer.VerticalAlignment=sheet?VerticalAlignment.Center:VerticalAlignment.Stretch;
-            Drawer.CornerRadius=new CornerRadius(sheet?16:0);
-            Drawer.Margin=sheet?new Thickness(16,10,16,18):new Thickness(0);
-            Drawer.BorderThickness=sheet?new Thickness(1):new Thickness(1,0,0,0);
+            if(rounded)Drawer.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
+            else Drawer.CornerRadius=new CornerRadius(0);
+            Drawer.Margin=sheet?new Thickness(16,10,16,18):rounded?new Thickness(6,4,10,10):new Thickness(0);
+            Drawer.BorderThickness=rounded?new Thickness(1):new Thickness(1,0,0,0);
             SheetShadow.Visibility=Ui.Show(sheet);
             PaneScroll.Padding=sheet?new Thickness(22,12,22,14):new Thickness(22,16,22,24);
-            Drawer.Width = Math.Min(width, Math.Max(360, ActualWidth - 65));
-            Drawer.MaxWidth=Math.Max(360,ActualWidth-38);
+            Drawer.Width = width;
+            Drawer.MaxWidth = Math.Max(360, ActualWidth - 65);
             System.Windows.Automation.AutomationProperties.SetName(Dismiss,sheet?"关闭弹窗":"关闭侧栏");
             if(sheet)sheetToken=new CancellationTokenSource();
             panelKey = key;
@@ -292,6 +338,7 @@ namespace SpaceManager
             PaneFoot.Child = footer;
             PaneFoot.Visibility = Ui.Show(footer != null);
             Shade.Visibility = Visibility.Visible;
+            if(opening)FadeView(Drawer);
             PaneScroll.ScrollToTop();
             if(IsActive)Dismiss.Focus();
         }
@@ -299,9 +346,11 @@ namespace SpaceManager
         {
             if (Shade.Visibility != Visibility.Visible)
                 return;
+            Wheel.Stop();
             CancelQuestion();StopSpaceTool();StopSheet();
             if (panelKey.StartsWith("verify:",StringComparison.Ordinal)) checkingCapacity?.Cancel();
             Shade.Visibility = Visibility.Collapsed;
+            Drawer.Release();
             if(Current==PageId.Home)Home.Surface.QueueRefit();
             panelKey = "";
             PaneContent.Content = null;
@@ -317,17 +366,39 @@ namespace SpaceManager
         {
             if (shuttingDown)
                 return;
+            if (!Dispatcher.CheckAccess())
+            {
+                Dispatcher.BeginInvoke(new Action(()=>Toast(text,warning)));
+                return;
+            }
+            if (ToastBox.IsVisible && ToastLabel.Text == text && warning == warningToast) return;
+            bool arriving=ToastBox.Visibility!=Visibility.Visible;
+            warningToast = warning;
             ToastLabel.Text = text;
-            ToastBox.Background = Appearance.Raw(warning ? "#87472F" : "#163E40");
+            ToastBox.SetResourceReference(Border.BackgroundProperty, warning ? "ToastWarning" : "ToastSurface");
             ToastBox.Visibility = Visibility.Visible;
+            if(arriving && MotionEnabled)notice.Begin(ToastBox,0,9,178,.72);
             toastTimer.Stop();
             toastTimer.Interval = TimeSpan.FromSeconds(warning ? 8 : 4.3);
             toastTimer.Start();
         }
-        private void DismissToast(object s, MouseButtonEventArgs e) => HideToast();
+        private bool warningToast;
+        private string dismissedAlert;
+        private long dismissedTick;
+        private void DismissToast(object s, RoutedEventArgs e)
+        {
+            e.Handled = true;
+            if(warningToast)
+            {
+                dismissedAlert = ToastLabel.Text;
+                dismissedTick = System.Diagnostics.Stopwatch.GetTimestamp();
+            }
+            HideToast();
+        }
         private void HideToast()
         {
             toastTimer.Stop();
+            notice.Stop();
             ToastBox.Visibility = Visibility.Collapsed;
         }
         internal void Alert(string title, Exception ex)
@@ -336,7 +407,10 @@ namespace SpaceManager
                 return;
             if (IsTest)
                 throw new InvalidOperationException(title, ex);
-            Toast(title + "。" + Info.ShortError(ex), true);
+            string detail = title + "。" + Info.ShortError(ex);
+            if(title=="当前操作未完成" && detail==dismissedAlert &&
+                System.Diagnostics.Stopwatch.GetTimestamp()-dismissedTick < 4L*System.Diagnostics.Stopwatch.Frequency)return;
+            Toast(detail, true);
         }
         internal void Try(Action action)
         {
@@ -360,14 +434,29 @@ namespace SpaceManager
             activity?.Cancel();
             CancelWork.IsEnabled = false;
             ProgressStage.Text = "正在安全停止";
+            ProgressPercent.Visibility = Visibility.Collapsed;
+            DescribeProgress();
+        }
+        private void DescribeProgress()
+        {
+            var description = string.Join(" · ",new[]{ ProgressDetail.Text, ProgressCount.Text }
+                .Where(t=>!string.IsNullOrWhiteSpace(t)));
+            System.Windows.Automation.AutomationProperties.SetHelpText(Bar, description);
+            Bar.ToolTip = string.IsNullOrEmpty(description) ? ProgressStage.Text : ProgressStage.Text+"\n"+description;
         }
         private void ReportProgress(ProgressInfo info)
         {
             ProgressStage.Text = info.Stage;
             ProgressDetail.Text = info.Detail;
             ProgressCount.Text = info.Caption ?? (info.Count == 0 && info.Bytes == 0 ? "" : info.Count.ToString("N0", Info.Display) + " 项   " + Info.Bytes(info.Bytes));
-            Bar.IsIndeterminate = !info.Progress.HasValue;
-            Bar.Value = Math.Max(0, Math.Min(1, info.Progress ?? 0));
+            double fraction=info.Progress ?? double.NaN;
+            Bar.IsIndeterminate = double.IsNaN(fraction) || double.IsInfinity(fraction);
+            Bar.Value = Bar.IsIndeterminate ? 0 : Math.Max(0, Math.Min(1, fraction));
+            bool known = !Bar.IsIndeterminate && !ProgressCount.Text.Contains("%");
+            int percent=Bar.Value>=1 ? 100 : Math.Min(99,(int)(100*Bar.Value+1e-9));
+            ProgressPercent.Text = known ? percent.ToString(Info.Display) + "%" : "";
+            ProgressPercent.Visibility = Ui.Show(known);
+            DescribeProgress();
             if (!IsTest && TaskbarItemInfo != null)
             {
                 TaskbarItemInfo.ProgressValue = Bar.Value;
@@ -431,70 +520,165 @@ namespace SpaceManager
                     _ = Dispatcher.BeginInvoke(new Action(Close), DispatcherPriority.Background);
             }
         }
-        internal void SetAppearance(bool dark)
+        internal void SetAppearance(bool dark) => ChangeAppearance(Appearance.Skin, dark);
+
+        internal void SetSkin(SkinKind skin)
         {
-            Appearance.Apply(dark);
-            Db.Toggle("night",dark);
-            Background=Frame.Background=Desk.Paper;
-            Home?.Surface?.ThemeChanged();
-            if(initialized)RefreshArtwork(null);
+            if (!Enum.IsDefined(typeof(SkinKind), skin)) throw new ArgumentOutOfRangeException(nameof(skin));
+            if (Appearance.Skin != skin) ChangeAppearance(skin, Appearance.PreferredDark(Db, skin));
+        }
+
+        private void ChangeAppearance(SkinKind skin, bool dark)
+        {
+            var previous = Appearance.Skin;
+            bool wasDark = Desk.Dark;
+            Db.SaveAppearance(skin, dark);
+            try { ApplyAppearance(skin, dark); }
+            catch
+            {
+                // 故障时让重开后的首选项与当前窗口恢复到同一组颜色。
+                try { Db.SaveAppearance(previous, wasDark); }
+                finally { ApplyAppearance(previous, wasDark); }
+                throw;
+            }
+        }
+        private void ApplyAppearance(SkinKind skin, bool dark)
+        {
+            Wheel.Stop();
+            EndFade();
+            notice.Stop();
+            ResetToolbar?.Invoke();
+            Appearance.Apply(skin, dark);
+            RefreshBackdrop();
+            StyleNavigation();
+            Background = Desk.Paper;
+            if (views.TryGetValue(PageId.Home, out var home)) ((HomeView)home).Surface?.ThemeChanged();
+            if (views.TryGetValue(PageId.Personalization, out var settings)) ((SettingsView)settings).SyncAppearance();
+            if (initialized) RefreshArtwork(null);
         }
         private void WindowSized(object sender, SizeChangedEventArgs e)
         {
             if (initialized)
             {
-                Drawer.MaxWidth=Math.Max(360,ActualWidth-38);
+                EndFade();
+                notice.Stop();
+                Drawer.MaxWidth = Math.Max(360, ActualWidth - 65);
                 Adapt();
             }
+        }
+        // 每页只挂载自己的一组上下文工具。未使用的标题栏区域继续响应 Windows 拖动和双击。
+        private readonly Dictionary<FrameworkElement,PageId> headers=new Dictionary<FrameworkElement,PageId>();
+        internal void Header(PageId page,FrameworkElement element,bool actions=false)
+        {
+            if(element.Parent is Panel old)old.Children.Remove(element);
+            FrameworkElement shown=element;
+            if(!actions)
+                shown=new GlassTray{Style=(Style)FindResource("RailGroup"),Child=element,HorizontalAlignment=HorizontalAlignment.Center};
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(shown,true);
+            headers.Add(shown,page);
+            shown.Visibility=Ui.Show(Current==page);
+            if(actions)PageActions.Children.Add(shown);else PageBar.Children.Add(shown);
         }
         private bool immersive;
         internal void UseCanvas(bool active)
         {
             if (immersive == active) return;
             immersive = active;
-            WindowButtons.Visibility=Visibility.Visible;
-            Mini.Height=Maxi.Height=Quit.Height=40;
-            OldBreadcrumb.Visibility = Ui.Show(!active);
-            Rail.Visibility = Visibility.Visible;
-            Grid.SetRow(ContentArea,active ? 0 : 1);
-            Grid.SetRowSpan(ContentArea,active ? 2 : 1);
+            RefreshBackdrop();
+            MapBackSlot.Visibility = FileAccessBar.Visibility = Home.Surface.TitleStrip.Visibility = Ui.Show(active);
+            FilesNav.Visibility = Ui.Show(!active);
             Adapt();
         }
         private void Adapt()
         {
-            bool narrow = ActualWidth < 1080 || Db.Flag("foldRail");
-            NavWidth.Width = new GridLength(narrow ? 75 : 198);
-            Rail.Tag = narrow ? "narrow" : "wide";
-            RailToggle.ToolTip = ActualWidth<1080 ? "窄窗口自动收起，点击查看导航" : narrow ? "展开导航" : "收起导航";
-            ProductName.Visibility = Ui.Show(!narrow);
-            if(immersive){ContentArea.Margin = new Thickness(0);return;}
-            ContentArea.Margin = new Thickness(Compact ? 18 : 29, ActualHeight < 670 ? 2 : 10, Compact ? 18 : 29, ActualHeight < 670 ? 10 : 20);
+            bool compact=ActualWidth<760;
+            double navWidth=compact?41:ActualWidth>=1060?62:54;
+            double gap=compact?8:ActualWidth<1060?12:16;
+            Rail.Margin=new Thickness(gap,0,compact?111:149,0);
+            Mini.Width=Maxi.Width=Quit.Width=compact?35:46;
+            MoreNav.Width=compact?31:ActualWidth>=1060?40:35;
+            CollectionsNav.Width=StatsNav.Width=JobsNav.Width=navWidth;
+            HomeNav.Width=AppsShortcut.Width=FilesNav.Width=((Grid)FilesNav.Parent).Width=navWidth;
+            if(views.TryGetValue(PageId.Home,out var overview))((HomeView)overview).Surface.ResizeTabs();
+            FitNavigation(false);
+            ProgressArea.Margin = new Thickness(gap,0,gap,compact?6:9);
+            ProgressDetail.Visibility = Ui.Show(ActualWidth>=900);
+            ProgressDetail.MaxWidth = Math.Min(285,ActualWidth*.23);
+            ProgressStage.MaxWidth = compact?120:174;
+            ProgressCount.MaxWidth = compact?158:232;
+            ContentArea.Margin=immersive?new Thickness(0):new Thickness(gap,ActualHeight<670?6:10,gap,gap);
         }
-        private void ToggleRail(object sender,RoutedEventArgs args)
+        private void StyleNavigation()
         {
-            if(ActualWidth<1080)
+            bool gilt=Appearance.Skin==SkinKind.Gilt, gel=Appearance.Skin==SkinKind.Gel;
+            bool glass=GlassArt.Active, dark=Desk.Dark;
+            Resources["NavInk"] = glass ? MapPaint.Brush(dark ? "#FAFAFC" : "#0959B9") :
+                gilt ? Brushes.White : Desk.Ink;
+            Resources["NavRest"] = glass ? MapPaint.Brush(dark ? "#D2D4DB" : "#33363D") : Desk.Ink;
+            Resources["NavSelected"] = glass ? Appearance.Gradient(82,
+                (0,dark?"#7E98B5D8":"#E5FFFFFF"),(.50,dark?"#545E7697":"#BDFDFEFF"),
+                (1,dark?"#655B7497":"#CCE8F4FF")) : FindResource(gilt ? "Action" : "Mint");
+            Resources["NavEdge"] = glass ? Appearance.Gradient(90,
+                (0,dark?"#BDFFFFFF":"#FFFFFFFF"),(.52,dark?"#4355799E":"#9BF5FCFF"),
+                (1,dark?"#60456183":"#684D81AB")) : FindResource("Trim");
+            Resources["BarSurface"] = glass ? Appearance.Gradient(76,
+                (0,dark?"#53768DAB":"#8AFFFFFF"),(.5,dark?"#3F1D2C48":"#50F3F8FF"),
+                (1,dark?"#56354861":"#61DBEAF9")) : FindResource(gel ? "ControlSurface" : "PanelSurface");
+            Resources["RailEdge"] = glass ? Appearance.Gradient(74,
+                (0,dark?"#42627892":"#284B6884"),(.53,dark?"#23364E6A":"#15557391"),
+                (1,dark?"#36031930":"#1D496585")) : FindResource("PanelEdge");
+            if (GelPane.Active) GelPane.Style(Resources);
+            Resources["IslandSurface"]=Resources["BarSurface"];
+            Resources["IslandEdge"]=Resources["RailEdge"];
+            Resources["IslandShadow"]=Brushes.Transparent;
+            Resources["TaskTrack"] = MapPaint.Brush(dark ? "#373943" : "#CDD1DC");
+            if(glass)Bar.Template=(ControlTemplate)FindResource("GlassProgress");
+            else Bar.ClearValue(Control.TemplateProperty);
+            Bar.Height=glass?18:5;
+            UpdateProgressMotion();
+            Resources["BarRadius"]=new CornerRadius(gilt?0:gel?18:19);
+            Resources["RailInset"]=new CornerRadius(gilt?0:gel?15:16);
+            PageSelection.Refresh();
+        }
+        internal void UpdateProgressMotion()
+        {
+            if(!Bar.IsVisible)return;
+            Bar.ApplyTemplate();
+            if(Bar.Template?.FindName("PART_Indicator",Bar) is ProgressBeam beam)
+                beam.Refresh();
+        }
+        private void OpenWorkspaces(object sender,RoutedEventArgs e)
+        {
+            foldDelay.Stop();
+            var menu=new ContextMenu{PlacementTarget=MoreNav,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+            foreach(var id in new[]{PageId.Collections,PageId.Stats,PageId.Jobs,PageId.Personalization,PageId.Settings})
             {
-                var menu=new ContextMenu{PlacementTarget=RailToggle,Placement=System.Windows.Controls.Primitives.PlacementMode.Right};
-                void Entry(string label,Action go){var m=new MenuItem{Header=label};m.Click+=(s,e)=>go();menu.Items.Add(m);}
-                Entry("主页",ShowHome);
-                foreach(var page in new[]{PageId.Apps,PageId.Files,PageId.Collections,PageId.Stats,PageId.Jobs,PageId.Settings})
-                    Entry(nav[(int)page].Content.ToString(),()=>Navigate(page));
-                menu.IsOpen=true;
-                return;
+                if(id==PageId.Personalization)menu.Items.Add(new Separator());
+                var item=new MenuItem{Header=nav[(int)id].Content,IsChecked=Current==id};
+                if(id!=PageId.Personalization)item.InputGestureText="Ctrl+"+((int)id+1);
+                item.Click+=(s,args)=>Navigate(id);
+                menu.Items.Add(item);
             }
-            Db.Toggle("foldRail",!Db.Flag("foldRail")); Adapt();
+            MoreNav.ContextMenu=menu;
+            menu.Closed+=(o,args)=>{if(ReferenceEquals(MoreNav.ContextMenu,menu))MoreNav.ContextMenu=null;DelayFold();};
+            menu.IsOpen=true;
         }
         private void ShowHome()
         {
-            if(Current!=PageId.Home)Navigate(PageId.Home);
+            if(Current!=PageId.Home){Navigate(PageId.Home);return;}
             Home.Surface.SelectDrive(Home.Surface.Selected);
         }
         private void GoHomeClick(object sender,RoutedEventArgs e)=>ShowHome();
+        private void PageBackClicked(object sender,RoutedEventArgs e)
+        {
+            if(!TryBack())Navigate(PageId.Home);
+        }
         internal bool TryBack()
         {
             if(!initialized || WelcomeLayer.IsVisible)return false;
             if(Shade.IsVisible){HideDrawer();return true;}
             if(RelationHost.Content is RelationBoard board){board.Back();return true;}
+            if(Current==PageId.Personalization){Navigate(beforePersonalization);return true;}
             if(Current==PageId.Home)return Home.Surface.Back();
             return Current==PageId.Files && Files.BackOne();
         }
@@ -502,6 +686,8 @@ namespace SpaceManager
         {
             if (!initialized)
                 return;
+            if (Current == PageId.Home && views.TryGetValue(PageId.Home, out var overview) &&
+                ((HomeView)overview).Surface.CancelGestureKey(e)) return;
             if((e.Key==Key.System && e.SystemKey==Key.Left) || (e.Key==Key.Back && Keyboard.Modifiers==ModifierKeys.None &&
                !(Keyboard.FocusedElement is System.Windows.Controls.Primitives.TextBoxBase or PasswordBox or ComboBox)))
             {
@@ -510,7 +696,7 @@ namespace SpaceManager
             }
             if(WelcomeLayer.IsVisible)
             {
-                if(e.Key==Key.Escape){SkipWelcome(null,null);e.Handled=true;}
+                if(e.Key==Key.Escape && !WelcomeDisk.IsDropDownOpen){SkipWelcome(null,null);e.Handled=true;}
                 return;
             }
             if (e.Key == Key.F1)
@@ -521,7 +707,7 @@ namespace SpaceManager
             }
             if(!Shade.IsVisible && RelationHost.Content is RelationBoard board)
             {
-                if(e.Key==Key.Escape){CloseBoard();e.Handled=true;}
+                if(e.Key==Key.Escape){if(!board.Dismiss())CloseBoard();e.Handled=true;}
                 else if(e.Key==Key.F5){board.Refresh();e.Handled=true;}
                 else if((Keyboard.Modifiers&ModifierKeys.Control)!=0)board.Shortcut(e);
                 return;
@@ -536,8 +722,7 @@ namespace SpaceManager
                 }
                 if (ToastBox.IsVisible)
                 {
-                    HideToast();
-                    e.Handled = true;
+                    DismissToast(this, e);
                     return;
                 }
             }
@@ -561,7 +746,7 @@ namespace SpaceManager
             if(e.Key==Key.R && Keyboard.Modifiers==(ModifierKeys.Control|ModifierKeys.Shift))
             {
                 e.Handled = true;
-                _ = RefreshAll();
+                RequestScan();
             }
             if(e.Key==Key.F5 && Current==PageId.Stats && views.TryGetValue(PageId.Stats,out var stats))
             { e.Handled=true; ((StatsView)stats).RefreshSystem();return; }
@@ -678,6 +863,8 @@ namespace SpaceManager
         }
         private void WindowClosed(object s, EventArgs e)
         {
+            EndFade();
+            notice.Stop();
             StopSheet();
             if (exiting)
                 return;

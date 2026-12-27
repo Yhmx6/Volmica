@@ -10,14 +10,17 @@ namespace SpaceManager
     {
         internal static bool Dark;
         internal static double UsedRatio(Volume d)=>d!=null&&d.Online&&d.Total>0?Math.Max(0,Math.Min(1,d.Used/(double)d.Total)):0;
-        internal static SolidColorBrush Paper=>Brush(Dark?"#000000":"#FFFFFF");
-        internal static SolidColorBrush Ink=>Brush(Dark?"#F4F5F8":"#15191F");
-        internal static SolidColorBrush Dim=>Brush(Dark?"#B5B9C2":"#555B65");
-        internal static SolidColorBrush Line=>Brush(Dark?"#34363C":"#DADBDE");
-        internal static SolidColorBrush Subtle=>Brush(Dark?"#191A1E":"#F2F3F5");
-        internal static SolidColorBrush Focus=>Brush(Dark?"#9BB2FF":"#3955AD");
-        internal const string Drive="M2,13 L6,5 H18 L22,13 V18 Q22,20 20,20 H4 Q2,20 2,18 Z M2,13 H22 M16,16.5 H18";
-        internal const string Bin="M3,6 H21 M9,6 V3 H15 V6 M6,7 L7,21 H17 L18,7 M10,10 V18 M14,10 V18";
+        // 地图画笔可以冻结，不能冻结普通控件为动态换色保留的共享画刷。
+        private static SolidColorBrush Palette(string key, string fallback) =>
+            Application.Current?.TryFindResource(key) as SolidColorBrush ?? Brush(fallback);
+        internal static SolidColorBrush Paper=>Palette("Base", Dark?"#0B182B":"#FFFFFF");
+        internal static SolidColorBrush Ink=>Palette("Ink",Dark?"#F0F8FF":"#15191F");
+        internal static SolidColorBrush Dim=>Palette("Dim",Dark?"#B5B9C2":"#555B65");
+        internal static SolidColorBrush Line=>Palette("Edge",Dark?"#34363C":"#DADBDE");
+        internal static SolidColorBrush Subtle=>Palette("Pale",Dark?"#191A1E":"#F2F3F5");
+        internal static SolidColorBrush Focus=>Palette("Accent",Dark?"#9BB2FF":"#3955AD");
+        internal const string Drive="M5 5 H19 Q21 5 21 7 V17 Q21 19 19 19 H5 Q3 19 3 17 V7 Q3 5 5 5 Z M7.5 14.5 H12.5";
+        internal const string Bin="M4 6 H20 M10 3 H14 M6 9 L7 19 Q7 21 9 21 H15 Q17 21 17 19 L18 9";
         internal static string Label(Volume d)=> string.IsNullOrWhiteSpace(d.Label)?d.Removable?"移动磁盘":"本地磁盘":d.Label;
         internal static string Amount(long? b)
         {
@@ -47,15 +50,15 @@ namespace SpaceManager
         internal bool Tail=>Node.Key=="tail";
         internal string CardValue=>Node.Bytes==null?"待核实":(Node.Partial&&!Overview?"≥ ":"")+Desk.Amount(Node.Bytes);
         internal static string CategoryIcon(string s)=>s switch {
-            Kind.Project=>"M2,6 Q2,4 4,4 H9 L12,7 H20 Q22,7 22,9 V18 Q22,20 20,20 H4 Q2,20 2,18 Z M7,12 H17 M7,16 H13",
+            Kind.Project=>IconFor(null),
             Kind.Pending=>IconFor(AppPurpose.Other),
             Kind.Archive=>IconFor("压缩包"),
-            Kind.Downloads=>"M12,3 V15 M7,10 L12,15 L17,10 M3,15 V20 H21 V15",
-            Kind.Shared=>"M9,15 L15,9 M10,7 L13,4 A5,5 0 0 1 20,11 L17,14 M7,10 L4,13 A5,5 0 0 0 11,20 L14,17",
-            Kind.Residual=>"M11,3 A8,8 0 1 0 11.01,3 M17,17 L22,22 M11,7 V11 M11,14 V14.3",
+            Kind.Downloads=>"M12 3 V15 M6.5 9.5 L12 15 L17.5 9.5 M5 20 H19",
+            Kind.Shared=>"M9 15 L15 9 M10 7 L13 4 A5 5 0 0 1 20 11 L17 14 M7 10 L4 13 A5 5 0 0 0 11 20 L14 17",
+            Kind.Residual=>"M12 3 A9 9 0 1 0 21 12 M12 8 V12 M12 15.9 V16",
             DiskBreakdown.Games=>IconFor(AppPurpose.Games),
-            DiskBreakdown.Apps=>"M3,4 Q3,3 4,3 H9 Q10,3 10,4 V9 Q10,10 9,10 H4 Q3,10 3,9 Z M14,4 Q14,3 15,3 H20 Q21,3 21,4 V9 Q21,10 20,10 H15 Q14,10 14,9 Z M3,15 Q3,14 4,14 H9 Q10,14 10,15 V20 Q10,21 9,21 H4 Q3,21 3,20 Z M14,15 Q14,14 15,14 H20 Q21,14 21,15 V20 Q21,21 20,21 H15 Q14,21 14,20 Z",
-            DiskBreakdown.SystemFiles=>"M9,3 L10,1 H14 L15,4 L17,5 L20,4 L22,8 L20,10 V14 L22,16 L20,20 L17,19 L15,20 L14,23 H10 L9,20 L7,19 L4,20 L2,16 L4,14 V10 L2,8 L4,4 L7,5 Z M8,12 A4,4 0 1 1 16,12 A4,4 0 1 1 8,12",
+            DiskBreakdown.Apps=>"M4 4 H10 V10 H4 Z M17 4 A3 3 0 1 0 17.01 4 M4 14 H10 V20 H4 Z M14 14 H20 V20 H14 Z",
+            DiskBreakdown.SystemFiles=>"M12 3 A9 9 0 1 0 21 12 M12 9 A3 3 0 1 0 12.01 9",
             DiskBreakdown.Media=>IconFor(AppPurpose.Media),
             DiskBreakdown.Documents=>IconFor(AppPurpose.Office),
             _=>IconFor(null)
@@ -84,25 +87,37 @@ namespace SpaceManager
             _=>CategoryIcon(Kind.Project)
         };
         private Frost frost;
-        private Point reflection=new Point(.31,.16);
-        internal Color GlowColor=>Overview ? CategoryPaint(Node.Name).Color : frost!=null ? Frost.Paint(frost.Hue,frost.Sat,.54) : (panelTint??Desk.Line).Color;
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            if(Line||ActualWidth<35||ActualHeight<35)return;
-            var p=e.GetPosition(this);
-            var at=new Point(p.X/ActualWidth,p.Y/ActualHeight);
-            if((at-reflection).Length>.025){reflection=at;InvalidateVisual();}
-        }
+        internal DiskCanvas CanvasOwner;
+        private GlassLens lens;
+        internal Color GlowColor => Overview ? (GelPane.Active ? GelColor(Node.Name) : CategoryPaint(Node.Name).Color) :
+            frost != null ? Frost.Paint(frost.Hue, frost.Sat, .54) : (panelTint ?? Desk.Line).Color;
         private void DrawStorage(DrawingContext dc,double width,double height,double ppd,bool active)
         {
             double w=Spot.Square.Width,h=Spot.Square.Height;
             if(w<2 || h<2)return;
             double a=Math.Min(w,h),radius=Math.Min(13,Math.Max(4,a*.105));
+            if(GlassArt.Active)radius=GlassArt.Corner(Spot.Square);
+            if(Appearance.Skin==SkinKind.Gel)radius=Math.Min(46,Math.Max(4,a*.196));
+            if(Appearance.Skin==SkinKind.Gilt)radius=1;
             var r=new Rect((width-w)/2,(height-h)/2,w,h);
-            bool hot=IsKeyboardFocused||IsMouseOver;
             if(Lifted)
             {
+                if (GelPane.Active)
+                {
+                    var tint = Overview ? GelColor(Node.Name) : GlowColor;
+                    var well = new SolidColorBrush(Color.FromArgb(Desk.Dark ? (byte)29 : (byte)27, tint.R, tint.G, tint.B));
+                    var edge = new SolidColorBrush(Color.FromArgb(Desk.Dark ? (byte)75 : (byte)85, tint.R, tint.G, tint.B));
+                    dc.DrawRoundedRectangle(well, Outline(edge, 1.2), r, radius, radius);
+                    if (a >= 36)
+                    {
+                        dc.PushOpacity(.22);
+                        double size = Math.Min(38, a * .36);
+                        if (Overview) CategoryMark.Draw(dc, Node.Name, new Point(width * .5, height * .5), size, Desk.Ink);
+                        else DrawMark(dc, width * .5, height * .5, size, Desk.Ink, ppd);
+                        dc.Pop();
+                    }
+                    return;
+                }
                 var stroke=new Pen(Desk.Dim,1.3){DashStyle=new DashStyle(new[]{3d,3d},0)};
                 dc.DrawRoundedRectangle(Desk.Subtle,stroke,r,radius,radius);
                 Write(dc,CardValue,r.X,r.Y+h*.5,w,13,Desk.Dim,ppd,Strong,TextAlignment.Center);
@@ -112,61 +127,104 @@ namespace SpaceManager
             bool objectTile=location && !Overview && Node.Category is Kind.Game or Kind.Project or Kind.App;
             bool plain=Overview || Tail || location && !objectTile;
             if(panelTint==null || sampled!=logo){panelTint=PanelColor();sampled=logo;frost=null;}
-            var tint=Overview?CategoryPaint(Node.Name):location?CategoryPaint(Node.Category):panelTint;
-            SolidColorBrush primary=plain?Desk.Ink:Brushes.White;
-            SolidColorBrush secondary=plain?Desk.Dim:Brush("#F0F3FA");
-            SolidColorBrush iconTint=Mix(tint,Desk.Dark?.73:.92,Desk.Dark?"#FFFFFF":"#162437");
-            if(objectTile)iconTint=Brushes.White;
-            var shadow=r;shadow.Offset(0,1.5);
-            dc.DrawRoundedRectangle(Brush(Desk.Dark?"#48000000":"#241B2856"),null,shadow,radius,radius);
             if(logo!=null && visualEntry!=null && !Overview && !Tail)
             {
                 PaintCover(dc,r,radius,active,ppd);return;
             }
-            if(plain)
+            Material(dc,r,radius,ppd,plain,out var primary,out var secondary,out var iconTint);
+            if (active && (!IsMouseOver || IsKeyboardFocused || Linked || Selected || Matched || !GlassArt.Active))
             {
-                var face=Desk.Dark?Brush("#A71B1D25"):Brush("#99FFFFFF");
-                dc.DrawRoundedRectangle(face,null,r,radius,radius);
-                var c=tint.Color;
-                var veil=new LinearGradientBrush(Color.FromArgb(Desk.Dark?(byte)44:(byte)29,c.R,c.G,c.B),
-                    Color.FromArgb(Desk.Dark?(byte)23:(byte)8,c.R,c.G,c.B),45);
-                dc.DrawRoundedRectangle(veil,null,r,radius,radius);
-                Frost.Rim(dc,r,radius,hot,Color.FromArgb(Desk.Dark?(byte)202:(byte)72,c.R,c.G,c.B));
+                var focus = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Desk.Focus;
+                bool strong = IsKeyboardFocused || Linked || Selected || Matched;
+                if (strong && a > 8)
+                {
+                    var inner = r;
+                    inner.Inflate(-1.85, -1.85);
+                    double curve = Math.Max(0, radius - 1.85);
+                    dc.DrawRoundedRectangle(null, Outline(SystemParameters.HighContrast ? SystemColors.WindowBrush :
+                        Brush(Desk.Dark ? "#C00A0B10" : "#E3FFFFFF"), 1.2), inner, curve, curve);
+                }
+                dc.DrawRoundedRectangle(null, Outline(focus, strong ? 2.3 : 1.25), r, radius, radius);
             }
-            else
+            Caption(dc,r,ppd,primary,secondary,iconTint,location,objectTile,plain);
+        }
+        internal void CategoryCaption(DrawingContext dc,Rect area)
+        {
+            var glass=CategoryGlass.For(Node.Name,Desk.Dark);
+            Caption(dc,area,VisualTreeHelper.GetDpi(this).PixelsPerDip,Desk.Ink,glass.Amount,glass.Icon,false,false,true);
+        }
+        private void LitIcon(DrawingContext dc, double x, double y, double size)
+        {
+            var surface = CategoryGlass.For(Node.Name, Desk.Dark);
+            if (Kind.OnHome(Node.Name)) CategoryMark.Draw(dc, surface, new Point(x, y), size);
+            else Icon(dc, CategoryIcon(Node.Name), x, y, size, surface.Icon);
+        }
+
+        private void Caption(DrawingContext dc,Rect r,double ppd,SolidColorBrush primary,SolidColorBrush secondary,
+            SolidColorBrush iconTint,bool location,bool objectTile,bool plain)
+        {
+            double w=r.Width,h=r.Height,a=Math.Min(w,h);
+            if(Node.Leaf?.Source is OneScreenLayout.Overflow more)
             {
-                frost??=new Frost(logo,panelTint.Color);
-                frost.Draw(dc,r,radius,hot,reflection,IsPressed);
+                string label="+"+more.Count.ToString("N0",Info.Display);
+                double font=Math.Min(17,Math.Min(h*.33,w/(label.Length*.63+1)));
+                if(font>=8)Write(dc,label,r.Left,r.Top+h*.5,w,font,primary,ppd,Strong,TextAlignment.Center);
+                else if(a>=8)ToolGlyph.Draw(dc,ToolSymbol.More,r.Left+w*.5,r.Top+h*.5,a*.74,primary);
+                return;
             }
-            if(active)
+            if((CanvasOwner?.FitAll==true || CanvasOwner?.CategoryOnly==true) && !Overview && (w<70 || h<66))
             {
-                dc.DrawRoundedRectangle(Brush(Desk.Dark?"#14FFFFFF":"#13003870"),Outline(hot||Matched?Desk.Focus:Brush("#178366"),2),r,radius,radius);
-                var sub=r;sub.Inflate(-2,-2);
-                dc.DrawRoundedRectangle(null,Outline(Brush("#CBFFFFFF"),1),sub,radius-2,radius-2);
+                // 名称放不下时先保留完整占用读数，极小块才单独显示原图。悬停可看完整名称。
+                if(a<7)return;
+                var center=new Point(r.Left+w*.5,r.Top+h*.5);
+                var amount=w>=45 && h>=40 ? FittedQuantity(CardValue,w-6,11.5,10.5,secondary,ppd,Strong):null;
+                bool readable=amount!=null && amount.Width<=w-6 && h>=amount.Height+25;
+                double edge=readable?Math.Min(36,Math.Min(w*.62,h-amount.Height-9)):Math.Min(38,a*.67);
+                double middle=center.Y-(readable?(amount.Height+3)*.5:0);
+                if(logo!=null)DrawMark(dc,center.X,middle,edge,primary,ppd);
+                else if(location)CategoryMark.Draw(dc,Node.Category,new Point(center.X,middle),edge,iconTint);
+                else DrawMark(dc,center.X,middle,edge,primary,ppd);
+                if(readable)DrawQuantity(dc,amount,center.X,middle+(edge+amount.Height)*.5+3,ppd);
+                return;
+            }
+            if (Overview && Kind.OnHome(Node.Name) && w >= 44 && h >= 54)
+            {
+                DrawCategory(dc, r, ppd, primary, secondary, iconTint);
+                return;
+            }
+            if (!Overview && !Tail && w >= 64 && h >= 52 &&
+                Node.Leaf != null && Node.Leaf.File == null && (!location || logo != null) &&
+                (Node.Leaf.App != null || Node.Category is Kind.App or Kind.Game))
+            {
+                DrawApplication(dc, r, ppd, primary, secondary);
+                return;
             }
             double pad=Math.Min(15,Math.Max(4,w*.043)),tw=w-pad*2;
-            double fs=Math.Min(17.7,Math.Max(11.2,Math.Min(w*.124,h*.159)));
-            double amountFont=Math.Max(10,Math.Min(15.5,fs*.90));
-            double logoSize=Tail?0:Math.Min(57,Math.Min(w*.43,h*.406));
-            string percent=Desk.Percent(Node.Bytes,Basis);
+            double fs=Math.Min(Overview?Math.Min(39,Math.Max(17.7,a*.134)):17,Math.Max(11.2,Math.Min(w*.137,h*.145)));
+            if(GlassArt.Active && Overview)fs=Math.Min(25,Math.Max(15,fs*.79));
+            double amountFont=Math.Max(10,Math.Min(Overview?GlassArt.Active?21:34:15,fs*.87));
+            double logoSize=Tail?0:Math.Min(Overview?Math.Min(121,Math.Max(44,a*.37)):64,Math.Min(w*.411,h*.39));
+            if(GlassArt.Active && Overview)logoSize=Math.Min(72,logoSize*.82);
             string val=CardValue;
-            if(Overview && w>=135 && h>=92 && percent!="" && Desk.Fit(val+"  ·  占已用 "+percent,tw,amountFont,Body,ppd)!=null)
-                val+="  ·  占已用 "+percent;
-            if(!plain && w>=118 && h>=91 && percent!="" && Desk.Fit(val+"  |  "+percent,tw,amountFont,Body,ppd)!=null)val+="  |  "+percent;
             while(amountFont>9.6 && Desk.Fit(val,tw,amountFont,Body,ppd)==null)amountFont-=.5;
-            if(Inspectable && h>150 && w>118) val+="   ›";
-            string name=Overview ? Kind.Display(Node.Name) : Node.Name;
+            string name=Overview ? ShortCategory(Node.Name) : Node.Name;
             if(Node.Leaf?.File is FileRow file)
             {
                 val=file.Link?"链接或占位":file.Folder&&!file.Measured?"待核算":CardValue;
                 if(file.Protected)name="受保护  "+name;
             }
-            string subject=Overview&&Node.Name==Kind.System?"只读":objectTile && Node.Leaf?.Source is StoragePart source?Subject(source):
-                visualEntry!=null && !string.IsNullOrEmpty(visualEntry.Type)?visualEntry.Type+" 文件":"";
-            bool tag=subject!="" && h>164 && w>111;
+            string subject = objectTile && Node.Leaf?.Source is StoragePart source ? Subject(source) : "";
             bool balance=Overview&&Node.Name==Kind.Residual;
             if(balance || Overview && Node.Name==Kind.System)
                 while(fs>10.4 && Desk.Fit(name,tw,fs,Strong,ppd)==null)fs-=.35;
+            if(!Overview && h>=76 && h<=135 && tw>=78 && name.Length<=26 && fs>11.2 &&
+                Desk.Fit(name,tw,fs,Strong,ppd)==null)
+            {
+                // 只在小幅收窄字号就能放下完整名称时缩字，长路径仍使用省略号和原有提示。
+                double floor=Math.Max(11.2,fs*.84);
+                if(Desk.Fit(name,tw,floor,Strong,ppd)!=null)
+                    while(fs>floor && Desk.Fit(name,tw,fs,Strong,ppd)==null)fs=Math.Max(floor,fs-.35);
+            }
             bool stacked=tw>67 && h>135 && Desk.Fit(name,tw,fs,Strong,ppd)==null;
             string[] lines={name};
             if(balance && h>=75 && Desk.Fit(name,tw,fs,Strong,ppd)==null)lines=new[]{"文件统计","以外的占用"};
@@ -182,17 +240,20 @@ namespace SpaceManager
                 if(split>1)
                 {
                     int space=name.LastIndexOf(' ',split);
-                    if(space>split*.55)split=space;
+                    if(space>0 && (space>split*.55 || Desk.Fit(name.Substring(space+1),tw,fs,Strong,ppd)!=null))split=space;
                     lines=new[]{name.Substring(0,split).Trim(),name.Substring(split).Trim()};
                 }
             }
-            bool hasName=Tail || (w>=53 && h>=52);
+            bool compactCategory=Overview && w>=38 && h>=92 &&
+                Desk.Fit(name,tw,fs,Strong,ppd)!=null;
+            bool hasName=Tail || (w>=53 && h>=52) || compactCategory;
             bool hasValue=Tail || (h>=72 && w>=49) || (w>=83 && h>=44) || (h>=59 && w>=70);
             bool showIcon=!Tail;
             if (h<76 && w>=105 && !Tail)
             {
                 var icon=Math.Min(32,h*.58);
-                if(Overview || location && logo==null) Icon(dc,CategoryIcon(Overview?Node.Name:Node.Category),r.Left+icon*.5+8,r.Top+h*.5,icon,iconTint);
+                if(Overview && GlassArt.Active)LitIcon(dc,r.Left+icon*.5+8,r.Top+h*.5,icon);
+                else if(Overview || location && logo==null) CategoryMark.Draw(dc,Overview?Node.Name:Node.Category,new Point(r.Left+icon*.5+8,r.Top+h*.5),icon,iconTint);
                 else DrawMark(dc,r.Left+icon*.5+8,r.Top+h*.5,icon,primary,ppd);
                 double left=r.Left+icon+15;
                 Write(dc,name,left,r.Top+h*.5-(h>37?8:0),w-icon-19,11.7,primary,ppd,Strong);
@@ -203,14 +264,20 @@ namespace SpaceManager
             if(Tail && h<48) {hasValue=false;fs=11;}
             double nameH=hasName?lines.Length*fs*1.29:0;
             double valueH=hasValue?amountFont*1.35:0;
-            double between=showIcon && (hasValue||hasName)?Math.Min(10,h*.052):0;
+            double between=showIcon && (hasValue||hasName)?Math.Min(Overview?18:10,h*.052):0;
+            if(GlassArt.Active && Overview && between>0)between=Math.Min(13,h*.046);
+            if(GlassArt.Active && !Overview && h>136 && showIcon)between=Math.Min(15,h*.072);
             if (showIcon && (hasName||hasValue))
                 logoSize=Math.Min(logoSize, Math.Max(12,h-nameH-valueH-between-9));
-            double y=r.Top+(h-logoSize-between-nameH-valueH-(tag?23:0))/2;
+            double y=r.Top+(h-logoSize-between-nameH-valueH)/2;
             if(showIcon)
             {
-                if(Overview || location && logo==null)
-                    Icon(dc,objectTile?SubjectIcon(subject):CategoryIcon(Overview?Node.Name:Node.Category),r.Left+w/2,y+logoSize*.5,logoSize,iconTint,1.85);
+                if(Overview && GlassArt.Active)
+                    LitIcon(dc,r.Left+w/2,y+logoSize*.5,logoSize);
+                else if(Overview)
+                    CategoryMark.Draw(dc,Node.Name,new Point(r.Left+w/2,y+logoSize*.5),logoSize,iconTint);
+                else if(location && logo==null)
+                    Icon(dc,objectTile?SubjectIcon(subject):CategoryIcon(Node.Category),r.Left+w/2,y+logoSize*.5,logoSize,iconTint,1.85);
                 else DrawMark(dc,r.Left+w/2,y+logoSize*.5,logoSize,primary,ppd);
                 y+=logoSize+between;
             }
@@ -222,10 +289,9 @@ namespace SpaceManager
                     y+=fs*1.29;
                 }
             }
-            if(tag)Write(dc,subject,r.Left+pad,y+valueH+16,tw,12,secondary,ppd,Body,TextAlignment.Center);
-            if(Inspectable && h>175 && w>135)
-                Write(dc,"点此细分",r.Left+pad,r.Bottom-23,tw,12,Desk.Focus,ppd,Body,TextAlignment.Center);
-            if(hasValue)
+            if (hasValue && Overview && GlassArt.Active)
+                WriteQuantity(dc,val,r.Left+w*.5,y+amountFont*.68,tw,amountFont,secondary,ppd);
+            else if(hasValue)
                 Write(dc,val,r.Left+pad,y+amountFont*.68,tw,amountFont,secondary,ppd,Body,TextAlignment.Center);
         }
     }

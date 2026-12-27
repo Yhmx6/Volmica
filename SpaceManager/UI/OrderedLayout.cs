@@ -38,9 +38,11 @@ namespace SpaceManager
             return amounts.Select(x=>x/total).ToArray();
         }
 
-        public static TileSpot[] Arrange(IList<SpaceNode> items, double w,double h, bool overview,double gap,bool dense=false,bool automatic=false)
+        public static TileSpot[] Arrange(IList<SpaceNode> items, double w,double h, bool overview,double gap,bool dense=false,bool automatic=false,
+            OverviewLayout categories=null)
         {
             if(w<1||h<1||items.Count==0)return Array.Empty<TileSpot>();
+            if(overview && items.Count<=8)return (categories??new OverviewLayout()).Arrange(items,w,h,gap);
             var shares=Weights(items,overview);
             bool content=!overview && items.Any(x=>x.Leaf?.Source is StoragePart part &&
                 (part.Entry!=null || part.Poster!=null));
@@ -52,8 +54,19 @@ namespace SpaceManager
                 minWidth=Math.Min(content?131:111,characteristic*.87);
                 minHeight=Math.Min(content?94:84,characteristic*.7);
             }
+            TileSpot[] MatchArea(TileSpot[] slots)
+            {
+                if(!dense || overview)return slots;
+                // 局部边长下限有时会让小项得到更大的矩形。按扣除间距后的可见面积
+                // 匹配，不调整数据、页内索引或按键目标。保留同面积、同容量的原次序。
+                var ranked=slots.OrderByDescending(s=>Math.Round(s.Square.Width*s.Square.Height,7)).ToArray();
+                int rank=0;
+                foreach(int i in Enumerable.Range(0,items.Count).OrderByDescending(i=>items[i].Bytes))
+                    slots[i]=ranked[rank++];
+                return slots;
+            }
             if(dense && !overview && items.Count>9 && w>=300 && h>=175)
-                return DenseCut(shares,w,h,gap,content,minWidth,minHeight);
+                return MatchArea(DenseCut(shares,w,h,gap,content,minWidth,minHeight));
             TileSpot[] best=null;
             double largestMinimum=-1;
             // Preserve the order, total area and exact data labels. If a
@@ -64,10 +77,10 @@ namespace SpaceManager
                 var values=shares.Select(t=>t*(1-fraction)+fraction/items.Count).ToArray();
                 var candidate=Partition(values,w,h,overview,gap,content);
                 double side=candidate.Min(tile=>Math.Min(tile.Square.Width/minWidth,tile.Square.Height/minHeight));
-                if(side>=1)return candidate;
+                if(side>=1)return MatchArea(candidate);
                 if(side>largestMinimum){best=candidate;largestMinimum=side;}
             }
-            return best;
+            return MatchArea(best);
         }
         // 密集布局按占用连续切分。只在某一侧放不下剩余的可点击方块时调整这一次切线，
         // 让少量极小项目不至于把整页挤成几乎一样大的格子。

@@ -173,6 +173,71 @@ namespace SpaceManager.Tests
                     l.SelectedItem=l.Items.Cast<FileRow>().First(x=>x.Name.EndsWith(".wav"));
                     f.SelectScope("extension");Eq(l.SelectedItems.Count,64);f.SelectScope("clear");
                 });
+                Case("EX12 • 长文件名保留双后缀、组合字符和读屏原名",()=>
+                {
+                    var longName = "灯光设计" + new string('灯',92) + "终稿.pdf.exe";
+                    Eq(FileNameView.Condense(longName, s=>s.Length<300), longName);
+                    foreach(string suffix in new[]{ ".tar.gz", ".pdf.exe", ".docx", ".jpg" })
+                    {
+                        var key = "样片" + new string('a',54) + suffix;
+                        var label = FileNameView.Condense(key,s=>s.Length <= 15);
+                        Require(label.StartsWith("样片") && label.Contains("…") && label.EndsWith(suffix),label);
+                    }
+                    foreach (var cluster in new[]{"A\u0301", "\U0001F1E8\U0001F1F3", "\U0001F469\u200D\U0001F4BB", "\U0001F44D\U0001F3FD"})
+                    {
+                        string sample=string.Concat(Enumerable.Repeat(cluster,14))+".psd";
+                        for(int cap=6;cap<sample.Length;cap++)
+                        {
+                            var label=FileNameView.Condense(sample,s=>s.Length<=cap);
+                            Require(label.Length<=cap && label.Replace(cluster,"")=="….psd",label);
+                        }
+                    }
+                    var single=new FileNameView{FullName=longName};
+                    single.Measure(new Size(185,double.PositiveInfinity));
+                    var text=(TextBlock)single.Child;
+                    Require(single.Displayed.EndsWith(".pdf.exe") && single.Displayed.Contains("…"));
+                    Eq(AutomationProperties.GetName(text),longName);
+                    var card=new FileNameView{FullName=longName,TwoLines=true};
+                    card.Measure(new Size(185,double.PositiveInfinity));
+                    Require(card.Displayed.Length>single.Displayed.Length && card.Displayed.EndsWith(".pdf.exe") && card.DesiredSize.Height<=40);
+                    single.Measure(new Size(3200,double.PositiveInfinity));Eq(single.Displayed,longName);
+                    card.FullName="短文件.png";card.Measure(new Size(185,double.PositiveInfinity));Eq(card.Displayed,card.FullName);
+                });
+                Case("EX13 • 缩窗后表头与数据同宽、列排序和选择状态稳定",()=>
+                {
+                    double min=w.MinWidth,height=w.MinHeight;
+                    try
+                    {
+                        w.MinWidth=620;w.MinHeight=455;
+                        l.SelectedIndex=0;
+                        foreach(int width in new[]{1376,620,840,1120,760,620})
+                        {
+                            w.Width=width;w.Height=width==620 ? 465 : 660;Pump(160);
+                            var port=Ui.FindChild<ScrollContentPresenter>(l);
+                            var row=(ListBoxItem)l.ItemContainerGenerator.ContainerFromIndex(0);
+                            Require(Math.Abs(w.ActualWidth-width)<1 && Math.Abs(row.ActualWidth-port.ActualWidth)<1 &&
+                                Math.Abs(f.FileColumns.ActualWidth-port.ActualWidth)<1,"列宽 "+width);
+                            Require(f.TrashSelected.IsEnabled && f.TrashSelected.AllowDrop && f.Locate.IsVisible);
+                            var tick=Descendants<ToolGlyph>(row).First(g=>g.Symbol==ToolSymbol.Check);
+                            Require(tick.IsVisible && tick.ActualWidth<15,"复选框裁切");
+                            var before=f.Listing.ActualHeight;
+                            l.SelectedItems.Add(l.Items[1]);Pump(50);
+                            Require(!f.Locate.IsVisible && f.MoveSelected.IsVisible && f.HeaderSelection.IsChecked==null);
+                            Require(Math.Abs(before-f.Listing.ActualHeight)<1,"多选导致列表跳动");
+                            l.SelectedItems.Remove(l.Items[1]);Pump(40);
+                        }
+                        Click(f.SortBySize);Pump();Eq(f.Order.SelectedIndex,1);Require(f.SizeSort.IsVisible && !f.NameSort.IsVisible);
+                        Click(f.SortBySize);Pump();Eq(f.Order.SelectedIndex,5);Require(AutomationProperties.GetName(f.SortBySize).Contains("升序"));
+                        Click(f.SortByTime);Pump();Eq(f.Order.SelectedIndex,2);Require(f.DateSort.IsVisible);
+                        Click(f.SortByName);Pump();Eq(f.Order.SelectedIndex,3);Require(f.NameSort.IsVisible);
+                        Eq(l.SelectedItems.Count,1);
+                    }
+                    finally
+                    {
+                        f.Order.SelectedIndex=0;f.SelectScope("clear");
+                        w.MinWidth=min;w.MinHeight=height;w.Width=1376;w.Height=830;AtTop();
+                    }
+                });
                 Case("EX10 • 真实控件命中区分空白框选、勾选、文件拖动和滚动条",()=>
                 {
                     AtTop();f.SelectScope("clear");

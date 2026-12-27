@@ -87,7 +87,13 @@ namespace SpaceManager.Tests
                     lists++;
                     win.InspectApp(target);pump(100);win.Frame.UpdateLayout();
                     Must(Below<Image>(win.PaneContent).Any(x=>Contains(x,image)),"详情图标绘制不匹配");
-                    Must(Below<TextBlock>(win.PaneContent).Any(t=>t.Text.Contains("图标来自")),"来源未展示");
+                    var disclosure = Below<Expander>(win.PaneContent).Single();
+                    Must(!disclosure.IsExpanded, "图标不应默认展开");
+                    disclosure.IsExpanded = true;
+                    win.Frame.UpdateLayout();
+                    Must(Below<TextBlock>(win.PaneContent).Any(t=>t.IsVisible && t.Text.Contains("图标来自")),"来源未展示");
+                    Must(Below<Image>(win.PaneContent).Any(t => t.IsVisible && t is not SymbolImage &&
+                        ReferenceEquals(t.Source, image)), "核对区必须显示原图");
                     details++;win.HideDrawer();
                 }
                 if(round+1<rounds){win.Navigate(PageId.Home);surface.ToggleNight();pump(100);home.Reload();}

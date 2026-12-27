@@ -82,18 +82,33 @@ namespace SpaceManager
         public string Chip => Marker != "" ? Marker : Tags;
         public string Day => Stamp.Year > 1900 ? Stamp.ToString("yyyy-MM-dd", Info.Display) : "";
         public string Size => Measured ? (Allocation == null ? "未核实" : (Partial ? "≥ " : "") + Info.Bytes(Allocation)) : Folder ? "文件夹" : Info.Bytes(Length);
+        public string DisplaySize => Folder && !Measured ? "" : Size;
         public string When => Stamp.Year > 1900 ? Stamp.ToString("yyyy-MM-dd HH:mm", Info.Display) : "—";
         public string Tip => Path + (Marker == "" ? "" : "\n" + Marker) + (Tags == "" ? "" : "\n" + Tags) + (MeasureHint == "" ? "" : "\n" + MeasureHint);
-        public string Glyph => Link ? "\uE71B" : Folder ? "\uE8B7" : Image ? "\uEB9F" : Movie ? "\uE714" : "\uE8A5";
-        public Brush Fill => Ui.Color(Link ? "#E9ECEF" : Folder ? "#F8EED6" : Image ? "#E2F3EC" : Movie ? "#E9E6F5" : "#E5EDF8");
-        public Brush Color => Ui.Color(Link ? "#65777E" : Folder ? "#A96B12" : Image ? "#247862" : Movie ? "#6A59A0" : "#4A70A2");
-        private bool Image => new[] { ".jpg", ".jpeg", ".png", ".heic", ".webp", ".gif", ".tif", ".bmp", ".raw" }.Contains(System.IO.Path.GetExtension(Name), Info.CI);
-        private bool Movie => new[] { ".mp4", ".mov", ".avi", ".mkv", ".m4v", ".wmv" }.Contains(System.IO.Path.GetExtension(Name), Info.CI);
+        public ToolSymbol Symbol
+        {
+            get
+            {
+                if (Link) return ToolSymbol.Link;
+                if (Folder) return ToolSymbol.Folder;
+                return System.IO.Path.GetExtension(Name)?.ToLowerInvariant() switch
+                {
+                    ".jpg" or ".jpeg" or ".png" or ".heic" or ".webp" or ".gif" or ".tif" or ".tiff" or ".bmp" or ".raw" or ".avif" or ".cr3" or ".cr2" or ".arw" or ".nef" or ".dng" => ToolSymbol.Photo,
+                    ".mp4" or ".mov" or ".avi" or ".mkv" or ".m4v" or ".wmv" or ".webm" or ".r3d" or ".mxf" => ToolSymbol.Video,
+                    ".mp3" or ".wav" or ".aac" or ".flac" or ".m4a" or ".ogg" => ToolSymbol.Sound,
+                    ".zip" or ".rar" or ".7z" or ".gz" or ".tar" => ToolSymbol.Archive,
+                    ".cs" or ".cpp" or ".py" or ".js" or ".ts" or ".html" or ".css" or ".xml" or ".xmp" => ToolSymbol.Code,
+                    _ => ToolSymbol.Document
+                };
+            }
+        }
     }
     public partial class FilesView : UserControl, ISpaceView, IDisposable
     {
         public static readonly DependencyProperty RowHeightProperty=DependencyProperty.Register(nameof(RowHeight),typeof(double),typeof(FilesView),new PropertyMetadata(38d));
         public double RowHeight {get=>(double)GetValue(RowHeightProperty);set=>SetValue(RowHeightProperty,value);}
+        public static readonly DependencyProperty ShortDateProperty=DependencyProperty.Register(nameof(ShortDate),typeof(bool),typeof(FilesView),new PropertyMetadata(false));
+        public bool ShortDate {get=>(bool)GetValue(ShortDateProperty);set=>SetValue(ShortDateProperty,value);}
         private int folderDepth;
         private readonly MainWindow host;
         private readonly ItemsPanelTemplate lines;
@@ -122,7 +137,11 @@ namespace SpaceManager
         {
             host = owner;
             InitializeComponent();
+            WheelMotion.Attach(Listing);
+            host.Header(PageId.Files,ViewStrip);
+            host.Header(PageId.Files,FileActions,true);
             SetupSelection();
+            Ui.AlignHeader(Listing, FileColumns);
             Listing.SizeChanged+=(s,e)=>QueueCardFit();
             lines = Listing.ItemsPanel;
             lineTemplate = Listing.ItemTemplate;
@@ -147,6 +166,7 @@ namespace SpaceManager
             Listing.ItemsPanel = tile ? (ItemsPanelTemplate)FindResource("TilePanel") : lines;
             Listing.Padding = tile ? new Thickness(7, 7, 6, 4) : new Thickness(0);
             host.Db.Toggle("tiles", tile);
+            if(IsVisible && !reading && Listing.Items.Count>0)host.FadeView(Listing);
             if(tile)QueueCardFit();
             if (Listing.SelectedItem != null)
                 Listing.ScrollIntoView(Listing.SelectedItem);
@@ -172,7 +192,6 @@ namespace SpaceManager
                 if(Listing.SelectedItem!=null && Listing.IsKeyboardFocusWithin)Listing.ScrollIntoView(Listing.SelectedItem);
             }));
         }
-        private async void MeasureFolder(object sender, RoutedEventArgs e) => await MeasureAsync(false);
         private async Task MeasureAsync(bool restoring)
         {
             if (reading || string.IsNullOrEmpty(current) || !host.Idle())
@@ -217,9 +236,21 @@ namespace SpaceManager
             }
             catch (Exception ex) { host.Alert("核算失败", ex); }
         }
+        internal void PrivacyChanged()
+        {
+            if(!initialized)return;
+            loading?.Cancel();
+            history.Clear();future.Clear();
+            if(host.Privacy.Path(currentId,current,currentKey))
+            {
+                current=currentId=currentKey=Address.Text="";
+                contextFolder=contextScope=targetPath=targetKey="";
+                UpdateIntro();
+            }
+            source.Clear();Listing.ItemsSource=null;
+        }
         public void Reload()
         {
-            QuickLinks();
             DropBar();
             if (host.PendingFolder is { } target)
             {
@@ -260,7 +291,7 @@ namespace SpaceManager
                 try { if (Ntfs.VolumeAt(next).Id != host.Db.Get("lastFolderVolume")) next = ""; }
                 catch { next = ""; }
             }
-            if (string.IsNullOrWhiteSpace(next) || !Ntfs.SafeParents(next, out _) || !Directory.Exists(next))
+            if (string.IsNullOrWhiteSpace(next) || host.Privacy.Path(host.Db.Get("lastFolderVolume"),next) || !Ntfs.SafeParents(next, out _) || !Directory.Exists(next))
                 next = first;
             if (!string.IsNullOrEmpty(next))
                 Go(next, false);
@@ -275,59 +306,59 @@ namespace SpaceManager
             Search.Focus();
             Search.SelectAll();
         }
-        private void QuickLinks()
+        private void FileMoreClick(object sender,RoutedEventArgs args)
         {
-            Locations.Children.Clear();
-            foreach (var v in host.Data.Volumes.Where(v => v.Supported))
+            var menu=new ContextMenu { PlacementTarget=FileMore, Placement=PlacementMode.Bottom };
+            void Add(string label,Action command,string keys="",bool active=true)
             {
-                var b = Ui.Btn(v.Name.TrimEnd(':') + " 盘", () => Go(v.Root), "Link");
-                b.Foreground = Ui.DriveColor(v.Name);
-                b.Gap(0, 0, 0, 5).AddTo(Locations);
+                var item=new MenuItem {Header=label,InputGestureText=keys,IsEnabled=active};
+                item.Click+=(s,e)=>command();menu.Items.Add(item);
             }
-            foreach (var link in new[]{("桌面",Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory)),("下载",Discovery.Downloads),
-                ("文档",Environment.GetFolderPath(Environment.SpecialFolder.MyDocuments))})
+            Add("新建文件夹",()=>ChangeName(null),"Ctrl+Shift+N",CanWriteHere);
+            Add("粘贴为副本…",PasteCopies,"Ctrl+V",CanWriteHere);
+            menu.Items.Add(new Separator());
+            Add("刷新",()=>Refresh(null,null),"F5");
+            Add("核算目录",()=>_ = MeasureAsync(false),"",!reading && !unavailable && !string.IsNullOrEmpty(current));
+            Add("文件标签",()=>ShowTags(null,null));
+            if(!Order.IsVisible)
             {
-                if (link.Item2 != "")
-                    Ui.Btn(link.Item1, () => Go(link.Item2), "Quiet").AddTo(Locations);
+                var order=new MenuItem{Header="排序"};
+                foreach(var key in Order.Items.OfType<string>())
+                {
+                    var choice=new MenuItem{Header=key,IsChecked=Order.SelectedItem as string==key};
+                    choice.Click+=(s,e)=>Order.SelectedItem=key;
+                    order.Items.Add(choice);
+                }
+                menu.Items.Add(order);
             }
-            FitPlaces();
-        }
-        private void FitPlaces()
-        {
-            Locations.Measure(new Size(double.PositiveInfinity, 45));
-            bool collapse = ActualWidth > 0 && ActualWidth < Locations.DesiredSize.Width + 415;
-            PlacesButton.Visibility = Ui.Show(collapse);
-            PlacesBar.Visibility = Ui.Show(!collapse);
-        }
-        private void PlacesMenu(object sender, RoutedEventArgs args)
-        {
-            var menu = new ContextMenu { PlacementTarget = PlacesButton, Placement = PlacementMode.Bottom };
-            foreach (var b in Locations.Children.OfType<Button>())
-            {
-                var choice = new MenuItem { Header = b.Content };
-                choice.Click += (s, e) => b.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
-                menu.Items.Add(choice);
-            }
-            menu.IsOpen = true;
+            menu.Items.Add(new Separator());
+            Add("打开回收站",()=>OpenBin(null,null));
+            FileMore.ContextMenu=menu;
+            menu.Closed+=(s,e)=>{if(ReferenceEquals(FileMore.ContextMenu,menu))FileMore.ContextMenu=null;};
+            menu.IsOpen=true;
         }
         private void SizeAdapt(object s, SizeChangedEventArgs e)
         {
             if (!initialized)
                 return;
             bool tight = ActualWidth < 855;
-            SearchArea.Width = tight ? 145 : 202;
-            TaggedFiles.Content = tight ? "标签库" : "文件标签";
-            ShowBin.Visibility=Ui.Show(ActualWidth>=770);
-            TaggedFiles.Visibility=Ui.Show(ActualWidth>=650);
-            foreach(var btn in new[]{BatchMenu,TaggedFiles,Locate,AskFile,MoveSelected,TagItem,TrashSelected})
-                btn.Padding=new Thickness(tight?7:12,6,tight?7:12,6);
-            FitPlaces();
+            ShortDate = ActualWidth < 750;
+            void Column(string name, int value)
+            {
+                if (Resources[name] is GridLength previous && Math.Abs(previous.Value - value) < .1) return;
+                Resources[name] = new GridLength(value);
+            }
+            Column("FileTagWidth", ShortDate ? 75 : tight ? 93 : 110);
+            Column("FileDateWidth", ShortDate ? 92 : 158);
+            Column("FileSizeWidth", ShortDate ? 90 : 110);
+            SearchArea.Width = ShortDate ? 158 : tight ? 180 : 222;
+            Order.Visibility=Ui.Show(host.ActualWidth>=750);
+            foreach(var btn in new[]{Locate,AskFile,MoveSelected,TagItem})
+                btn.Padding=new Thickness(tight ? 7 : 10,5,tight ? 7 : 10,5);
             bool small=ActualHeight<560;
             RowHeight=small?32:38;
-            PathStrip.Margin=new Thickness(0,small?5:13,0,small?3:7);
-            ViewStrip.Margin=new Thickness(0,0,0,small?3:9);
+            PathStrip.Margin=new Thickness(0,0,0,small?6:10);
             FileColumns.Height=small?30:38;
-            DropPanel.Height=small?54:ActualHeight < 610 ? 61 : 74;
             if(targetPath!=null && !reading)
             {
                 var hi=source.FirstOrDefault(r=>r.Highlight);
@@ -336,52 +367,74 @@ namespace SpaceManager
             }
             DropBar();
         }
+        private void ScrollTargets(object sender,MouseWheelEventArgs e)
+        {
+            if(TargetScroll.ScrollableWidth<=0 || Targets.Children.Count==0 || e.Delta==0)return;
+            double step=TargetScroll.ExtentWidth/Targets.Children.Count;
+            TargetScroll.ScrollToHorizontalOffset(TargetScroll.HorizontalOffset-Math.Sign(e.Delta)*step);
+            e.Handled=true;
+        }
         private void DropBar()
         {
-            Targets.Children.Clear();
             var drives = host.Data.Volumes.Where(v => v.CanChange && !Info.CI.Equals(currentId, v.Id) && !Info.CI.Equals(Ntfs.Root(current), v.Root)).ToList();
-            var area = Math.Max(300, ActualWidth - 156);
-            int width = (int)Math.Floor(area / Math.Max(1, drives.Count));
-            foreach (var v in drives)
+            const double minTarget = 151;
+            double action = Math.Min(500, Math.Max(0, ActualWidth - TrashSelected.Width));
+            bool stacked = ActualWidth - action - TrashSelected.Width < minTarget * Math.Min(2, drives.Count);
+            ActionColumn.Width = new GridLength(stacked ? 0 : action);
+            Grid.SetColumnSpan(SummaryBand, stacked ? 2 : 1);
+            Grid.SetRow(DropPanel, stacked ? 1 : 0);
+            DropPanel.Margin = new Thickness(0, stacked ? 6 : 0, 0, 0);
+            double area = Math.Max(minTarget, ActualWidth - ActionColumn.Width.Value - TrashSelected.Width);
+            int slots = Math.Max(1, Math.Min(drives.Count, (int)Math.Floor(area / minTarget)));
+            int width = (int)Math.Min(stacked ? 340 : 278, Math.Floor(area / slots));
+            bool overflow = drives.Count > slots;
+            double height = ActualHeight < 560 ? 40 : 44;
+            TargetScroll.HorizontalScrollBarVisibility = overflow ? ScrollBarVisibility.Visible : ScrollBarVisibility.Disabled;
+            TargetScroll.MaxWidth = overflow ? slots * width : double.PositiveInfinity;
+            DropPanel.Height = height + (overflow ? 15 : 0);
+            TrashSelected.Margin = new Thickness(0, 0, 0, overflow ? 15 : 0);
+            while (Targets.Children.Count > drives.Count)
+                Targets.Children.RemoveAt(Targets.Children.Count - 1);
+            for (int i = 0; i < drives.Count; i++)
             {
-                var info = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
-                Ui.Text(v.Name + "   " + (v.Label == "" ? "本地磁盘" : v.Label), "SectionTitle", "Ink", 14).AddTo(info);
-                Ui.Text(Info.Bytes(v.Available) + " 可用", "Hint", "Dim", 12).Gap(4).AddTo(info);
-                var icon = new System.Windows.Shapes.Path
+                var v = drives[i];
+                var b = i < Targets.Children.Count ? (Button)Targets.Children[i] : null;
+                if (b == null)
                 {
-                    Data = Geometry.Parse("M2 14 L6 4 L22 4 L26 14 L26 21 L2 21 Z M2 14 L26 14 M6 17.6 L12 17.6 M21 17.6 L22 17.6"),
-                    Width = 28,
-                    Height = 25,
-                    StrokeLineJoin = PenLineJoin.Round,
-                    StrokeStartLineCap = PenLineCap.Round,
-                    StrokeEndLineCap = PenLineCap.Round,
-                    Stroke = Ui.DriveColor(v.Name),
-                    StrokeThickness = 1.7
-                };
-                var label = Ui.Row(icon.Gap(0, 0, 0, 13), info);
-                info.MaxWidth = Math.Max(88, Math.Min(230, width - 80));
-                var b = new Button
+                    b = new Button
+                    {
+                        Style = (Style)FindResource("FileTarget"), Padding = new Thickness(7, 2, 7, 2),
+                        Margin = new Thickness(0, 0, 7, 0), AllowDrop = true, VerticalAlignment = VerticalAlignment.Top
+                    };
+                    b.DragOver += DragOverTarget;
+                    b.DragLeave += DragOff;
+                    b.Drop += DropOnDrive;
+                    b.Click += (s, e) => MoveTo((Volume)((Button)s).Tag, Selected());
+                    Targets.Children.Add(b);
+                }
+                b.Tag = v;
+                b.Width = width - 7;
+                b.Height = height;
+                bool compact=width<182;
+                b.Padding=compact ? new Thickness(4,2,4,2) : new Thickness(7,2,7,2);
+                if (draggingNow) b.BorderBrush = Ui.Color("Accent");
+                else
                 {
-                    Tag = v,
-                    Width = Math.Max(175, width - 10),
-                    Margin = new Thickness(0, 0, 10, 0),
-                    Style = Ui.Style("Flat"),
-                    Background = Ui.Color("#F4FBF8"),
-                    BorderBrush = Ui.Color("#BBDAD0"),
-                    AllowDrop = true,
-                    Content = label,
-                    ToolTip = "拖放或点击，选择 " + v.Name + " 上的目标文件夹",
-                    Padding = new Thickness(11, 7, 11, 7)
-                };
-                System.Windows.Automation.AutomationProperties.SetName(b, "移动到 " + v.Name);
-                b.DragOver += DragOverTarget;
-                b.DragLeave += DragOff;
-                b.Drop += DropOnDrive;
-                b.Click += (s, e) => MoveTo(v, Selected());
-                Targets.Children.Add(b);
+                    b.ClearValue(BorderBrushProperty);
+                    b.ClearValue(BackgroundProperty);
+                }
+                string caption = v.Name + "  " + (string.IsNullOrEmpty(v.Label) ? "本地磁盘" : v.Label);
+                string free = Info.Bytes(v.Available) + " 可用";
+                double iconSize=compact?17:21;
+                var icon = new ToolGlyph { Symbol = ToolSymbol.Drive, Width = iconSize, Height = iconSize, Foreground = Ui.DriveColor(v.Name) };
+                var name = Ui.Text(width >= 250 ? caption : v.Name, "SectionTitle", "Ink", 13);
+                name.MaxWidth = compact?22:Math.Max(26, width - 156);
+                var detail = Ui.Text(free, "Hint", "Sub", 12);
+                detail.MaxWidth = compact?width-68:91;
+                b.Content = Ui.Row(icon, name.Gap(0, 0, compact?4:8, compact?6:9), detail);
+                b.Help(caption + "  ·  " + free + "\n点击或拖入所选项，选择目标文件夹");
+                System.Windows.Automation.AutomationProperties.SetName(b, "移动到 " + caption);
             }
-            if (drives.Count == 0)
-                Ui.Text("可用“移动到”选择同盘位置。跨盘移动需要另一块在线 NTFS 固定卷。", "Body").AddTo(Targets);
         }
         internal void Go(string path, bool remember = true, int depth = 0) => _ = GoAsync(path,remember,depth);
         internal async Task GoAsync(string path, bool remember = true, int depth = 0, string expectedVolume = null, string expectedKey = null,int direction=0)
@@ -415,6 +468,7 @@ namespace SpaceManager
             Listing.Visibility = Visibility.Hidden;
             try
             {
+                var visibility=host.Privacy;
                 var result = await Task.Run(() =>
                 {
                     if (!Ntfs.SafeParents(normalized, out string why))
@@ -427,6 +481,7 @@ namespace SpaceManager
                     if ((expectedVolume!=null && v.Id!=expectedVolume) || (same && oldId != "" && v.Id != oldId))
                         throw new IOException("原盘已离线，当前盘符指向另一卷。请重新选择磁盘。");
                     var folderKey=Ntfs.Fact(normalized).TagKey;
+                    if(visibility.Path(v.Id,normalized,folderKey))throw new IOException("此位置已在本程序中隐藏。");
                     if (!string.IsNullOrEmpty(expectedKey) && expectedKey!=folderKey) throw new IOException("目录已被替换，请重新选择位置。");
                     var input = new List<FileRow>();
                     var relocated = new List<FileLabel>();
@@ -465,6 +520,7 @@ namespace SpaceManager
                                 catch(Exception ex) when(Discovery.Recoverable(ex)){row.Identity="";}
                             }
                             else row.Identity=Ntfs.TryTag(row.Path);
+                            if(visibility.Path(v.Id,row.Path,row.Identity))continue;
                             if (tags.TryGetValue(row.Identity, out var label))
                             {
                                 row.Tags = label.Tag;
@@ -473,7 +529,7 @@ namespace SpaceManager
                                     relocated.Add(new FileLabel { Entity = row.Identity, Path = row.Path, Tag = label.Tag });
                             }
                         }
-                        input.Add(row);
+                        if(!item.Indirect || !visibility.Path(v.Id,row.Path))input.Add(row);
                     }
                     if(Ntfs.VolumeAt(normalized).Id!=v.Id || Ntfs.Fact(normalized).TagKey!=folderKey) throw new IOException("读取期间目录已变化。");
                     return (v, input, relocated,folderKey);
@@ -575,10 +631,11 @@ namespace SpaceManager
             Listing.Visibility=Visibility.Visible;
             Listing.ItemsSource=list;
             if(previous.Count>0) Listing.Replace(list.Where(previous.Contains).ToArray());
-            ListHeader.Text = "名称   " + list.Count.ToString("N0", Info.Display);
+            SortMarks();
             FileEmpty.Visibility = Ui.Show(list.Count == 0);
             if (list.Count == 0)
-                FileMessage.Text = source.Count == 0 ? "目录中没有可显示的资料" : "没有匹配的文件";
+                FileMark.Subject = source.Count == 0 ? EmptySubject.Folder : EmptySubject.Search;
+            FileMessage.Text = source.Count == 0 ? "目录中没有可显示的资料" : "没有匹配的文件";
             ChangeSelection();
         }
         private void SearchChange(object s, TextChangedEventArgs e)
@@ -586,8 +643,33 @@ namespace SpaceManager
             if (!initialized)
                 return;
             SearchHint.Visibility = Ui.Show(Search.Text.Length == 0);
+            ClearFilter.Visibility=Ui.Show(Search.Text.Length>0);
             searchDelay.Stop();
             searchDelay.Start();
+        }
+        private void ClearFilterClick(object sender,RoutedEventArgs e)
+        {
+            Search.Clear();
+            searchDelay.Stop();
+            FilterFiles();
+            Search.Focus();
+        }
+        private void SortMarks()
+        {
+            int index = Order.SelectedIndex;
+            void Set(Button button, ToolGlyph mark, string name, int up, int down)
+            {
+                bool active = index == up || index == down;
+                mark.Visibility = Ui.Show(active);
+                mark.Symbol = ToolSymbol.Down;
+                mark.RenderTransformOrigin = new Point(.5, .5);
+                mark.RenderTransform = index == up ? new RotateTransform(180) : Transform.Identity;
+                System.Windows.Automation.AutomationProperties.SetName(button,
+                    name + (active ? (index == up ? "，升序" : "，降序") : ""));
+            }
+            Set(SortByName, NameSort, ListHeader.Text, 3, 4);
+            Set(SortByTime, DateSort, "修改时间", 6, 2);
+            Set(SortBySize, SizeSort, SizeColumn.Text, 5, 1);
         }
         private void OrderChanged(object s, SelectionChangedEventArgs e) => FilterFiles();
         private void Selection(object sender, SelectionChangedEventArgs e) => ChangeSelection();
@@ -618,13 +700,16 @@ namespace SpaceManager
             if (!initialized)
                 return;
             var list = Selected();
-            NewFolderButton.IsEnabled=PasteHere.IsEnabled=!reading&&!unavailable&&!string.IsNullOrEmpty(current)&&host.Data.Drive(currentId)?.CanChange==true;
             Locate.IsEnabled = TagItem.IsEnabled = AskFile.IsEnabled = list.Count == 1 && !reading && !unavailable;
             HeaderSelection.IsEnabled = Listing.Items.Count>0 && !reading;
             HeaderSelection.IsChecked = list.Count==0 ? false : list.Count==Listing.Items.Count ? true : (bool?)null;
             MoveSelected.IsEnabled = TrashSelected.IsEnabled = list.Count > 0 && !reading && !unavailable;
-            SelectedNote.Text = list.Count == 0 ? Listing.Items.Count.ToString("N0", Info.Display) + " 项   ·   Ctrl 或 Shift 多选   ·   双击进入目录" : $"已选 {list.Count:N0} 项   ·   " +
-                (list.Any(x => x.Folder) ? "预览时核算目录大小" : Info.Bytes(list.Sum(x => x.Length)));
+            // 选择时保持列表高度稳定，避免框选过程中目标行跳动。
+            SelectionActions.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Hidden;
+            Locate.Visibility = TagItem.Visibility = AskFile.Visibility = Ui.Show(list.Count == 1);
+            SelectedNote.Text = list.Count == 0 ? Listing.Items.Count.ToString("N0", Info.Display) + " 项" : $"已选 {list.Count:N0} 项  ·  " +
+                (list.Any(x => x.Folder) ? "含文件夹" : Info.Bytes(list.Sum(x => x.Length)));
+            SelectedNote.Help(SelectedNote.Text + (list.Any(x => x.Folder) ? "\n预览时核算目录大小" : "\nCtrl 或 Shift 多选，双击进入目录"));
         }
         private void Previous(object s, RoutedEventArgs e)=>BackOne();
         internal bool BackOne()
@@ -652,7 +737,6 @@ namespace SpaceManager
                 e.Handled = true;
             }
         }
-        private void NavigateTyped(object s, RoutedEventArgs e) => Go(Address.Text);
         private void Refresh(object s, RoutedEventArgs e)
         {
             _ = RefreshHere(true);
@@ -820,7 +904,9 @@ namespace SpaceManager
         }
         private void ShowTags(object sender, RoutedEventArgs e)
         {
-            var all = host.Db.TaggedFiles();
+            var all = host.Db.TaggedFiles().Where(x=>!host.Privacy.Active || !host.Data.Volumes.Any(v=>
+                !string.IsNullOrEmpty(v.Root) && x.Path.StartsWith(v.Root,StringComparison.OrdinalIgnoreCase) &&
+                host.Privacy.Path(v.Id,x.Path,x.Entity))).ToList();
             var panel = new StackPanel();
             Ui.Text("按名称、原位置或标签查找本机文件。只展示你主动标记过的项目。", "Body").AddTo(panel);
             var search = Ui.Edit("", "查找文件或标签").Gap(10, 12).AddTo(panel);
@@ -965,7 +1051,7 @@ namespace SpaceManager
                 Mouse.Capture(null);
                 foreach (Button b in Targets.Children.OfType<Button>())
                     b.BorderBrush = Ui.Color("Accent");
-                BinDrop.BorderBrush = Ui.Color("Red");
+                TrashSelected.BorderBrush = Ui.Color("Red");
                 var data = new DataObject();
                 data.SetData("WSM.PrivateSelection", true);
                 DragDrop.DoDragDrop(s as DependencyObject ?? Listing, data, DragDropEffects.Move);
@@ -977,7 +1063,8 @@ namespace SpaceManager
                 FloatingSelection.Children.Clear();
                 dragging = null;
                 draggingNow = false;
-                BinDrop.BorderBrush = Ui.Color("#EACBC3");
+                TrashSelected.ClearValue(BorderBrushProperty);
+                TrashSelected.ClearValue(BackgroundProperty);
                 DropBar();
             }
         }
@@ -987,12 +1074,12 @@ namespace SpaceManager
             e.Effects = ok ? DragDropEffects.Move : DragDropEffects.None;
             e.Handled = true;
             if (ok && sender is Button b)
-                b.Background = Ui.Color(b == BinDrop ? "#F9DDD7" : "#CFECDF");
+                b.SetResourceReference(BackgroundProperty, b == TrashSelected ? "DangerWash" : "Mint");
         }
         private void DragOff(object sender, DragEventArgs e)
         {
             if (sender is Button b)
-                b.Background = Ui.Color(b == BinDrop ? "#FFF7F4" : "#F4FBF8");
+                b.ClearValue(BackgroundProperty);
         }
         private void DropInBin(object s, DragEventArgs e)
         {

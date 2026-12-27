@@ -75,8 +75,10 @@ namespace SpaceManager
         private readonly Stopwatch timer = new Stopwatch();
         private readonly MatrixTransform[] transforms;
         private bool pending, playing;
-        internal bool Overview,Dense,Automatic;
+        internal bool Overview,Dense,Automatic,FitAll,Comparison;
         internal double Gap=7;
+        internal TileSpot[] BandSpots;
+        private OverviewLayout categories;
         internal DropSequence Motion { get; private set; }
         internal TileSpot[] Spots { get; private set; } = Array.Empty<TileSpot>();
         internal bool Playing => playing;
@@ -110,7 +112,11 @@ namespace SpaceManager
         protected override Size ArrangeOverride(Size size)
         {
             if (size.Width<1 || size.Height<1 || items.Count==0) return size;
-            var result=OrderedLayout.Arrange(items,size.Width,size.Height,Overview,Gap,Dense,Automatic);
+            var result=BandSpots??(Comparison && items.Count<=OverviewLayout.Limit
+                ? (categories??=new OverviewLayout()).Arrange(items,size.Width,size.Height,Gap)
+                : FitAll ? OneScreenLayout.Arrange(items,size.Width,size.Height,ExpandedMap.InnerWidth(size.Width))
+                : OrderedLayout.Arrange(items,size.Width,size.Height,Overview,Gap,Dense,Automatic,
+                    Overview ? categories??=new OverviewLayout() : null));
             bool changed = Spots.Length != result.Length || result.Where((t,i) => t.Slot != Spots[i].Slot).Any();
             if (changed && playing) Stop();
             Spots = result;

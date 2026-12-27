@@ -1,6 +1,7 @@
 using System;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
@@ -28,7 +29,7 @@ namespace SpaceManager
             var policy=new FilePolicy(Host.Data,Host.Db.DirectoryPath);
             var result=await Host.Run("核对方块内容",(ct,p)=>Host.Index.InspectMove(source,pick,policy,ct),delayMs:350);
             if(result==null || !StillOpen(ticket) || Host.Shade.IsVisible)return;
-            if(result.Choose){await ChoosePart(result,targetId,0,ticket);return;}
+            if(result.Choose){await ChoosePart(result,targetId,ticket);return;}
             try
             {
                 var disk=Host.Data.Drive(targetId);
@@ -45,30 +46,47 @@ namespace SpaceManager
             catch(Exception ex) when(Discovery.Recoverable(ex)){Host.Toast(Info.ShortError(ex),true);}
         }
 
-        private async Task ChoosePart(IndexedMove parent,string targetId,int page,int ticket)
+        private async Task ChoosePart(IndexedMove parent,string targetId,int ticket)
         {
             var source=parent.Pick;
             var from=Host.Data.Drive(source.Volume);
             var target=Host.Data.Drive(targetId);
             if(!source.SameDisk(from)||!CanDrop(source,target)||!StillOpen(ticket))return;
-            var f=source.Frame(page);f.Key=parent.Entity;
+            var f=source.Frame(0);f.Key=parent.Entity;f.Size=64;
+            long revision=from.Revision;
             var panel=new StackPanel();
             Ui.Pair(Ui.Text(Info.Clean(source.Name,50),"SectionTitle","Ink",17),Ui.Badge("移到 "+target.Name)).AddTo(panel);
             Ui.Explanation(parent.Hint+" 选择一项后再核对目标和移动预览。","Body","Sub",13).Gap(6,10).AddTo(panel);
             Ui.PathText(source.Path).Gap(0,8).AddTo(panel);
             var pending=Ui.Text("正在读取…","Hint").AddTo(panel);
-            Host.ShowPanel("选择具体内容",panel,null,560,"pick-move");
+            var footer=Ui.Row(Ui.Btn("取消",Host.HideDrawer,"Quiet"));
+            Host.ShowPanel("选择具体内容",panel,footer,560,"pick-move");
+            bool Current()=>StillOpen(ticket) && Host.PaneContent.Content==panel;
+            bool SameRange(NavFrame frame)=>frame.Key==parent.Entity && frame.Mode=="folder" &&
+                Ntfs.Same(frame.Path,source.Path) && source.SameDisk(Host.Data.Drive(source.Volume)) &&
+                Host.Data.Drive(source.Volume).Revision==revision && CanDrop(source,Host.Data.Drive(targetId));
+            CancellationTokenSource reading=null;
+            panel.Unloaded+=(s,e)=>reading?.Cancel();
             try
             {
-                var data=await Task.Run(()=>Host.Index.BrowsePage(f,from,default));
-                if(!StillOpen(ticket)||Host.PaneContent.Content!=panel)return;
-                if(f.Key!=parent.Entity||!Ntfs.Same(f.Path,source.Path)||f.Mode!="folder")throw new IOException("目录已变化，请刷新后重试。");
-                panel.Children.Remove(pending);
-                if(data.Items.Count==0)Ui.Explanation("当前没有可核实的普通文件或文件夹。").Gap(10).AddTo(panel);
-                foreach(var row in data.Items)
+                using var request=reading=new CancellationTokenSource();
+                var data=await Task.Run(()=>Host.Index.BrowsePage(f,from,request.Token),request.Token);
+                if(!Current() || request.IsCancellationRequested)return;
+                reading=null;
+                if(!SameRange(f))throw new IOException("目录或磁盘状态已变化，请重新选择。");
+                if(data.Total==0){pending.Text="当前没有可核实的普通文件或文件夹。";return;}
+                pending.Text="共 "+data.Total.ToString("N0")+" 项";
+                var list=new ScrollingRows(data.Total,44,0,index=>
                 {
+                    var row=data.At(index);
+                    if(row==null)return (null,null);
                     var child=MapSelection.FromRow(from,row);
-                    var button=Ui.Btn(row.Name,()=>{if(child!=null && StillOpen(ticket))_=BeginMapMove(child,targetId);},"Quiet");
+                    var button=Ui.Btn(row.Name,()=>
+                    {
+                        if(child==null || !Current())return;
+                        if(!SameRange(f)){Host.Toast("磁盘或索引已变化，请重新选择。",true);return;}
+                        _=BeginMapMove(child,targetId);
+                    },"Quiet");
                     button.IsEnabled=child!=null;
                     button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
                     var title=Ui.Text(row.Name,"Body","Ink",13.5);
@@ -78,20 +96,46 @@ namespace SpaceManager
                     button.Content=Ui.Pair(title,hint);
                     button.ToolTip=row.Path;
                     AutomationProperties.SetName(button,"核对 "+row.Name);
-                    button.AddTo(panel);
+                    return (button,button);
+                });
+                int queued=-1;
+                async void Fetch()
+                {
+                    if(!Current())return;
+                    int number=data.Missing(list.Range,f.Size);
+                    if(number>=0)list.Notice("正在读取…");
+                    if(number==queued)return;
+                    reading?.Cancel();queued=number;
+                    if(number<0)return;
+                    using var chunk=reading=new CancellationTokenSource();
+                    try
+                    {
+                        await Task.Delay(45,chunk.Token);
+                        var query=f.Copy();query.Page=number;
+                        if(!SameRange(query))throw new IOException("目录已变化，请刷新后重试。");
+                        var next=await Task.Run(()=>Host.Index.BrowsePage(query,from,chunk.Token),chunk.Token);
+                        if(!Current() || chunk.IsCancellationRequested)return;
+                        if(!SameRange(query))throw new IOException("目录已变化，请刷新后重试。");
+                        data.Include(next,number,f.Size,list.Range);
+                        reading=null;queued=-1;list.UpdateRows();
+                    }
+                    catch(OperationCanceledException)when(chunk.IsCancellationRequested){}
+                    catch(Exception ex)when(Discovery.Recoverable(ex)||ex is Microsoft.Data.Sqlite.SqliteException)
+                    {
+                        if(!Current() || chunk.IsCancellationRequested)return;
+                        pending.Text="读取中断，原件保留。"+Info.ShortError(ex);
+                        list.Notice("点击重新读取",Fetch);
+                    }
+                    finally{if(reading==chunk){reading=null;queued=-1;}}
                 }
-                var foot=Ui.Row(Ui.Btn("取消",Host.HideDrawer,"Quiet"));
-                int pages=(data.Total+f.Size-1)/f.Size;
-                if(pages>1){
-                    Ui.PageButton("上一页",()=>_=ChoosePart(parent,targetId,page-1,ticket),page+1>=pages).Gap(0,0,20).AddTo(foot).IsEnabled=page>0;
-                    Ui.Text((page+1)+" / "+pages,"Hint").Gap(0,0,10,10).AddTo(foot);
-                    Ui.PageButton("下一页",()=>_=ChoosePart(parent,targetId,page+1,ticket)).AddTo(foot).IsEnabled=page+1<pages;
-                }
-                Host.PaneFoot.Child=foot;Host.PaneFoot.Visibility=Visibility.Visible;
+                list.Changed=Fetch;
+                DrawerRows.Attach(Host,list,data.Total,265,110,546).AddTo(panel);
             }
+            catch(OperationCanceledException)when(!Current() || reading?.IsCancellationRequested==true){}
             catch(Exception e)when(Discovery.Recoverable(e)||e is Microsoft.Data.Sqlite.SqliteException){
-                if(Host.PaneContent.Content==panel)pending.Text="无法读取本次范围，原件保留。"+Info.ShortError(e);
+                if(Current())pending.Text="无法读取本次范围，原件保留。"+Info.ShortError(e);
             }
+            finally{reading=null;}
         }
     }
 

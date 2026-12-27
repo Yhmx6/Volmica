@@ -208,14 +208,14 @@ namespace SpaceManager
             Add(forceBox?"退出框选模式":"从任意位置框选",()=>{
                 TogglePick(null,null);
             },"Alt + 拖动");
-            Add("新建文件夹",()=>ChangeName(null),"Ctrl+Shift+N",NewFolderButton.IsEnabled);
-            Add("重命名…",()=>ChangeName(picked[0]),"F2",picked.Count==1);
-            Add("复制所选文件",()=>CopyFiles(picked),"Ctrl+C",picked.Count>0);
-            Add("粘贴为副本…",PasteCopies,"Ctrl+V",PasteHere.IsEnabled);
-            if(!ShowBin.IsVisible)Add("打开回收站",()=>OpenBin(null,null));
-            if(!TaggedFiles.IsVisible)Add("文件标签",()=>ShowTags(null,null));
-            Add("复制所选路径",()=>CopyPaths(picked),"Ctrl+Shift+C",picked.Count>0);
-            Add("查看属性",()=>ShowFileDetails(picked[0]),"Alt+Enter",picked.Count==1);
+            if(picked.Count>0)
+            {
+                menu.Items.Add(new Separator());
+                if(picked.Count==1)Add("重命名…",()=>ChangeName(picked[0]),"F2");
+                Add("复制所选文件",()=>CopyFiles(picked),"Ctrl+C");
+                Add("复制所选路径",()=>CopyPaths(picked),"Ctrl+Shift+C");
+                if(picked.Count==1)Add("查看属性",()=>ShowFileDetails(picked[0]),"Alt+Enter");
+            }
             menu.IsOpen=true;
         }
     }

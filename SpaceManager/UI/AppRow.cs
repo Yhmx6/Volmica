@@ -88,7 +88,7 @@ namespace SpaceManager
         public string Name => App?.Name??entryName;
         public AppPurpose Purpose { get; }
         public string VolumeId { get; }
-        public string Letter => App?.Badge??(TagText??"·").Substring(0,1);
+        public string Letter => App?.Badge ?? SpaceLeaf.Initials(Name);
         public string Subtitle
         {
             get;
@@ -154,7 +154,7 @@ namespace SpaceManager
         {
             get;
         }
-        public Visibility HasBar => Ui.Show(Parts.Count > 0);
+        public Visibility HasBar => Ui.Show(Parts.Count > 1);
         public Brush Tile => Icons.Paint(Name);
         public Brush LetterColor => Icons.Paint(Name, true);
         public Brush AmountColor => Ui.Color(Bytes.HasValue ? "Ink" : "Dim");
@@ -184,7 +184,12 @@ namespace SpaceManager
         internal void Adopt(AppRow next)
         {
             App=next.App;Location=next.Location;
-            if(!ReferenceEquals(catalog,next.catalog))RefreshImage(next.catalog);
+            // next 已经持有新快照中的对象，避免为每一行重复遍历全部软件。
+            if(!ReferenceEquals(catalog,next.catalog))
+            {
+                catalog=next.catalog;
+                if(requested)RefreshImage();
+            }
         }
         internal void RefreshImage(Snapshot latest=null)
         {
@@ -227,12 +232,12 @@ namespace SpaceManager
             SizeHint=TagText+"  ·  "+Size;
             Hint=Name+"  ·  "+TagText+"\n"+Subtitle;
         }
-        public AppRow(Installed a, Snapshot snap, Preference pref, string volume, HistoryItem usage, bool recorded)
+        public AppRow(Installed a, Snapshot snap, Preference pref, string volume, HistoryItem usage, bool recorded, AppPurpose purpose=null)
         {
             catalog=snap;
             App = a;
             VolumeId = volume ?? "";
-            Purpose = AppPurpose.Resolve(a, pref);
+            Purpose = purpose ?? AppPurpose.Resolve(a, pref);
             Tags = pref?.Tags ?? "";
             TagText = Purpose.Name;
             Subtitle = string.Join("  ·  ",new[]{a.Publisher,a.Version}.Where(s=>!string.IsNullOrWhiteSpace(s)));
@@ -252,7 +257,7 @@ namespace SpaceManager
             }).OrderBy(x => x.name, Info.CI).ToList();
             DriveLabel = groups.Count == 0 ? "—" : string.Join("   ", groups.Select(x => x.name + (x.history ? " 离线" : "")));
             DriveSummary = groups.Count == 0 ? "没有可靠位置" : string.Join("  ·  ", groups.Select(x => x.name + " " + Info.Bytes(x.bytes) + (x.history ? "（上次）" : "")));
-            Hint = Name + "  ·  " + Purpose.Name + "\n" + DriveSummary;
+            Hint = Name + "  ·  " + Purpose.Name + (Subtitle.Length == 0 ? "" : "\n" + Subtitle) + "\n" + DriveSummary;
             Parts = new List<DrivePart>();
             double total = groups.Where(x => !x.history && x.bytes > 0).Sum(x => (double)(x.bytes ?? 0));
             if (total > 0)

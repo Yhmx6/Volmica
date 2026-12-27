@@ -24,24 +24,40 @@ namespace SpaceManager
         private readonly StackPanel inspector=new StackPanel();
         private readonly TextBlock subtitle=LibraryUi.Trimmed("",12.5,"Dim");
         private readonly TextBlock progress=LibraryUi.Trimmed("",12.5,"Dim");
-        private readonly TextBlock pageNumber=LibraryUi.Trimmed("",12,"Dim");
+        private readonly ScrollBar scroll=new ScrollBar{Width=14,HorizontalAlignment=HorizontalAlignment.Right,Visibility=Visibility.Collapsed};
         private readonly TextBlock breadcrumb=LibraryUi.Trimmed("",13,"Sub",true);
         private readonly TextBlock badge=LibraryUi.Trimmed("",12.5,"Dim");
         private readonly StackPanel trail=new StackPanel{Orientation=Orientation.Horizontal};
-        private readonly Stack<CatalogEntry> history=new Stack<CatalogEntry>();
+        private readonly Stack<(CatalogEntry item,string folder,double anchor)> history=new Stack<(CatalogEntry,string,double)>();
         private readonly Dictionary<string,CatalogEntry> selected=new Dictionary<string,CatalogEntry>(Info.CI);
         private readonly Dictionary<string,Border> frames=new Dictionary<string,Border>(Info.CI);
         private readonly Dictionary<string,CheckBox> checks=new Dictionary<string,CheckBox>(Info.CI);
-        private readonly Border side;
-        private readonly Button organize,add,excluded,zoom,fit,back,previous,next,resetGroup,refresh;
-        private readonly StackPanel steps,moveCommands;
+        private readonly Border side,foot;
+        private readonly DockPanel diagram=new DockPanel();
+        private readonly ScrollViewer evidence;
+        private readonly Button hide;
+        private readonly UniformGrid actions=new UniformGrid{Columns=1};
+        private readonly Grid navigation;
+        private bool compact;
+        private bool syncing;
+        private readonly Button organize,add,excluded,zoom,fit,back,resetGroup,refresh;
+        private readonly StackPanel moveCommands;
         private readonly MatrixTransform matrix=new MatrixTransform();
         private CancellationTokenSource load;
         private CatalogEntry current;
         private RelationRead state;
         private RelationHit active;
         private string expanded="";
-        private int page;
+        private bool scrolling;
+        private BoardExtent extent;
+        private Tile[] tiles=Array.Empty<Tile>();
+        private readonly Dictionary<int,Branch> branches=new Dictionary<int,Branch>();
+        private Border hub;
+        private double savedAnchor;
+        private string savedFolder="";
+        private double Anchor=>extent.Step>0?ScrollOffset/(Scale*extent.Step):0;
+        internal double ScrollOffset=>scroll.Value;
+        internal double ScrollLimit=>scroll.Maximum;
         private bool stopped;
         private Point? pinned;
         private Vector origin;
@@ -50,84 +66,106 @@ namespace SpaceManager
         internal double Scale=>matrix.Matrix.M11;
         internal RelationRead Result=>state;
         internal Canvas Scene=>scene;
-        internal int Page=>page;
         internal string GroupPath=>expanded;
+        internal void RefreshPaper()
+        {
+            if(host.Wallpaper.Visibility==Visibility.Visible)
+                Background=new VisualBrush(host.Wallpaper){AutoLayoutContent=false,Stretch=Stretch.Fill};
+            else SetResourceReference(BackgroundProperty,"WindowLight");
+        }
         internal RelationBoard(MainWindow owner)
         {
             host=owner;
-            Focusable=true;Background=Ui.Color("Paper");
-            var surface=new Grid{Background=Ui.Color("Paper")};Content=surface;
+            Focusable=true;
+            RefreshPaper();
+            var surface=new Grid();Content=surface;
             surface.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
             surface.RowDefinitions.Add(new RowDefinition());
             surface.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
-            var close=Ui.Icon("\uE72B","退出关联画板",()=>host.CloseBoard());
+            var close=Ui.Icon(ToolSymbol.Previous,"退出关联画板",()=>host.CloseBoard());
             close.Width=36;close.Height=36;
             var title=new StackPanel();
-            Ui.Text("关联画板","SectionTitle","Ink",20).AddTo(title);
-            subtitle.Gap(3).AddTo(title);
+            Ui.Text("关联画板","SectionTitle","Ink",15).AddTo(title);
+            subtitle.Gap(0).AddTo(title);
             var left=new DockPanel();close.Gap(0,0,0,12).AddTo(left);title.AddTo(left);
-            refresh=Ui.Icon("\uE72C","重新核对关联",Refresh);
+            refresh=Ui.Icon(ToolSymbol.Refresh,"重新核对关联",Refresh);
             back=LibraryUi.Compact("上个中心",Back);
-            add=Ui.Btn("添加关联",Manual,"Flat","\uE710");
+            back.Visibility=Visibility.Collapsed;
+            add=Ui.Btn("添加关联",Manual,"Flat",ToolSymbol.Add);
             organize=Ui.Btn("集中整理",Collect,"Primary");
             var commands=Ui.Row(back,refresh.Gap(0,0,3,10),add,organize.Gap(0,0,10));
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(close,true);
+            System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(commands,true);
             var head=Ui.Pair(left,commands);
-            new Border{BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(0,1,0,1),
-                Padding=new Thickness(16,12,21,12),Child=head}.AddTo(surface);
+            new Border{Height=52,Margin=new Thickness(0,0,148,0),
+                Padding=new Thickness(12,5,4,5),Child=head}.AddTo(surface);
             body.ColumnDefinitions.Add(new ColumnDefinition());body.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             Grid.SetRow(body,1);body.AddTo(surface);
-            viewport.Background=Pattern();viewport.AddTo(body);
+            diagram.AddTo(body);
+            viewport.SetResourceReference(Panel.BackgroundProperty,"BoardPattern");
+            AutomationProperties.SetName(viewport,"关联画布");
+            AutomationProperties.SetHelpText(viewport,"滚轮上下浏览关联，拖动空白处平移。Ctrl 配合滚轮或加减号缩放，Ctrl 0 适应窗口。");
             scene.RenderTransform=matrix;
             scene.HorizontalAlignment=HorizontalAlignment.Left;
             scene.VerticalAlignment=VerticalAlignment.Top;
             scene.AddTo(viewport);
-            resetGroup=LibraryUi.Compact("全部位置",()=>{expanded="";page=0;Draw();},"Flat");
+            scroll.AddTo(viewport);
+            AutomationProperties.SetName(scroll,"上下浏览关联");
+            scroll.ValueChanged+=(s,e)=>{if(!scrolling)ScrollBoard(e.NewValue);};
+            resetGroup=Ui.Btn("全部位置",ReturnToGroup,"Quiet",ToolSymbol.Previous);
             resetGroup.AddTo(trail);breadcrumb.Gap(0,0,10).AddTo(trail);
-            trail.HorizontalAlignment=HorizontalAlignment.Left;trail.VerticalAlignment=VerticalAlignment.Top;
-            trail.Gap(12,0,14).AddTo(viewport);
-            previous=Ui.PageButton("上一页关联",()=>{if(page>0){page--;Draw();}});
-            next=Ui.PageButton("下一页关联",()=>{page++;Draw();});
-            steps=Ui.Row(previous,pageNumber.Gap(0,0,6,6),next);
-            var paging=LibraryUi.Bordered(steps,3);
-            paging.HorizontalAlignment=HorizontalAlignment.Center;paging.VerticalAlignment=VerticalAlignment.Bottom;
-            paging.Gap(0,11).AddTo(viewport);paging.Visibility=Visibility.Collapsed;
+            navigation=Ui.Pair(trail,LibraryUi.Trimmed("滚轮浏览   ·   Ctrl + 滚轮缩放",12,"Dim"));
+            navigation.Visibility=Visibility.Collapsed;
+            DockPanel.SetDock(navigation,Dock.Top);
+            navigation.Gap(0,4,12,12).AddTo(diagram);
+            viewport.AddTo(diagram);
             var right=new DockPanel();
-            var hide=Ui.Icon("\uE711","收起关联依据",()=>{side.Visibility=Visibility.Collapsed;});
+            hide=Ui.Icon(ToolSymbol.Close,"收起关联依据",()=>Dismiss());
             var heading=Ui.Pair(Ui.Text("关联依据","SectionTitle","Ink",16),hide);
             DockPanel.SetDock(heading,Dock.Top);heading.Gap(0,9).AddTo(right);
-            LibraryUi.Scroll(inspector).AddTo(right);
+            evidence=LibraryUi.Scroll(inspector);
+            evidence.AddTo(right);
             side=new Border{Width=302,Padding=new Thickness(18,14,16,12),BorderBrush=Ui.Color("Edge"),
-                BorderThickness=new Thickness(1,0,0,0),Child=right,Background=Ui.Color("Paper")};
+                BorderThickness=new Thickness(1),Child=right,Style=Ui.Style("Panel"),Margin=new Thickness(8,0,10,0)};
+            side.Visibility=Visibility.Collapsed;
             Grid.SetColumn(side,1);side.AddTo(body);
             var status=new DockPanel();
-            var smaller=Ui.Icon("\uE738","缩小画板",()=>ZoomAt(.83,Center));
-            var larger=Ui.Icon("\uE710","放大画板",()=>ZoomAt(1.2,Center));
+            var smaller=LibraryUi.Tool(ToolSymbol.Minus,"缩小画板","缩小画板  Ctrl −",()=>ZoomAt(1/1.2,Center));
+            var larger=LibraryUi.Tool(ToolSymbol.Add,"放大画板","放大画板  Ctrl +",()=>ZoomAt(1.2,Center));
             zoom=LibraryUi.Compact("100%",()=>SetZoom(1,Center));
-            fit=LibraryUi.Compact("适应窗口",Fit);
+            zoom.Width=60;zoom.Padding=new Thickness(2,4,2,4);
+            fit=LibraryUi.Tool(ToolSymbol.Fit,"适应窗口","适应窗口  Ctrl 0",Fit);
             var controls=Ui.Row(smaller,zoom,larger,fit.Gap(0,0,5));
             DockPanel.SetDock(controls,Dock.Right);controls.AddTo(status);
             excluded=LibraryUi.Compact("已排除",()=>host.RestoreLinks(state,Reopen),"Link");
-            DockPanel.SetDock(excluded,Dock.Right);excluded.Gap(0,0,0,10).AddTo(status);
-            badge.Foreground=Ui.Color("Accent");badge.Gap(0,0,0,12).AddTo(status);
-            moveCommands=Ui.Row(LibraryUi.Compact("复制到…",()=>host.MoveSelection(selected.Values.ToArray(),WorkType.Copy),"Link"),
-                LibraryUi.Compact("移动到…",()=>host.MoveSelection(selected.Values.ToArray(),WorkType.Move),"Link"));
-            moveCommands.Gap(0,0,0,8).AddTo(status);
+            excluded.Visibility=Visibility.Collapsed;
+            DockPanel.SetDock(excluded,Dock.Right);excluded.Gap(0,0,0,8).AddTo(status);
+            badge.Foreground=Ui.Color("Accent");badge.AddTo(status);
+            var clear=LibraryUi.Tool(ToolSymbol.Close,"清除画板选择","清除全部选择",()=>{selected.Clear();UpdateSelection();});
+            moveCommands=Ui.Row(clear,LibraryUi.Tool(ToolSymbol.Copy,"复制到…","复制到…",()=>host.MoveSelection(selected.Values.ToArray(),WorkType.Copy)),
+                LibraryUi.Tool(ToolSymbol.Move,"移动到…","移动到…",()=>host.MoveSelection(selected.Values.ToArray(),WorkType.Move)));
+            moveCommands.Gap(0,0,3,8).AddTo(status);
             progress.AddTo(status);
-            var foot=new Border{BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(0,1,0,0),
-                Padding=new Thickness(21,8,14,8),Child=status};
+            foot=new Border{BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(0,1,0,0),
+                Padding=new Thickness(16,6,10,6),Child=status};
             Grid.SetRow(foot,2);foot.AddTo(surface);
-            viewport.SizeChanged+=(s,e)=>Fit();
+            viewport.SizeChanged+=(s,e)=>{
+                if(state!=null && viewport.ActualWidth>0 && compact!=(viewport.ActualWidth<810))Draw(null,Anchor);
+                else FitAt(Anchor);
+            };
             SizeChanged+=(s,e)=>{
-                if(ActualWidth<945 && active==null)side.Visibility=Visibility.Collapsed;
-                side.Width=ActualWidth<1000?262:302;
-                if(ActualWidth<830)back.Content="返回";else back.Content="上个中心";
-                if(Ready && BatchSize()!=lastBatch){page=page*lastBatch/BatchSize();Draw();}
+                LayoutInspector();
+                if(Ready && BatchSize()!=lastBatch)Draw(null,Anchor);
             };
             viewport.PreviewMouseWheel+=(s,e)=>{
                 if(e.Delta==0)return;
-                ZoomAt(e.Delta>0?1.16:1/1.16,e.GetPosition(viewport));e.Handled=true;
+                if((Keyboard.Modifiers&ModifierKeys.Control)!=0)ZoomAt(e.Delta>0?1.16:1/1.16,e.GetPosition(viewport));
+                else if(scroll.Maximum>0)ScrollBoard(scroll.Value-e.Delta/120d*scroll.SmallChange);
+                e.Handled=true;
             };
+            PreviewKeyDown+=BoardKey;
             viewport.MouseLeftButtonDown+=(s,e)=>{
+                if(Ui.Parent<ScrollBar>(e.OriginalSource as DependencyObject)!=null)return;
                 if(Ui.Parent<ButtonBase>(e.OriginalSource as DependencyObject)!=null)return;
                 pinned=e.GetPosition(viewport);origin=new Vector(matrix.Matrix.OffsetX,matrix.Matrix.OffsetY);
                 viewport.CaptureMouse();viewport.Cursor=Cursors.SizeAll;e.Handled=true;
@@ -139,32 +177,87 @@ namespace SpaceManager
             };
             viewport.MouseLeftButtonUp+=(s,e)=>{if(viewport.IsMouseCaptured)viewport.ReleaseMouseCapture();};
             viewport.LostMouseCapture+=(s,e)=>{viewport.Cursor=null;pinned=null;};
-            Loaded+=(s,e)=>{Focus();Fit();};
+            Loaded+=(s,e)=>{Focus();FitAt(Anchor);};
         }
-        private static DrawingBrush Pattern()
+        private void LayoutInspector()
         {
-            var surface=new DrawingGroup();
-            using(var g=surface.Open())
-            {
-                g.DrawRectangle(MapPaint.Brush(Desk.Dark?"#11161E":"#F5F8FC"),null,new Rect(0,0,22,22));
-                g.DrawEllipse(MapPaint.Brush(Desk.Dark?"#334053":"#CBD7E7"),null,new Point(11,11),.92,.92);
-            }
-            var brush=new DrawingBrush(surface){TileMode=TileMode.Tile,ViewportUnits=BrushMappingMode.Absolute,Viewport=new Rect(0,0,22,22)};
-            brush.Freeze();return brush;
+            bool single=ActualWidth<1020;
+            bool detail=single && side.Visibility==Visibility.Visible;
+            Grid.SetColumn(side,single?0:1);
+            side.Width=single?double.NaN:302;
+            side.MaxWidth=single?620:302;
+            side.Margin=single?new Thickness(14,2,14,14):new Thickness(8,0,10,0);
+            foot.Visibility=diagram.Visibility=Ui.Show(!detail);
+            actions.Columns=single && actions.Children.Count>1?2:1;
+            if(detail && !side.IsKeyboardFocusWithin)hide.Focus();
+            back.Content=ActualWidth<780?"返回":"上个中心";
+        }
+        internal bool Dismiss()
+        {
+            if(side.Visibility!=Visibility.Visible)return false;
+            var key=active?.Other.Identity??current?.Identity;
+            side.Visibility=Visibility.Collapsed;active=null;
+            LayoutInspector();
+            UpdateSelection();
+            if(key!=null && frames.TryGetValue(key,out var frame) && Ui.FindChild<Button>(frame) is Button source)
+                source.Focus();
+            else Focus();
+            return true;
         }
         private Point Center=>new Point(viewport.ActualWidth/2,viewport.ActualHeight/2);
-        internal void Fit()
+        internal void Fit()=>FitAt(0);
+        private void FitAt(double anchor)
         {
-            if(viewport.ActualWidth<5 || viewport.ActualHeight<5 || double.IsNaN(scene.Width) || scene.Width<1)return;
-            double scale=Math.Min(1.2,Math.Min((viewport.ActualWidth-18)/scene.Width,(viewport.ActualHeight-18)/scene.Height));
+            if(viewport.ActualWidth<24 || viewport.ActualHeight<24 || double.IsNaN(scene.Width) || scene.Width<1)return;
+            double visible=scene.Height;
+            if(state!=null && extent.Count>lastBatch)
+                visible=Math.Min(visible,extent.Step*(lastBatch/2-1)+extent.CardHeight+22);
+            double scale=Math.Min(1.2,Math.Min((viewport.ActualWidth-34)/scene.Width,(viewport.ActualHeight-18)/visible));
             scale=Math.Max(.46,scale);
-            SetMatrix(scale,(viewport.ActualWidth-scene.Width*scale)/2,(viewport.ActualHeight-scene.Height*scale)/2);
+            double limit=state==null?0:extent.Max(scale,viewport.ActualHeight);
+            double top=limit>0?9-Math.Min(limit,Math.Max(0,anchor*extent.Step*scale)):(viewport.ActualHeight-scene.Height*scale)/2;
+            SetMatrix(scale,(viewport.ActualWidth-(limit>0?14:0)-scene.Width*scale)/2,top);
+        }
+        internal void ScrollBoard(double position)
+        {
+            if(state==null || scroll.Maximum<=0)return;
+            SetMatrix(Scale,matrix.Matrix.OffsetX,9-Math.Max(0,Math.Min(position,scroll.Maximum)));
+        }
+        private void BoardKey(object sender,KeyEventArgs e)
+        {
+            if(e.Handled || Keyboard.Modifiers!=ModifierKeys.None || diagram.Visibility!=Visibility.Visible ||
+                side.IsKeyboardFocusWithin || scroll.Maximum<=0)return;
+            double target=scroll.Value;
+            switch(e.Key)
+            {
+                case Key.PageDown:target+=scroll.LargeChange;break;
+                case Key.PageUp:target-=scroll.LargeChange;break;
+                case Key.Home:target=0;break;
+                case Key.End:target=scroll.Maximum;break;
+                default:return;
+            }
+            ScrollBoard(target);e.Handled=true;
         }
         private void SetMatrix(double scale,double x,double y)
         {
+            double limit=state==null?0:extent.Max(scale,viewport.ActualHeight);
+            if(limit>0)y=Math.Min(9,Math.Max(9-limit,y));
             matrix.Matrix=new Matrix(scale,0,0,scale,x,y);
+            scrolling=true;
+            try
+            {
+                scroll.Maximum=limit;
+                scroll.ViewportSize=viewport.ActualHeight;
+                scroll.LargeChange=Math.Max(60,viewport.ActualHeight*.84);
+                scroll.SmallChange=Math.Max(34,extent.Step*scale*.8);
+                scroll.Value=Math.Max(0,Math.Min(limit,9-y));
+                scroll.Visibility=Ui.Show(limit>0);
+            }
+            finally{scrolling=false;}
+            if(state!=null)PaintBranches();
             zoom.Content=scale.ToString("P0",Info.Display);
-            zoom.ToolTip="恢复 100%";
+            zoom.Help("恢复 100%");
+            AutomationProperties.SetName(zoom,"缩放 "+zoom.Content+"，恢复 100%");
         }
         internal void Pan(double x,double y)
         {
@@ -183,46 +276,50 @@ namespace SpaceManager
         }
         internal void Shortcut(KeyEventArgs e)
         {
+            if(diagram.Visibility!=Visibility.Visible)return;
             switch(e.Key)
             {
                 case Key.D0:case Key.NumPad0:Fit();break;
                 case Key.OemPlus:case Key.Add:ZoomAt(1.2,Center);break;
-                case Key.OemMinus:case Key.Subtract:ZoomAt(.83,Center);break;
+                case Key.OemMinus:case Key.Subtract:ZoomAt(1/1.2,Center);break;
                 default:return;
             }
             e.Handled=true;
         }
         internal void Start(CatalogEntry entry)
         {
-            history.Clear();current=entry;
+            history.Clear();current=entry;savedAnchor=0;savedFolder="";
             Open();
         }
         internal void Stop(){stopped=true;load?.Cancel();load=null;}
-        internal void Refresh(){if(!stopped)Open(true);}
-        private void Reopen()=>Open();
+        internal void Refresh(){if(!stopped){SavePlace();Open(true);}}
+        private void SavePlace(){savedFolder=expanded;savedAnchor=Anchor;}
+        private void Reopen(){SavePlace();Open();}
         internal void Back()
         {
-            if(expanded!=""){expanded="";page=0;Draw();return;}
+            if(expanded!=""){ReturnToGroup();return;}
             if(history.Count==0){host.CloseBoard();return;}
-            current=history.Pop();Open();
+            (current,savedFolder,savedAnchor)=history.Pop();Open();
         }
         internal void CenterOn(CatalogEntry entry)
         {
             if(stopped || current.Identity==entry.Identity)return;
-            history.Push(current);current=entry;Open();
+            history.Push((current,expanded,Anchor));current=entry;savedFolder="";savedAnchor=0;Open();
         }
         private async void Open(bool force=false)
         {
             load?.Cancel();
             using var work=load=new CancellationTokenSource();
-            state=null;active=null;expanded="";page=0;
+            state=null;active=null;expanded="";hub=null;branches.Clear();tiles=Array.Empty<Tile>();scroll.Visibility=Visibility.Collapsed;
             scene.Children.Clear();inspector.Children.Clear();frames.Clear();checks.Clear();
-            trail.Visibility=Visibility.Collapsed;
-            ((Border)steps.Parent).Visibility=Visibility.Collapsed;
-            back.IsEnabled=history.Count>0;
+            navigation.Visibility=side.Visibility=Visibility.Collapsed;
+            LayoutInspector();
+            back.Visibility=Ui.Show(history.Count>0);
             add.IsEnabled=false;excluded.Visibility=Visibility.Collapsed;
             subtitle.Text="正在核对  "+current.Name;
-            progress.Text="在本机提取结构化引用和来源…";
+            progress.SetResourceReference(TextBlock.ForegroundProperty,"Dim");
+            progress.Help("");
+            progress.Text="正在核对关联…";
             UpdateSelection();
             var source=host.Data;
             try
@@ -236,6 +333,7 @@ namespace SpaceManager
             {
                 if(work!=load || stopped)return;
                 subtitle.Text=current.Name;progress.Text="核对未完成";
+                progress.SetResourceReference(TextBlock.ForegroundProperty,"Red");
                 var note=LibraryUi.Blank("暂时无法核对此位置",Info.ShortError(e),Ui.Btn("重试",Refresh));
                 note.Width=380;
                 scene.Width=420;scene.Height=250;scene.Children.Clear();scene.Children.Add(note);Fit();
@@ -244,16 +342,21 @@ namespace SpaceManager
         }
         internal void Present(RelationRead result)
         {
+            result.Items.RemoveAll(link=>host.Privacy.Hidden(link.Other));
+            result.Hidden.RemoveAll(link=>host.Privacy.Hidden(link.Other));
             state=result;current=result.Center;
-            subtitle.Text=current.Name+"   ·   "+state.Items.Count+" 项关联   ·   "+state.CrossDisk+" 项跨盘";
-            subtitle.ToolTip=current.Path;
+            subtitle.Text=state.Items.Count+" 项关联"+(state.CrossDisk>0?"   ·   "+state.CrossDisk+" 项跨盘":"");
+            subtitle.Help(current.Path+"\n本次匹配 "+state.Sources+" 份记录，跳过 "+state.Skipped+" 份。");
             add.IsEnabled=!current.Offline;
             excluded.Content="已排除 "+result.Hidden.Count;
             excluded.Visibility=Ui.Show(result.Hidden.Count>0);
-            if(ActualWidth<945 || ActualWidth==0 && host.ActualWidth<945)side.Visibility=Visibility.Collapsed;
-            Draw();Inspect(null,false);
-            progress.Text=state.Missing>0?state.Missing+" 条引用未定位，点中心查看":state.Limited?"仅显示本次核对到的关联":"滚轮缩放，拖动空白处平移。点卡片查看依据。";
-            progress.ToolTip="本次匹配 "+state.Sources+" 份本机记录，跳过 "+state.Skipped+" 项。没有记录的内容可手动补充。";
+            active=null;side.Visibility=Visibility.Collapsed;LayoutInspector();
+            expanded=savedFolder;
+            Draw(null,savedAnchor);
+            savedFolder="";savedAnchor=0;
+            progress.Text=state.Missing>0?state.Missing+" 条未定位":state.Limited?"部分关联":state.Skipped>0?"跳过 "+state.Skipped+" 份":"";
+            progress.SetResourceReference(TextBlock.ForegroundProperty,"Red");
+            progress.Help(progress.Text==""?"":progress.Text+"，选择中心查看详情");
             UpdateSelection();
         }
         private void Manual()
@@ -275,45 +378,51 @@ namespace SpaceManager
         }
         private void UpdateSelection()
         {
-            organize.Content="集中整理"+(selected.Count==0?"":"  ·  "+selected.Count);
             organize.IsEnabled=selected.Count>0 && Ready;
-            organize.ToolTip="只将你勾选的内容加入合集，原件不移动。";
-            badge.Text="已选 "+selected.Count+" 项";
+            organize.Help("只将勾选的内容加入合集，原件不移动。");
+            int outside=selected.Keys.Count(id=>!OnScreen(id));
+            badge.Text="已选 "+selected.Count+(outside>0?" · 视野外 "+outside:"");
+            badge.Visibility=Ui.Show(selected.Count>0);
+            badge.Help(badge.Text);
             moveCommands.Visibility=Ui.Show(selected.Count>0);moveCommands.IsEnabled=Ready;
+            syncing=true;
             foreach(var pair in checks)
             {
                 pair.Value.IsChecked=selected.ContainsKey(pair.Key);
                 if(frames.TryGetValue(pair.Key,out var frame))
                 {
                     bool emphasized=pair.Key==current.Identity || active?.Other.Identity==pair.Key;
-                    frame.BorderBrush=selected.ContainsKey(pair.Key)?Ui.Color("Green"):
-                        emphasized?Ui.Color("Accent"):Ui.Color(Desk.Dark?"#4E5A70":"#CED9EB");
+                    frame.SetResourceReference(Border.BorderBrushProperty,
+                        selected.ContainsKey(pair.Key)?"Accent":emphasized?"Trim":"Edge");
                 }
             }
+            syncing=false;
         }
-        private void Inspect(RelationHit hit,bool show=true)
+        private void Inspect(RelationHit hit)
         {
             active=hit;
-            if(show)side.Visibility=Visibility.Visible;
+            side.Visibility=Visibility.Visible;
+            evidence.ScrollToTop();actions.Children.Clear();
             var item=hit?.Other??current;
             inspector.Children.Clear();
             var top=new DockPanel();
-            LibraryUi.Symbol(item.Folder?"文件夹":item.Kind,item.Identity,43,item).Gap(0,0,0,10).AddTo(top);
+            LibraryUi.Symbol(item.Folder?"文件夹":item.Kind,item.Identity,38,item,true).Gap(0,0,0,8).AddTo(top);
             var title=new StackPanel().AddTo(top);
             Ui.Explanation(item.Name,"SectionTitle","Ink",15).AddTo(title);
             string disk=FilePath.GetPathRoot(item.Path)?.TrimEnd('\\')??"";
             LibraryUi.Trimmed((item.Folder?"文件夹":item.Type)+"    ·    "+disk+
                 (hit?.Missing==true?"":"    ·    "+Info.Bytes(item.Bytes)),12,"Sub").Gap(4).AddTo(title);
-            top.Gap(4,10).AddTo(inspector);
+            top.Gap(0,8).AddTo(inspector);
             if(hit!=null)
             {
+                bool warning=hit.Uncertain || hit.Missing || item.Offline;
                 var flags=Ui.Row(Ui.Badge(hit.Label,"Accent","Pale"),
-                    Ui.Badge(hit.State,hit.Uncertain || hit.Missing?"Red":"Green","Mint").Gap(0,0,6));
-                flags.Gap(4,9).AddTo(inspector);
+                    Ui.Badge(hit.State,warning?"Red":"Green",warning?"DangerWash":"Mint").Gap(0,0,6));
+                flags.Gap(1,7).AddTo(inspector);
                 Ui.Explanation(hit.Reason,"Body","Sub",13).AddTo(inspector);
                 if(hit.Source!="")
                 {
-                    Ui.Text("依据来源","Hint","Dim",12).Gap(14,3).AddTo(inspector);
+                    Ui.Text("依据来源","Hint","Dim",12).Gap(11,2).AddTo(inspector);
                     Ui.PathText(hit.Source).AddTo(inspector);
                 }
                 if(hit.Checked>0 && hit.Checked<=DateTime.MaxValue.Ticks)
@@ -322,8 +431,8 @@ namespace SpaceManager
             else
             {
                 Ui.Badge("当前中心","Accent","Pale").AddTo(inspector);
-                Ui.Explanation(state.Items.Count==0?"没有足够依据建立连线。你可以手动添加关联。":
-                    "点任意卡片查看关联原因，或将它设为中心继续查找。","Body","Sub",13).Gap(10).AddTo(inspector);
+                Ui.Fact("关联",state.Items.Count+" 项").Gap(14).AddTo(inspector);
+                Ui.Fact("跨盘",state.CrossDisk+" 项").Gap(6).AddTo(inspector);
                 if(state.Note!="")Ui.Explanation(state.Note,"Hint").Gap(9).AddTo(inspector);
                 if(state.Missing>0)Ui.Explanation(state.Missing+" 条引用未找到可靠目标，可能已改名、未扫描或不在本机。","Hint","Red").Gap(9).AddTo(inspector);
                 foreach(var missing in state.Unmatched)
@@ -333,43 +442,40 @@ namespace SpaceManager
                 if(state.Limited || state.Skipped>0)Ui.Explanation("已核对 "+state.Sources+" 份结构化记录。"+
                     (state.Limited?"本轮已到读取上限。":"")+(state.Skipped>0?state.Skipped+" 份无法读取或缺少依据。":""),"Hint").Gap(9).AddTo(inspector);
             }
-            Ui.Text("实际位置","Hint","Dim",12).Gap(16,3).AddTo(inspector);
+            Ui.Text("实际位置","Hint","Dim",12).Gap(11,2).AddTo(inspector);
             Ui.PathText(item.Path).AddTo(inspector);
             if(item.Offline || hit?.Missing==true)
                 Ui.Explanation("仅保留上次位置，暂时不能定位。","Hint","Red").Gap(10).AddTo(inspector);
+            actions.Gap(8,0,-4,-4).AddTo(inspector);
+            void Offer(Button button)=>button.Gap(4,4,4,4).AddTo(actions);
             if(hit!=null)
             {
                 var center=Ui.Btn("设为中心",()=>CenterOn(item),"Primary");
                 center.IsEnabled=!hit.Missing;
-                center.Gap(15,0).AddTo(inspector);
+                Offer(center);
             }
             var locate=Ui.Btn("在文件整理中定位",()=>host.LocateInFolder(item.Path,item.Volume,item.Key));
             locate.IsEnabled=!item.Offline && hit?.Missing!=true;
-            locate.Gap(8).AddTo(inspector);
+            Offer(locate);
             if(hit!=null)
             {
                 if(hit.Manual)
                 {
-                    Ui.Btn("撤销人工记录",()=>host.ConfirmLibrary("撤销人工记录","移除你添加的说明，保留原来仍有依据的自动关联。",
-                        "撤销记录",()=>{host.Db.SetLink(current,item,"reset");Reopen();}),"Quiet").Gap(10).AddTo(inspector);
+                    Offer(Ui.Btn("撤销人工记录",()=>host.ConfirmLibrary("撤销人工记录","移除你添加的说明，保留原来仍有依据的自动关联。",
+                        "撤销记录",()=>{host.Db.SetLink(current,item,"reset");Reopen();}),"Quiet"));
                 }
                 else
                 {
                     var confirm=Ui.Btn("确认或补充依据",()=>host.EditLink(current,item,"confirm","已核实关联",Reopen),"Quiet");
-                    confirm.IsEnabled=!item.Offline && !hit.Missing && !current.Offline;confirm.Gap(10).AddTo(inspector);
-                    Ui.Btn("排除这条关联",()=>host.ConfirmLibrary("排除关联","今后不在这两个对象之间显示此连线。可以从画板下方恢复，文件与合集保持不变。",
+                    confirm.IsEnabled=!item.Offline && !hit.Missing && !current.Offline;Offer(confirm);
+                    Offer(Ui.Btn("排除这条关联",()=>host.ConfirmLibrary("排除关联","今后不在这两个对象之间显示此连线。可以从画板下方恢复，文件与合集保持不变。",
                         "排除关联",()=>{
                             host.Db.SetLink(current,item,"hide");
                             selected.Remove(item.Identity);Reopen();
-                        }),"Quiet").Gap(4).AddTo(inspector);
+                        }),"Quiet"));
                 }
             }
-            else
-            {
-                Ui.Line().Gap(16,10).AddTo(inspector);
-                Ui.Explanation("在卡片上勾选需要的文件或目录，再点“集中整理”加入合集。也可以在下方选择复制或移动，确认前会核对本次清单。","Hint").AddTo(inspector);
-            }
-            UpdateSelection();
+            LayoutInspector();UpdateSelection();
         }
 
         private sealed class Tile
@@ -383,12 +489,18 @@ namespace SpaceManager
         private static string ParentOf(CatalogEntry item)=>FilePath.GetDirectoryName(item.Path)??"";
         private int lastBatch=8;
         private int BatchSize()=>host.ActualHeight<630?4:host.ActualHeight<750?6:8;
-        private void Draw()
+        private void ReturnToGroup()
+        {
+            string folder=expanded;
+            expanded="";Draw(folder);
+        }
+        private void Draw(string returning=null,double anchor=0)
         {
             if(state==null)return;
-            scene.Children.Clear();frames.Clear();checks.Clear();
+            scene.Children.Clear();frames.Clear();checks.Clear();branches.Clear();hub=null;
             var rows=new List<Tile>();
             int batch=lastBatch=BatchSize();
+            if(expanded!="" && !state.Items.Any(r=>Info.CI.Equals(ParentOf(r.Other),expanded)))expanded="";
             if(expanded!="")
             {
                 rows.AddRange(state.Items.Where(r=>Info.CI.Equals(ParentOf(r.Other),expanded)).Select(r=>new Tile{Link=r}));
@@ -403,133 +515,187 @@ namespace SpaceManager
                 }
             }
             else rows.AddRange(state.Items.Select(x=>new Tile{Link=x}));
+            compact=viewport.ActualWidth>0 && viewport.ActualWidth<810;
+            tiles=rows.OrderByDescending(t=>t.Link.Incoming).ToArray();
+            extent=new BoardExtent(tiles.Length,compact);
+            if(!string.IsNullOrEmpty(returning))
+            {
+                int index=Array.FindIndex(tiles,it=>Info.CI.Equals(it.Group?it.Folder:ParentOf(it.Link.Other),returning));
+                if(index>=0)anchor=index/2;
+            }
             trail.Visibility=Ui.Show(expanded!="");
-            breadcrumb.Text=expanded==""?"":FilePath.GetFileName(expanded)+"   ·   "+rows.Count+" 项";
+            breadcrumb.Text=expanded==""?"":FilePath.GetFileName(expanded)+"   ·   "+tiles.Length+" 项";
             breadcrumb.MaxWidth=285;breadcrumb.ToolTip=expanded;
-            int pages=Math.Max(1,(rows.Count+batch-1)/batch);
-            page=Math.Max(0,Math.Min(page,pages-1));
-            previous.IsEnabled=page>0;next.IsEnabled=page<pages-1;previous.Tag=page==pages-1?"lead":"";
-            pageNumber.Text=(page+1)+" / "+pages;
-            ((Border)steps.Parent).Visibility=Ui.Show(pages>1);
-            var visible=rows.Skip(batch*page).Take(batch).OrderByDescending(x=>x.Link.Incoming).ToArray();
-            int split=(visible.Length+1)/2;
-            var west=visible.Take(split).ToArray();
-            var east=visible.Skip(split).ToArray();
-            var columns=Math.Max(west.Length,east.Length);
-            scene.Width=visible.Length==1?590:918;
-            scene.Height=Math.Max(342,columns*142+(pages>1?86:28));
-            double x=visible.Length==1?459:scene.Width/2,y=scene.Height/2;
-            var central=new Rect(x-122,y-65,244,130);
-            var cards=new List<(Tile Tile,Rect Box)>();
-            void Place(Tile[] sideItems,bool left)
+            navigation.Visibility=Ui.Show(tiles.Length>batch || expanded!="");
+            scene.Width=extent.Width;scene.Height=extent.Height;
+            if(tiles.Length==0)
             {
-                double spacing=sideItems.Length<=2?180:143;
-                for(int i=0;i<sideItems.Length;i++)
+                var note=LibraryUi.Trimmed("暂无关联",14,"Sub");
+                note.Width=extent.Inner;note.TextAlignment=TextAlignment.Center;
+                Put(note,(extent.Width-extent.Inner)/2,extent.Height/2+extent.Half+10);
+            }
+            FitAt(anchor);
+            UpdateSelection();
+        }
+        private sealed class Branch
+        {
+            internal FrameworkElement Card;
+            internal System.Windows.Shapes.Path Wire;
+            internal Border Label;
+            internal PathFigure Curve;
+            internal BezierSegment Arc;
+            internal double CenterY=double.NaN;
+        }
+        private bool OnScreen(string key)
+        {
+            if(!frames.TryGetValue(key,out var frame))return false;
+            var box=matrix.TransformBounds(new Rect(Canvas.GetLeft(frame),Canvas.GetTop(frame),frame.Width,frame.Height));
+            return box.IntersectsWith(new Rect(viewport.RenderSize));
+        }
+        private void PaintBranches()
+        {
+            if(viewport.ActualHeight<1 || extent.Width<1)return;
+            var middle=extent.Center(matrix.Matrix.OffsetY,Scale,viewport.ActualHeight);
+            if(hub==null)hub=Card(current,null,middle);
+            else Canvas.SetTop(hub,middle.Top);
+            var (start,end)=extent.Visible(matrix.Matrix.OffsetY,Scale,viewport.ActualHeight);
+            foreach(int i in branches.Keys.Where(index=>index<start || index>=end).ToArray())
+            {
+                var branch=branches[i];
+                scene.Children.Remove(branch.Card);scene.Children.Remove(branch.Wire);scene.Children.Remove(branch.Label);
+                if(!tiles[i].Group)
                 {
-                    var item=sideItems[i];
-                    double cy=y+(i-(sideItems.Length-1)*.5)*spacing;
-                    var box=new Rect(left?8:scene.Width-218,cy-52,210,104);
-                    double ratio=sideItems.Length==1?.5:(i+1d)/(sideItems.Length+1);
-                    var start=new Point(left?central.Left:central.Right,central.Y+central.Height*ratio);
-                    var end=new Point(left?box.Right:box.Left,cy);
-                    Connector(start,end,item,left);
-                    cards.Add((item,box));
+                    string id=tiles[i].Link.Other.Identity;
+                    frames.Remove(id);checks.Remove(id);
                 }
+                branches.Remove(i);
             }
-            Place(west,true);Place(east,false);
-            foreach(var pair in cards)
+            for(int i=start;i<end;i++)
             {
-                if(pair.Tile.Group)GroupCard(pair.Tile,pair.Box);
-                else Card(pair.Tile.Link.Other,pair.Tile.Link,pair.Box);
+                var tile=tiles[i];var box=extent.Box(i);
+                bool left=i%2==0;
+                var edge=new Point(left?box.Right:box.Left,box.Y+box.Height*.5);
+                if(!branches.TryGetValue(i,out var branch))
+                {
+                    branch=Connector(tile,left);
+                    branch.Card=tile.Group?(FrameworkElement)GroupCard(tile,box):Card(tile.Link.Other,tile.Link,box);
+                    branches.Add(i,branch);
+                }
+                if(branch.CenterY==middle.Y)continue;
+                branch.CenterY=middle.Y;
+                double u=(edge.Y-(middle.Y+middle.Height*.5))/extent.Step;
+                double ratio=.5+Math.Atan(u*.57)*.28;
+                var origin=new Point(left?middle.Left:middle.Right,middle.Y+middle.Height*ratio);
+                double span=edge.X-origin.X;
+                branch.Curve.StartPoint=origin;
+                branch.Arc.Point1=new Point(origin.X+span*.37,origin.Y);
+                branch.Arc.Point2=new Point(edge.X-span*.37,edge.Y);
+                branch.Arc.Point3=edge;
+                Canvas.SetLeft(branch.Label,(origin.X+edge.X)/2-49);
+                Canvas.SetTop(branch.Label,(origin.Y+edge.Y)/2-13);
             }
-            Card(current,null,central);
-            if(visible.Length==0)
-            {
-                var note=LibraryUi.Trimmed("未发现可靠关联，可以手动添加",14,"Sub");
-                note.Width=362;note.TextAlignment=TextAlignment.Center;
-                Put(note,x-181,y+83);
-            }
-            Fit();UpdateSelection();
+            UpdateSelection();
         }
         private void Put(UIElement child,double x,double y)
         {
             Canvas.SetLeft(child,x);Canvas.SetTop(child,y);scene.Children.Add(child);
         }
-        private static Brush AccentFor(RelationHit hit)=>hit.Manual?Ui.Color("#148473"):
-            hit.Uncertain || hit.Missing?Ui.Color("#B46D16"):
-            hit.Type is "版本来源" or "创建工具"?Ui.Color("#8860B3"):
-            hit.Type is "代理媒体" or "程序归属" or "项目依赖"?Ui.Color("#078176"):Ui.Color("#406AC1");
-        private void Connector(Point start,Point end,Tile item,bool left)
+        private static Brush AccentFor(RelationHit hit)=>hit.Manual?Ui.Color("#0F6D60"):
+            hit.Uncertain || hit.Missing?Ui.Color("#93510D"):
+            hit.Type is "版本来源" or "创建工具"?Ui.Color("#744B9F"):
+            hit.Type is "代理媒体" or "程序归属" or "项目依赖"?Ui.Color("#086A65"):Ui.Color("#345BA6");
+        private Branch Connector(Tile item,bool left)
         {
-            Brush color=item.Group?Ui.Color("#697792"):AccentFor(item.Link);
-            double span=end.X-start.X;
+            Brush color=item.Group?Ui.Color("#52627E"):AccentFor(item.Link);
             var path=new PathGeometry();
-            var figure=new PathFigure{StartPoint=start,IsClosed=false,IsFilled=false};
-            figure.Segments.Add(new BezierSegment(new Point(start.X+span*.37,start.Y),
-                new Point(end.X-span*.37,end.Y),end,true));
-            path.Figures.Add(figure);path.Freeze();
+            var figure=new PathFigure{IsClosed=false,IsFilled=false};
+            var arc=new BezierSegment{IsStroked=true};
+            figure.Segments.Add(arc);path.Figures.Add(figure);
             var line=new System.Windows.Shapes.Path{Stroke=color,StrokeThickness=1.9,
                 Data=path,IsHitTestVisible=false,Opacity=.88};
             if(item.Group || item.Link.Uncertain || item.Link.Missing)line.StrokeDashArray=new DoubleCollection{4,3};
             Put(line,0,0);
-            var tag=new Border{Background=Ui.Color("Paper"),BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(1),
-                CornerRadius=new CornerRadius(12),Padding=new Thickness(6,4,6,4),Height=27,Width=98,IsHitTestVisible=false};
+            var tag=new Border{Background=Ui.Color("Sheet"),BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(1),
+                Padding=new Thickness(6,4,6,4),Height=27,Width=98,IsHitTestVisible=false};
+            tag.SetResourceReference(Border.CornerRadiusProperty,"ButtonRadius");
             bool arrowLeft=left!=item.Link.Incoming;
             string label=item.Group?"按位置分组":(arrowLeft?"← ":"")+item.Label+(arrowLeft?"":" →");
             var text=LibraryUi.Trimmed(label,11.6,"Sub",true);
             text.Foreground=color;text.TextAlignment=TextAlignment.Center;tag.Child=text;
-            Put(tag,(start.X+end.X)/2-49,(start.Y+end.Y)/2-13);
+            Put(tag,0,0);
+            return new Branch{Wire=line,Label=tag,Curve=figure,Arc=arc};
         }
-        private void GroupCard(Tile item,Rect box)
+        private Button GroupCard(Tile item,Rect box)
         {
             var block=new StackPanel();
             var title=LibraryUi.Trimmed(FilePath.GetFileName(item.Folder).Length>0?FilePath.GetFileName(item.Folder):item.Folder,15,"Ink",true);
             Ui.Pair(title,Ui.Badge(FilePath.GetPathRoot(item.Folder).TrimEnd('\\'),"Accent","Pale")).AddTo(block);
-            Ui.Text(item.Count+" 项   ·   点击展开","Hint","Sub",13).Gap(10).AddTo(block);
-            var button=Ui.Btn("展开 "+item.Folder,()=>{expanded=item.Folder;page=0;Draw();});
+            Ui.Pair(Ui.Text(item.Count+" 项","Hint","Sub",13),Ui.Glyph(ToolSymbol.Next,15,"Dim")).Gap(10).AddTo(block);
+            var button=Ui.Btn("展开 "+item.Folder,()=>{
+                expanded=item.Folder;Draw();resetGroup.Focus();
+            });
+            button.GotKeyboardFocus+=(s,e)=>Reveal(box);
             button.Width=box.Width;button.Height=box.Height;
             button.Content=block;button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             button.ToolTip=item.Folder;
-            Put(button,box.Left,box.Top);
+            Put(button,box.Left,box.Top);return button;
         }
-        private void Card(CatalogEntry item,RelationHit link,Rect box)
+        private void Reveal(Rect box)
+        {
+            var bounds=matrix.TransformBounds(box);
+            double Shift(double min,double max,double limit)
+            {
+                if(max-min>limit-16)return (limit-max-min)/2;
+                return min<8?8-min:max>limit-8?limit-8-max:0;
+            }
+            double dx=Shift(bounds.Left,bounds.Right,viewport.ActualWidth);
+            double dy=Shift(bounds.Top,bounds.Bottom,viewport.ActualHeight);
+            if(dx!=0 || dy!=0)Pan(matrix.Matrix.OffsetX+dx,matrix.Matrix.OffsetY+dy);
+        }
+        private Border Card(CatalogEntry item,RelationHit link,Rect box)
         {
             bool main=link==null;
-            var border=new Border{Width=box.Width,Height=box.Height,CornerRadius=new CornerRadius(14),
-                BorderThickness=new Thickness(main?2:1.35),Background=Ui.Color("Paper"),BorderBrush=Ui.Color("Edge"),
+            var border=new Border{Width=box.Width,Height=box.Height,
+                BorderThickness=new Thickness(main?2:1.35),Background=Ui.Color("Sheet"),BorderBrush=Ui.Color("PanelEdge"),
                 Padding=new Thickness(3),Tag=item};
+            border.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
             var card=new Grid();
             var body=new StackPanel();
             var line=new DockPanel();
-            var kind=LibraryUi.Symbol(item.Folder?"文件夹":item.Kind,item.Key,main?45:37,item);
-            kind.Gap(0,0,0,9).AddTo(line);
+            var kind=LibraryUi.Symbol(item.Folder?"文件夹":item.Kind,item.Key,compact?30:main?42:36,item,true);
+            kind.Gap(0,0,0,compact?3:7).AddTo(line);
             var intro=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
             string disk=Ntfs.Root(item.Path).TrimEnd('\\');
-            string type=main?"当前中心":link.Missing?"待核实":item.Offline?"离线":link.Uncertain?"待核实":
+            string type=item.Offline?"离线":main?"当前中心":link.Missing || link.Uncertain?"待核实":
                 item.Folder?(item.Kind==Kind.Project?"项目":"文件夹"):item.Type;
-            LibraryUi.Trimmed(disk+"    "+type,12,main?"Accent":"Sub",true).AddTo(intro);
+            bool warning=item.Offline || link?.Missing==true || link?.Uncertain==true;
+            LibraryUi.Trimmed(disk+"  "+type,12.5,warning?"Red":main?"Accent":"Sub",true).AddTo(intro);
             LibraryUi.Trimmed(link?.Missing==true?"最后位置":Info.Bytes(item.Bytes,2),12,"Dim").Gap(2).AddTo(intro);
             intro.Gap(0,0,0,15).AddTo(line);
             line.AddTo(body);
-            LibraryUi.Trimmed(item.Name,main?17:14,"Ink",true).Gap(main?12:9).AddTo(body);
+            FileNameView.Heading(item.Name,main?17:15).Gap(compact?6:main?12:9).AddTo(body);
             var select=Ui.Btn("查看依据 "+item.Name,()=>Inspect(link),"Quiet");
             select.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             select.VerticalContentAlignment=VerticalAlignment.Center;
-            select.Padding=new Thickness(10,6,10,6);select.Content=body;select.ToolTip=item.Path+"\n点按查看位置与依据";
+            select.Padding=new Thickness(compact?6:10,5,compact?6:10,5);select.Content=body;
+            select.Help(item.Path+"\n"+(main?"当前中心":link.Label+" · "+link.State)+(item.Offline?" · 离线":"")+
+                (link?.Missing==true?"":" · "+Info.Bytes(item.Bytes,2)));
             select.Tag=item;select.AddTo(card);
             var check=new CheckBox{IsChecked=selected.ContainsKey(item.Identity),HorizontalAlignment=HorizontalAlignment.Right,
                 VerticalAlignment=VerticalAlignment.Top,Tag=item,ToolTip="选中后可加入合集",Width=21,Height=22,Padding=new Thickness(0)};
             check.IsEnabled=link?.Missing!=true;
             AutomationProperties.SetName(check,"选择 "+item.Name);
-            check.Click+=(s,e)=>{
-                if(check.IsChecked==true)selected[item.Identity]=item;
+            check.OnToggle(value=>{
+                if(syncing)return;
+                if(value)selected[item.Identity]=item;
                 else selected.Remove(item.Identity);
                 UpdateSelection();
-            };
+            });
             check.Gap(8,0,0,6).AddTo(card);
+            border.GotKeyboardFocus+=(s,e)=>Reveal(new Rect(Canvas.GetLeft(border),Canvas.GetTop(border),box.Width,box.Height));
             border.Child=card;
             frames[item.Identity]=border;checks[item.Identity]=check;
-            Put(border,box.Left,box.Top);
+            Put(border,box.Left,box.Top);return border;
         }
     }
 }

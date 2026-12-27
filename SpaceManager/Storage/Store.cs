@@ -152,7 +152,7 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
 
         private static Snapshot DecodeSnapshot(string doc)
         {
-            var snap = Info.Read<Snapshot>(doc);
+            var snap = SnapshotJson.Read(doc);
             if (snap == null || snap.Apps == null || snap.Volumes == null || snap.Warnings == null ||
                snap.Apps.Any(a => a == null || string.IsNullOrEmpty(a.Id) || string.IsNullOrEmpty(a.Name) || a.Roots == null ||
                   a.Roots.Any(r => r == null || !Ntfs.IsDrivePath(r.Path) || r.Bytes < 0)) ||
@@ -186,7 +186,8 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         }
         public void SaveSnapshot(Snapshot now, CancellationToken token = default)
         {
-            var json = Info.Json(now);
+            token.ThrowIfCancellationRequested();
+            var json = SnapshotJson.Write(now);
             token.ThrowIfCancellationRequested();
             lock (gate)
             {

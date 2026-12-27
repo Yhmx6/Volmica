@@ -17,12 +17,19 @@ namespace SpaceManager
         }
         internal static string InputStamp(Snapshot source,string id,Dictionary<string,Preference> prefs,long revision)
         {
-            var evidence=source.Apps.SelectMany(a=>a.Roots.Where(r=>r.VolId==id && !r.FromIndex && !r.Historical && !r.RequiresReview)
-                .Select(r=>string.Join("\t",a.Id,a.Name,r.Path,r.Role,r.ConfirmedIdentity,a.SteamId,
-                    AppPurpose.Resolve(a,prefs.TryGetValue(a.Id,out var pref)?pref:null).Name))).OrderBy(x=>x,Info.CI);
-            var known=string.Join("\n",source.Apps.Select(a=>string.Join("|",a.Id,a.Name,a.Exe,a.Publisher,a.PackageFamily,a.Version,a.Offline,a.OnlyManual,
-                AppPurpose.Resolve(a,prefs.TryGetValue(a.Id,out var pref)?pref:null).Name)).OrderBy(x=>x,Info.CI));
-            return LocalClassifier.Edition+"-"+revision+"-"+Info.Id(string.Join("\n",evidence)+"\n"+known);
+            var evidence=new List<string>();
+            var known=new List<string>(source.Apps.Count);
+            foreach(var a in source.Apps)
+            {
+                string purpose=AppPurpose.Resolve(a,prefs.TryGetValue(a.Id,out var pref)?pref:null).Name;
+                known.Add(string.Join("|",a.Id,a.Name,a.Exe,a.Publisher,a.PackageFamily,a.Version,a.Offline,a.OnlyManual,purpose));
+                foreach(var r in a.Roots)
+                    if(r.VolId==id && !r.FromIndex && !r.Historical && !r.RequiresReview)
+                        evidence.Add(string.Join("\t",a.Id,a.Name,r.Path,r.Role,r.ConfirmedIdentity,a.SteamId,purpose));
+            }
+            // 保留旧版稳定排序和分隔符，避免升级后产生无意义的整盘重分类。
+            return LocalClassifier.Edition+"-"+revision+"-"+Info.Id(string.Join("\n",evidence.OrderBy(x=>x,Info.CI))+
+                "\n"+string.Join("\n",known.OrderBy(x=>x,Info.CI)));
         }
         internal bool UpToDate(Snapshot data,Volume disk,Dictionary<string,Preference> prefs)=>
             disk.RulesVersion==InputStamp(data,disk.Id,prefs,store.RuleRevision(disk.Id));
@@ -39,7 +46,7 @@ namespace SpaceManager
                 var root=testRoot??target.Root;
                 if(testRoot!=null && !Ntfs.IsDrivePath(root))throw new IOException("无效测试目录。");
                 CheckStorage(store.DirectoryPath);
-                using var sql=Write();
+                using var sql=ScanWriter(target.Generation==0 && !metadataOnly && allowRebuild);
                 using var interruption=sql.CancelOn(token);
                 long g=Head(sql,vol);
                 if(g==0 || !Ntfs.Same(root,sql.Text("SELECT root FROM scan WHERE g=$0",g)))
@@ -70,14 +77,22 @@ namespace SpaceManager
                     else if(!full && replayed.HasValue && replayed.Value.Id==target.Journal &&
                         replayed.Value.Next>=target.Cursor)cursor=replayed.Value;
                 }
+                tree.Sequential=!metadataOnly && store.Flag("serialScan");
                 if(full)
                 {
-                    tree.Sequential=store.Flag("serialScan");
+                    tree.BatchMetadata=testRoot==null && !tree.Sequential && !target.Removable && target.Supported && Ntfs.Same(tree.Root,target.Root);
                     target.ScanWorkers=tree.Parallelism;
                     DropOld(sql,vol,token);
                     sql.Exec("INSERT INTO scan(vol,root,full) VALUES($0,$1,$2)",vol,root,now);
                     g=sql.Long("SELECT last_insert_rowid()");
                     tree.Populate(sql,g,progress);
+                    if(sql.PendingLookups)
+                    {
+                        progress?.Report(new ProgressInfo{Stage="建立目录和文件标识索引",Detail="正在核对路径，尚未发布"});
+                        token.ThrowIfCancellationRequested();
+                        CheckStorage(store.DirectoryPath);
+                        sql.EnsureLookups();
+                    }
                     progress?.Report(new ProgressInfo{Stage="准备归属分析",Detail="目录读取完毕，正在核对标记与占用"});
                     CheckStorage(store.DirectoryPath);
                 }
@@ -113,9 +128,17 @@ namespace SpaceManager
                         else sql.Exec("INSERT OR REPLACE INTO work VALUES($0,1)",path.Parent);
                     }
                 }
-                var classifier=new LocalClassifier(source,target,root,prefs,decisions,areas);
-                var defs=new Definitions(sql,g,!reclassify);
-                Assign(sql,g,classifier,defs,reclassify,full,token,progress);
+                // 文件监视器常在同一次保存后重复通知。仍需枚举并核对身份，只有已发布的同一版账目完全不变才复用。
+                bool reuse=!reclassify && !rulesOnly && registered==null && stamp==target.RulesVersion &&
+                    target.Whole && !target.Legacy && target.IndexError==null && target.ScanError==null &&
+                    Ntfs.Same(target.IndexRoot,root) && CanReuseTotals(sql,g,target);
+                if(!reuse)
+                {
+                    var classifier=new LocalClassifier(source,target,root,prefs,decisions,areas);
+                    var defs=new Definitions(sql,g,!reclassify);
+                    Assign(sql,g,classifier,defs,reclassify,full,token,progress,
+                        localRefresh:!metadataOnly && !rulesOnly && registered==null && stamp==target.RulesVersion);
+                }
                 token.ThrowIfCancellationRequested();
                 CheckStorage(store.DirectoryPath);
                 target.AdoptSpace(tree.CheckVolume());
@@ -130,7 +153,14 @@ namespace SpaceManager
                 target.Journal=cursor.Id;target.Cursor=cursor.Next;
                 target.Revision=sql.Long("SELECT rev FROM scan WHERE g=$0",g)+1;
                 target.IndexError=null;
-                Account(sql,g,result,target,reclassify);
+                if(reuse)
+                {
+                    VolumeLedger.Verify(target);
+                    foreach(var app in result.Apps)
+                    foreach(var r in app.Roots)
+                        if(r.VolId==vol && !r.Historical && !r.RequiresReview)r.Scanned=target.SweepTime;
+                }
+                else Account(sql,g,result,target,reclassify);
                 if(metadataOnly && target.Measured!=source.Drive(vol).Measured)
                     throw new InvalidDataException("分类调整前后的文件占用不一致，保留上一版结果。");
                 if(target.WholeVolumeKnown && target.Measured>target.Used)
@@ -155,7 +185,7 @@ namespace SpaceManager
                 if(stamp!=InputStamp(source,vol,prefs,store.RuleRevision(vol)))throw new IOException("分类规则已更改，请重试。");
                 result.Whole=result.Volumes.Where(x=>x.Supported).All(x=>x.Generation>0);
                 result.Saved=DateTime.UtcNow.Ticks;result.DiscoveryOnly=false;result.DurationMs=timer.ElapsedMilliseconds;
-                sql.Exec("UPDATE scan SET checked=$1,stamp=$2,rev=$3,doc=$4 WHERE g=$0",g,target.SweepTime,stamp,target.Revision,Info.Json(target));
+                sql.Exec("UPDATE scan SET checked=$1,stamp=$2,rev=$3,doc=$4 WHERE g=$0",g,target.SweepTime,stamp,target.Revision,SnapshotJson.Write(target));
                 sql.Exec("INSERT INTO head(vol,g) VALUES($0,$1) ON CONFLICT(vol) DO UPDATE SET g=excluded.g",vol,g);
                 if(!metadataOnly)
                 {
@@ -169,6 +199,14 @@ namespace SpaceManager
                 store.SaveSnapshot(result);
                 return result;
             }
+        }
+        private static bool CanReuseTotals(IndexSql sql,long g,Volume v)
+        {
+            if(sql.Long("SELECT EXISTS(SELECT 1 FROM work) OR EXISTS(SELECT 1 FROM touched)")!=0)return false;
+            if(v.Generation!=g || !new VolumeLedger(v).Consistent || v.Breakdown.Sum(p=>p.Files)!=v.Files)return false;
+            return sql.Long(@"SELECT coalesce(sum(bytes),0)=$1 AND coalesce(sum(files),0)=$2
+ FROM roll WHERE g=$0 AND n=1",g,v.Measured,v.Files)==1 &&
+                sql.Long("SELECT count(*) FROM entry INDEXED BY skipped WHERE g=$0 AND skip IS NOT NULL",g)==v.Skipped;
         }
         internal void Restore(Snapshot data)
         {

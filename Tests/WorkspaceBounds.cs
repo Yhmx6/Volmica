@@ -1,4 +1,5 @@
 using System;
+using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Interop;
@@ -76,16 +77,37 @@ namespace SpaceManager.Tests
                             {
                                 Visible(control);
                                 var p=control.TranslatePoint(new Point(control.ActualWidth/2,control.ActualHeight/2),w);
-                                Require(Ui.Parent<System.Windows.Controls.Primitives.ButtonBase>(w.InputHitTest(p) as DependencyObject)==control,"底部未命中");
+                                var hit=w.InputHitTest(p) as DependencyObject;
+                                var actual=Ui.Parent<System.Windows.Controls.Primitives.ButtonBase>(hit);
+                                Require(actual==control,$"{w.Current} {control.Name} 中心 {p} 未命中，实际 {hit?.GetType().Name} {actual?.Name}，布局 {control.IsMeasureValid}/{control.IsArrangeValid}");
                                 Require(control.Focusable&&control.IsEnabled);
                             }
                             foreach(var page in new[]{PageId.Home,PageId.Apps,PageId.Stats,PageId.Files})
                             {
                                 w.Navigate(page);Pump(90);
-                                Visible(w.ContentArea);Hit(w.SetNav);
+                                w.ShowNavigation(true);Pump(260);Visible(w.ContentArea);Hit(w.MoreNav);
                             }
-                            ((ISelectionItemProvider)new RadioButtonAutomationPeer(w.SetNav).GetPattern(PatternInterface.SelectionItem)).Select();
+                            w.ShowNavigation(false);Pump(260);Hit(w.MoreNav);
+                            Click(w.MoreNav);Pump();
+                            var entries=w.MoreNav.ContextMenu.Items.OfType<MenuItem>().ToArray();
+                            Require(!entries.Any(item=>Equals(item.Header,"地图背景与玻璃")));
+                            var personal=entries.Single(item=>Equals(item.Header,"个性化"));
+                            personal.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                            if(w.MoreNav.ContextMenu!=null)w.MoreNav.ContextMenu.IsOpen=false;
+                            Pump();Eq(w.Current,PageId.Personalization);
+                            Require(Descendants<RadioButton>(w.ContentArea).Count(b=>b.GroupName=="SkinChoice")==3);
+                            Require(Descendants<RadioButton>(w.ContentArea).Count(b=>b.GroupName=="ModeChoice")==2);
+                            var background=Descendants<Button>(w.ContentArea).Single(b=>
+                                System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("壁纸设置"));
+                            Hit(background);Click(background);Pump();Require(w.PaneTitle.Text=="壁纸设置" && w.Shade.IsVisible);
+                            Require(w.TryBack());Pump();Eq(w.Current,PageId.Personalization);
+                            Hit(w.PageBack);Click(w.PageBack);Pump();Eq(w.Current,PageId.Files);
+                            Click(w.MoreNav);Pump();
+                            var settings=w.MoreNav.ContextMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,"设置"));
+                            settings.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                            if(w.MoreNav.ContextMenu!=null)w.MoreNav.ContextMenu.IsOpen=false;
                             Pump();Eq(w.Current,PageId.Settings);
+                            Require(!Descendants<RadioButton>(w.ContentArea).Any(b=>b.GroupName is "SkinChoice" or "ModeChoice"));
                             foreach(var key in new[]{"details","sheet:confirm"})
                             {
                                 bool invoked=false;

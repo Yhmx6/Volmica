@@ -94,6 +94,28 @@ namespace SpaceManager.Tests
                     q.Add("*",RefreshOrigin.FullScan);
                     var combined=q.Take(); Require(combined.Operation && combined.Full && combined.Manual);
                 });
+                Case("A03e • 确认范围按卷标识及根路径锁定，不合并后台请求或新接入磁盘", () =>
+                {
+                    var q=new RefreshCoordinator();
+                    var roots=new Dictionary<string,string>{{"a",@"A:\"},{"b",@"B:\"}};
+                    q.AddConfirmed(roots);
+                    q.AddConfirmed(new Dictionary<string,string>{{"B",@"b:\"},{"a",@"a:\"}});
+                    Eq(q.Count,1);
+                    roots["x"]=@"X:\";
+                    q.Add("b",RefreshOrigin.Watcher,new[]{root});
+                    q.Add("*",RefreshOrigin.FullScan);
+                    Eq(q.Count,2);
+                    var request=q.Take();
+                    Volume Drive(string key,string path)=>new Volume{Id=key,Root=path,Format="NTFS",Online=true};
+                    var b=Drive("b",@"B:\");
+                    Require(request.Full && request.Manual && request.ConfirmedRoots.Count==2);
+                    Require(request.Covers(Drive("A",@"a:\")) && request.Covers(b));
+                    Require(!request.Covers(Drive("x",@"X:\")) && !request.Covers(Drive("x",@"A:\")));
+                    Require(!request.Covers(Drive("b",@"Z:\")));
+                    b.Online=false;Require(!request.Covers(b));
+                    b.Online=true;b.Format="FAT32";Require(!request.Covers(b));
+                    var other=q.Take();Require(other.ConfirmedRoots==null && other.Paths.Contains(root));
+                });
                 Case("A03b • 内存和已存范围去重，浅层父目录不吞掉子目录", () =>
                 {
                     var sub=MakeFolder(quiet,"子层");

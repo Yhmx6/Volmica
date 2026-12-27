@@ -4,7 +4,6 @@ using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
-using System.Collections.Generic;
 
 namespace SpaceManager
 {
@@ -14,108 +13,97 @@ namespace SpaceManager
         private string objectScope="";
         private bool byLocation,waitingForPage;
         private long objectCount;
+        internal bool LoadingObjects=>objectRead!=null;
+        internal int ObjectOffset=>Map.Expanded?.TopIndex??scrollAnchor;
         private void ToggleLocations(object sender,RoutedEventArgs args)
         {
-            byLocation=!byLocation;expandedAnchor=objectOffset=pivot=0;anchorKey="";Render(false);
-        }
-        private int objectOffset,objectLimit,displayedOffset=-1;
-        internal bool LoadingObjects=>objectRead!=null;
-        internal int ObjectOffset=>objectOffset;
-        private void PriorObjects(object sender,RoutedEventArgs e)=>StepObjects(-1);
-        private void FollowingObjects(object sender,RoutedEventArgs e)=>StepObjects(1);
-        private void StepObjects(int direction)
-        {
-            if(waitingForPage || direction>0 && !NextObjects.IsEnabled || direction<0 && !PrevObjects.IsEnabled)return;
-            objectOffset=pivot=Math.Max(0,objectOffset+direction*objectLimit);anchorKey="";
+            byLocation=!byLocation;
+            scrollAnchor=0;
             Render(false);
         }
         private void StopObjectPage()
         {
             waitingForPage=false;
             if(objectRead!=null){objectRead.Cancel();objectRead=null;}
-            if(Level==""){expanded=false;objectScope="";objectOffset=pivot=0;anchorKey="";}
-        }
-        private void Stepper(bool more,bool ready)
-        {
-            waitingForPage=!ready;
-            bool pages=more || objectOffset>0 || (!ready && PageSteps.IsVisible);
-            OverviewLinks.Visibility=Visibility.Collapsed;
-            DensityTools.Visibility=Ui.Show(objectCount>0);
-            PageSteps.Visibility=Ui.Show(!expanded && pages);
-            PrevObjects.IsEnabled=!expanded && ready && objectOffset>0;
-            NextObjects.IsEnabled=!expanded && ready && more;
-            UpdateDensityUi();UpdatePagerCaption();
+            if(Level==""){fitAll=false;objectScope="";scrollAnchor=0;objectCount=0;}
         }
         private async void ShowObjects(DriveData data,bool motion)
         {
             StopObjectPage();
             tail=false;
             var snapshot=Host.Data;
+            var privacy=Host.Privacy;
             string scope=Selected,category=Level;
-            string frame=scope+"|"+category;
+            var disks=IsCombined?DriveData.Online(snapshot):new[]{Drive};
+            bool indexed=Host.Index.Exists && disks.All(v=>v!=null && v.IndexError==null && (v.Generation>0 ||
+                !v.Breakdown.Any(b=>b.Kind==category && b.Bytes>0)));
+            bool files=indexed && Kind.ByFile(category);
+            if(Map.Group?.Name!=category || Map.Data?.Disk.Id!=scope)
+            {
+                if(Map.Group?.Name!=category)fitAll=false;
+                byLocation=false;
+            }
+            bool direct=files && !byLocation;
+            string frame=scope+"|"+category+"|"+direct;
             bool same=frame==objectScope && Map.Group?.Name==category && Map.Data?.Disk.Id==scope;
-            if(expanded && Map.Expanded!=null && same)expandedAnchor=Map.Expanded.TopIndex;
-            if(frame!=objectScope){expanded=false;objectOffset=pivot=0;anchorKey="";objectScope=frame;byLocation=false;}
-            int priorLimit=objectLimit;
-            int priorStart=displayedOffset;
-            objectLimit=PageLimit(data.Group(category));
-            objectOffset=expanded?0:pivot/objectLimit*objectLimit;
+            if(!same)scrollAnchor=0;
+            else if(Map.Expanded!=null)
+            {
+                // 首行可能只剩一条边。保留行内进度，切回滚动或缩放窗口时回到原来的阅读位置。
+                scrollAnchor=Map.Expanded.TopIndex;
+                rowFraction=Map.Expanded.TopFraction;
+            }
+            objectScope=frame;
             bool hadFocus=Map.IsKeyboardFocusWithin;
-            Map.Automatic=!expanded && density==0;
-            Map.ExpandedLayout=expanded;
             var group=data.Group(category);
             if(group==null)
             {
                 group=SpaceNode.Group("section:"+category,category,Array.Empty<SpaceLeaf>());
                 data.Groups.Add(group);
             }
-            bool effects=motion && !Host.IsTest && !Host.Db.Flag("disableMotion") && SystemParameters.ClientAreaAnimation;
-            void Display(SpaceLeaf[] rows,string note,bool more,bool ready)
+            var viewport=FirstViewport();
+            int readable=ReadableLimit(group,viewport);
+            Map.Automatic=true;
+            Map.ExpandedLayout=fitAll;
+            Map.FitAll=fitAll;
+            bool effects=motion && !fitAll && !GlassArt.Active && !Host.IsTest && !Host.Db.Flag("disableMotion") && SystemParameters.ClientAreaAnimation;
+            void Ready(bool ready=true)
+            {
+                waitingForPage=!ready;
+                UpdateDensityUi();UpdateTrail();
+                Focusable=true;
+                if(Diffused.Opacity!=1)UpdateGlass();
+            }
+            void Display(SpaceLeaf[] rows,string note="",bool ready=true)
             {
                 bool patch=ready && same && !motion && rows.Length>0 && Map.PageObjects?.Length==rows.Length &&
                     Map.Layer!=null && Map.Tiles.Count==rows.Length && Map.PageObjects.Select(RowKey).SequenceEqual(rows.Select(RowKey),Info.CI);
-                displayedOffset=ready?objectOffset:-1;
                 Map.ShowPage(data,category,rows,note,effects && ready,patch);
-                Stepper(more,ready);UpdateTrail();
-                Focusable=true;
-                if(Diffused.Opacity!=1)UpdateGlass();
-                if(ready && rows.Length>0 && !expanded)
-                {
-                    int target=anchorKey.Length==0?-1:Array.FindIndex(rows,x=>Info.CI.Equals(anchorKey,RowKey(x)));
-                    if(target<0)target=Math.Max(0,Math.Min(rows.Length-1,pivot-objectOffset));
-                    pivot=objectOffset+target;anchorKey=RowKey(rows[target]);
-                    if(hadFocus && !patch && !Host.Shade.IsVisible)
-                    {
-                        var next=Map.Tiles[target];
-                        Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
-                            if(next.IsLoaded && !Host.Shade.IsVisible && !Searching &&
-                                (System.Windows.Input.Keyboard.FocusedElement==null || Map.IsKeyboardFocusWithin))next.Focus();
-                        }));
-                    }
-                }
+                Ready(ready);
+                if(!ready || rows.Length==0 || !hadFocus || patch || Host.Shade.IsVisible)return;
+                var next=Map.Tiles[Math.Min(rows.Length-1,scrollAnchor)];
+                Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
+                    if(next.IsLoaded && !Host.Shade.IsVisible && !Searching &&
+                        (System.Windows.Input.Keyboard.FocusedElement==null || Map.IsKeyboardFocusWithin))next.Focus();
+                }));
             }
-            var disks=IsCombined?DriveData.Online(snapshot):new[]{Drive};
             long previousCount=objectCount;
             objectCount=group.Items.Length;
-            Map.ToolTip=null;LocationsMode.Visibility=Visibility.Collapsed;
+            Map.ToolTip=null;
+            LocationsMode.Visibility=Ui.Show(files && group.Items.Length>0);
+            LocationsMode.Content=byLocation?"按文件查看":"按位置查看";
             if(group.Items.Length==0)
             {
-                objectOffset=pivot=0;anchorKey="";
-                Display(Array.Empty<SpaceLeaf>(),!data.Classified?"当前范围尚未扫描，可按 F5 核对":
-                    "这里没有已计量的"+Kind.Display(category)+"，可以切换磁盘或返回概览。",false,true);
+                scrollAnchor=0;
+                Display(Array.Empty<SpaceLeaf>(),privacy.Active && group.Bytes>0?"当前没有可显示的项目。":!data.Classified?"当前范围尚未扫描，可按 F5 核对":
+                    "这里没有已计量的"+Kind.Display(category)+"，可以切换磁盘或返回概览。");
                 return;
             }
-            bool indexed=Host.Index.Exists && disks.All(v=>v!=null && v.IndexError==null && (v.Generation>0 ||
-                !v.Breakdown.Any(b=>b.Kind==category && b.Bytes>0)));
-            bool files=indexed && Kind.ByFile(category);
-            LocationsMode.Visibility=Ui.Show(files);
-            LocationsMode.Content=byLocation?"按文件查看":"按位置查看";
-            bool direct=files && !byLocation;
             if(!direct)
             {
-                if(expanded && group.Items.Length>objectLimit)
+                if(!fitAll && group.Items.Length>readable)
                 {
-                    Map.Expand(data,category,objectCount,expandedAnchor,async (from,size,ct)=>{
+                    Map.Expand(data,category,objectCount,scrollAnchor,async (from,size,ct)=>{
                         var list=group.Items.Skip(from).Take(size).ToArray();
                         if(indexed && category==Kind.Project)
                         {
@@ -125,26 +113,21 @@ namespace SpaceManager
                             list=copies;
                         }
                         return list;
-                    });
-                    Stepper(false,true);UpdateTrail();return;
+                    },group.Items,rowFraction,viewport);
+                    Ready();return;
                 }
-                if(!expanded && same && anchorKey.Length>0)
-                {
-                    int pos=Array.FindIndex(group.Items,x=>Info.CI.Equals(anchorKey,RowKey(x)));
-                    if(pos>=0){pivot=pos;objectOffset=pos/objectLimit*objectLimit;}
-                }
-                objectOffset=Math.Min(objectOffset,(group.Items.Length-1)/objectLimit*objectLimit);
-                var rows=group.Items.Skip(objectOffset).Take(objectLimit).ToArray();
-                Display(rows,"",objectOffset+rows.Length<group.Items.Length,true);
+                var rows=OneScreenLayout.Summary(group.Items,objectCount,group.Bytes,category,OneScreenLayout.KnownLimit);
+                Display(rows);
                 if(!indexed || category!=Kind.Project)return;
-                // 先绘制名称，封面查询在独立连接完成，之后只更新仍在这一页的方块。
+                // 先显示名称，封面只更新仍在本次视图内的方块。合计块不指向任何文件。
                 using var source=objectRead=new CancellationTokenSource();
-                var originals=rows.Select(x=>new SpaceLeaf{Category=x.Category,Id=x.Id,Origin=x.Origin,Source=x.Source}).ToArray();
+                var originals=rows.TakeWhile(x=>x.Source is not OneScreenLayout.Overflow)
+                    .Select(x=>new SpaceLeaf{Category=x.Category,Id=x.Id,Origin=x.Origin,Source=x.Source}).ToArray();
                 try
                 {
                     await Task.Run(()=>Host.Index.LoadPosters(originals,snapshot,scope,source.Token));
                     if(source!=objectRead || scope!=Selected || category!=Level || Analysis!=null || Comparing)return;
-                    for(int i=0;i<rows.Length;i++)
+                    for(int i=0;i<originals.Length;i++)
                     {
                         rows[i].Source=originals[i].Source;
                         var tile=Map.Tiles.FirstOrDefault(t=>t.Node.Leaf==rows[i]);
@@ -157,26 +140,21 @@ namespace SpaceManager
                 return;
             }
             using var request=objectRead=new CancellationTokenSource();
-            int start=objectOffset,limit=objectLimit;
-            // 后台重查同一页时保留可见方块。换页、切盘和按位置/文件切换时才显示等待状态。
-            if(same && priorStart==start && priorLimit==limit && Map.PageObjects?.Length>0 &&
-                Map.PageObjects.All(x=>(x.Source as StoragePart)?.Entry!=null))
+            // 同范围刷新或切换视图时保留旧内容到新数据就绪。查询分批仅是存储层限制。
+            if(same && Map.Tiles.Count>0)
             {
                 objectCount=previousCount;
-                Stepper(objectOffset+Map.PageObjects.Length<objectCount,false);
+                waitingForPage=true;UpdateDensityUi();
             }
-            else Display(Array.Empty<SpaceLeaf>(),"正在读取"+Kind.Display(category)+"…",group.Items.Length>limit,false);
+            else Display(Array.Empty<SpaceLeaf>(),"正在读取"+Kind.Display(category)+"…",false);
             try
             {
-                var page=await Task.Run(()=>Host.Index.CategoryFiles(disks,category,start,limit,request.Token));
+                int limit=fitAll?OneScreenLayout.FileLimit:readable;
+                var page=await Task.Run(()=>Host.Index.CategoryFiles(disks,category,0,limit,request.Token,privacy));
                 if(objectRead!=request || Selected!=scope || category!=Level || Analysis!=null || Comparing)return;
-                objectRead=null;
-                if(page.Rows.Count==0 && start>0)
-                {
-                    pivot=page.TotalFiles<=start?(int)Math.Max(0,page.TotalFiles-1):0;anchorKey="";
-                    objectOffset=pivot/limit*limit;Render(false);return;
-                }
-                objectCount=page.TotalFiles;
+                long count=objectCount=page.TotalFiles;
+                if(page.TotalBytes!=group.Bytes || count<page.Rows.Count || page.HasMore!=(count>page.Rows.Count))
+                    throw new InvalidOperationException("索引已变化");
                 SpaceLeaf[] ConvertPage(CatalogPage batch)
                 {
                     var entries=batch.Rows.Select(entry=>new SpaceLeaf{Id="entity:"+entry.Identity,Name=entry.Name,
@@ -186,25 +164,27 @@ namespace SpaceManager
                         foreach(var item in duplicates)item.Name+="  ·  "+item.OriginLabel;
                     return entries;
                 }
-                if(expanded && page.HasMore)
+                if(!fitAll && page.HasMore)
                 {
-                    Map.Expand(data,category,objectCount,expandedAnchor,async (from,size,ct)=>{
-                        var batch=await Task.Run(()=>Host.Index.CategoryFiles(disks,category,from,size,ct),ct);
+                    Map.Expand(data,category,count,scrollAnchor,async (from,size,ct)=>{
+                        if(from+size<=page.Rows.Count)return ConvertPage(page).Skip(from).Take(size).ToArray();
+                        var batch=await Task.Run(()=>Host.Index.CategoryFiles(disks,category,from,size,ct,privacy),ct);
                         ct.ThrowIfCancellationRequested();
-                        if(batch.TotalFiles!=objectCount || batch.TotalBytes!=group.Bytes)
+                        if(batch.TotalFiles!=count || batch.TotalBytes!=group.Bytes)
                             throw new InvalidOperationException("索引已变化");
                         return ConvertPage(batch);
-                    });
-                    Stepper(false,true);UpdateTrail();return;
+                    },fraction:rowFraction);
+                    Ready();return;
                 }
-                Display(ConvertPage(page),"没有占用磁盘空间的文件。",page.HasMore,true);
+                Display(OneScreenLayout.Summary(ConvertPage(page),count,page.VisibleBytes,category,OneScreenLayout.FileLimit),
+                    privacy.Active && count==0?"当前没有可显示的项目。":"没有占用磁盘空间的文件。");
             }
             catch(OperationCanceledException){}
             catch(Exception ex)
             {
-                if(objectRead!=request || Analysis!=null || Comparing)return;
-                objectRead=null;
-                Display(Array.Empty<SpaceLeaf>(),"索引已变化，请按 F5 重新核对。",false,true);
+                if(objectRead!=request || objectScope!=frame || Analysis!=null || Comparing)return;
+                objectCount=0;
+                Display(Array.Empty<SpaceLeaf>(),"索引已变化，请按 F5 重新核对。");
                 Map.ToolTip=Info.ShortError(ex);
             }
             finally{if(objectRead==request)objectRead=null;}

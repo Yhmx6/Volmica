@@ -61,38 +61,59 @@ namespace SpaceManager
         {
             var config=AiSettings.Load(Db);
             var body=new StackPanel();
-            Ui.Pair(Ui.Text(file.Folder?"文件夹":"文件","Hint"),Ui.Badge("本机判断")).AddTo(body);
-            Ui.Explanation(file.Name,"SectionTitle","Ink",19).Gap(4,5).AddTo(body);
-            string local=string.Join("  ·  ",new[]{Kind.Display(file.Category),file.Owner,file.Role}.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct());
-            if(local!="")Ui.Explanation(local,"Hint","Sub",13).Gap(0,6).AddTo(body);
-            Ui.Card(Ui.Explanation(file.Explanation,"Body","Ink",14),13).Gap(4).AddTo(body);
+            var title=Ui.Explanation(file.Name,"SectionTitle","Ink",18).Gap(0,0,0,10);
+            Ui.Pair(title,Ui.Badge("本机判断")).AddTo(body);
+            string local=string.Join("  ·  ",new[]{file.Folder?"文件夹":"文件",Kind.Display(file.Category),file.Owner,file.Role}
+                .Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct());
+            Ui.Explanation(local,"Hint","Sub",12.5).Gap(2,7).AddTo(body);
+            Ui.Explanation(file.Explanation,"Body","Ink",13.5).Gap(1,4).AddTo(body);
             if(previous!="")
             {
-                Ui.Section("上一轮回答").AddTo(body);
-                Ui.Explanation("模型可能判断错误。请核对文件来源和工程依赖，回答不会触发文件操作。","Hint").Gap(0,6).AddTo(body);
-                var answer=Ui.PathText(previous);answer.MaxHeight=195;answer.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
-                AutomationProperties.SetName(answer,"上一轮回答");answer.AddTo(body);
+                var answer=Ui.PathText(previous);
+                answer.MaxHeight=195;answer.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;
+                AutomationProperties.SetName(answer,"上一轮回答");
+                Ui.Card(answer,12).Gap(8,6).AddTo(body);
+                Ui.Explanation("模型可能误判，请核对来源和工程依赖。回答不会触发文件操作。","Hint").AddTo(body);
             }
-            Ui.Section(previous==""?"想了解什么？":"继续提问").AddTo(body);
-            var asks=new WrapPanel().AddTo(body);
-            var input=Ui.Edit(draft,"你的问题");input.MinHeight=72;input.MaxHeight=158;
+            var asks=new WrapPanel();
+            var caption=Ui.Text(previous==""?"提问":"追问","SectionTitle","Ink",15);
+            caption.VerticalAlignment=VerticalAlignment.Center;
+            Ui.Pair(caption,asks).Gap(9,5).AddTo(body);
+            var input=Ui.Edit(draft,"你的问题");input.MinHeight=60;input.MaxHeight=144;input.VerticalContentAlignment=VerticalAlignment.Top;
             input.TextWrapping=TextWrapping.Wrap;input.AcceptsReturn=true;input.VerticalScrollBarVisibility=ScrollBarVisibility.Auto;input.MaxLength=600;
             foreach(var pair in new[]{("用途","它通常有什么用？哪些信息还不足以确认？"),("能移动吗","移动到其他磁盘可能有什么影响？要先核实哪些依赖？"),("如何核实","怎么确认它属于哪个应用或工程？请给出只读的检查方法。")})
-                Ui.Btn(pair.Item1,()=>{input.Text=pair.Item2;input.CaretIndex=input.Text.Length;input.Focus();},"Quiet").Gap(0,5,0,6).AddTo(asks);
+            {
+                var choice=Ui.Btn(pair.Item1,()=>{input.Text=pair.Item2;input.CaretIndex=input.Text.Length;input.Focus();},"Quiet");
+                choice.Padding=new Thickness(9,1,9,1);choice.MinHeight=29;choice.FontSize=13;
+                choice.Help(pair.Item2).Gap(0,0,4).AddTo(asks);
+            }
             input.AddTo(body);
-            var name=new CheckBox{Content="附带名称（不含所在路径）",IsChecked=attachName&&file.AllowName,IsEnabled=file.AllowName}.Gap(10,1).AddTo(body);
-            if(!file.AllowName)Ui.Explanation("该位置可能含敏感信息，仅允许匿名摘要。","Hint").AddTo(body);
-            var last=new CheckBox{Content="同时发送上一轮提问与回答",IsChecked=attachPrevious,Visibility=Ui.Show(previous!="")}.Gap(4,3).AddTo(body);
-            Ui.Explanation("默认只发送匿名摘要和你输入的问题。请勿填写隐私、密钥或完整路径。不会读取文件正文，对话不保存在本机历史中。","Hint").Gap(7).AddTo(body);
+            var options=new WrapPanel().Gap(6,1).AddTo(body);
+            var name=new CheckBox{Content="附带名称（不含路径）",IsChecked=attachName&&file.AllowName,IsEnabled=file.AllowName}
+                .Gap(1,1,0,16).AddTo(options);
+            var last=new CheckBox{Content="附带上一轮问答",IsChecked=attachPrevious,Visibility=Ui.Show(previous!="")}
+                .Gap(1,1).AddTo(options);
+            if(!file.AllowName)Ui.Explanation("该位置可能含敏感信息，仅允许匿名摘要。","Hint").Gap(3).AddTo(body);
+            string Privacy()=>name.IsChecked==true || last.IsChecked==true?
+                "发送摘要、问题和勾选内容。勿填隐私、密钥或路径。":
+                "仅发送匿名摘要与问题。勿填隐私、密钥或路径。";
+            var privacy=Ui.Explanation(Privacy(),"Hint","Sub",12);
+            privacy.VerticalAlignment=VerticalAlignment.Center;
+            if(previous=="")privacy.Gap(1).AddTo(options);
+            else privacy.Gap(3).AddTo(body);
+            void UpdatePrivacy(bool value)=>privacy.Text=Privacy();
+            name.OnToggle(UpdatePrivacy);last.OnToggle(UpdatePrivacy);
+            input.Help("不读取文件正文，不将对话保存到本机历史。按 Ctrl+Enter 预览提问。");
             bool ready=config.Enabled && (config.Local || config.HasKey(Db));
             var status=Ui.Explanation(error,"Body","Red",13).Gap(7).AddTo(body);
             bool available=file.Changed!=0;
+            status.Visibility=Ui.Show(error!="" || !available);
             if(!available)status.Text="链接、占位文件或身份无法核对的对象仅提供本机说明。";
             var actions=Ui.Row();
             void Settings()=>ConfigureAiFor(()=>QuestionView(file,input.Text,previous));
             if(!ready)
             {
-                Ui.Explanation("尚未启用模型。可选择 DeepSeek、本机模型或兼容服务，使用外部服务可能产生费用。","Hint").Gap(5).AddTo(body);
+                if(available)Ui.Explanation("模型尚未就绪。外部服务可能收费。","Hint").Gap(5).AddTo(body);
                 Ui.Btn("配置模型",Settings,"Primary").AddTo(actions).IsEnabled=available;
             }
             else
@@ -106,28 +127,33 @@ namespace SpaceManager
                         var q=new FileQuestion(config,file,input.Text,name.IsChecked==true,last.IsChecked==true?previous:"");
                         PreviewQuestion(config,q,()=>QuestionView(file,input.Text,previous,"",name.IsChecked==true,last.IsChecked==true));
                     }
-                    catch(Exception ex){status.Text=Info.ShortError(ex);PaneScroll.ScrollToBottom();}
+                    catch(Exception ex){status.Text=Info.ShortError(ex);status.Visibility=Visibility.Visible;PaneScroll.ScrollToBottom();}
                 }
-                Ui.Btn("预览提问",Preview,"Primary").Gap(0,0,8).AddTo(actions).IsEnabled=available;
+                Ui.Btn("预览提问",Preview,"Primary").Help("查看发送内容和费用   Ctrl+Enter").Gap(0,0,8).AddTo(actions).IsEnabled=available;
                 input.PreviewKeyDown+=(s,e)=>{if(available&&Keyboard.Modifiers==ModifierKeys.Control && e.Key==Key.Enter){e.Handled=true;Preview();}};
             }
-            var footer=Ui.Pair(Ui.Text(ready?config.ServiceName+"  ·  "+config.Model:"仅本机说明","Hint"),actions);
+            if(!available || !ready)input.Help("不读取文件正文，不将对话保存到本机历史。");
+            var label=Ui.Text(ready?config.ServiceName+"  ·  "+config.Model:"仅本机说明","Hint");
+            label.TextWrapping=TextWrapping.NoWrap;label.TextTrimming=TextTrimming.CharacterEllipsis;
+            label.VerticalAlignment=VerticalAlignment.Center;label.Help(label.Text);
+            var footer=Ui.Pair(label.Gap(0,0,0,8),actions);
             ShowPanel("文件问答",body,footer,565,"ask");
         }
         private void PreviewQuestion(AiSettings profile,FileQuestion question,Action goBack)
         {
             var panel=new StackPanel();
-            Ui.Explanation(question.Service,"SectionTitle","Ink",17).AddTo(panel);
-            Ui.Explanation(profile.Address,"Hint").Gap(5,10).AddTo(panel);
-            Ui.Section("将发送的摘要与问题").AddTo(panel);
+            var title=Ui.Explanation(question.Service,"SectionTitle","Ink",16).Gap(0,0,0,10);
+            Ui.Pair(title,Ui.Badge(profile.Local?"本机回环":"外部服务",profile.Local?"Green":"Accent",profile.Local?"Mint":"Pale")).AddTo(panel);
+            Ui.Explanation(profile.Address,"Hint").Gap(2,8).AddTo(panel);
             var text=Ui.PathText(question.Preview);AutomationProperties.SetName(text,"发送内容");
             Ui.Card(text,12).AddTo(panel);
-            var details=new Expander{Header="查看完整请求正文",Content=Ui.PathText(question.Packet.Body)}.Gap(10).AddTo(panel);
+            var raw=Ui.PathText(question.Packet.Body);AutomationProperties.SetName(raw,"完整请求正文");
+            Ui.Disclosure("查看完整请求正文",raw.Gap(4,8)).Gap(3,0,-6,-6).AddTo(panel);
             decimal cost=(question.Packet.InputUpper*profile.InputPerMillion+question.Packet.OutputUpper*profile.OutputPerMillion)/1000000m;
-            Ui.Explanation("一次请求，输出上限 "+question.Packet.OutputUpper+" 个令牌。"+
-                (profile.Priced?"按当前配置预扣约 "+Units(cost)+" 计费单位，以服务商实际账单为准。":"没有配置单价，无法估算费用。")+
-                "服务商可能保留请求日志。","Hint").Gap(12).AddTo(panel);
-            var status=Ui.Explanation("","Body","Red",13).Gap(9).AddTo(panel);
+            Ui.Explanation("1 次请求，最多输出 "+question.Packet.OutputUpper+" 个令牌。"+
+                (profile.Priced?"预计预扣 "+Units(cost)+(profile.IsDeepSeek?" 元":" 计费单位")+"，以实际账单为准。":"单价未设置，费用未知。")+
+                "\n服务端可能留存请求。本机不保存问答历史。","Hint").Gap(5).AddTo(panel);
+            var status=Ui.Explanation("","Body","Red",13).AddTo(panel);
             var send=Ui.Btn("确认发送",null,"Primary");var back=Ui.Btn("返回编辑",goBack);
             send.Click+=async(s,e)=>
             {
@@ -154,6 +180,7 @@ namespace SpaceManager
                 }
                 finally{if(asking==cancel)asking=null;}
             };
+            back.HorizontalAlignment=HorizontalAlignment.Left;
             ShowPanel("发送前确认",panel,Ui.Pair(back,send),565,"ask-preview");
         }
     }

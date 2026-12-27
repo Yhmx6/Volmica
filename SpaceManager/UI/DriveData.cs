@@ -14,13 +14,15 @@ namespace SpaceManager
         public readonly bool Stale;
         public readonly bool Classified;
         public DriveData(Volume disk,Snapshot snap,Dictionary<string,Preference> prefs)
+            :this(disk,snap,prefs,null) { }
+        private DriveData(Volume disk,Snapshot snap,Dictionary<string,Preference> prefs,Dictionary<string,Installed> known)
         {
             Disk=disk;
             SourceDisks=new[]{disk};
             if(disk.Generation>0)
             {
                 Classified=true;
-                var known=snap.Apps.ToDictionary(x=>x.Id,Info.CI);
+                known??=snap.Apps.ToDictionary(x=>x.Id,Info.CI);
                 var items=new List<SpaceLeaf>();
                 foreach(var part in disk.Breakdown)
                 {
@@ -29,7 +31,7 @@ namespace SpaceManager
                     if((part.Kind==Kind.App || part.Kind==Kind.Game) && known.TryGetValue(part.Owner,out var app))
                     {
                         prefs.TryGetValue(app.Id,out var pref);
-                        leaf.Source=new AppRow(app,snap,pref,disk.Id,null,false);
+                        leaf.SetProduct(app,snap,pref,disk.Id);
                         Applications.Add(leaf);
                     }
                     else if (part.Kind is Kind.App or Kind.Game)
@@ -87,6 +89,13 @@ namespace SpaceManager
             foreach(var g in counters.GroupBy(v=>v.Category))
                 Groups.Add(SpaceNode.Group("section:"+g.Key,g.Key,g));
             Groups=Groups.OrderByDescending(g=>g.Bytes).ThenBy(g=>g.Name).ToList();
+        }
+        internal DriveData VisibleTo(PrivateSpace space)
+        {
+            if(!space.Active)return this;
+            for(int i=0;i<Groups.Count;i++)Groups[i]=Groups[i].VisibleTo(space,Disk.Id);
+            Applications.RemoveAll(a=>space.Hidden(a,Disk.Id));
+            return this;
         }
         internal readonly Volume[] SourceDisks;
         internal bool ReserveChanged()

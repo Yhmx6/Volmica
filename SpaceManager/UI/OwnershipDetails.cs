@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Automation;
 
 namespace SpaceManager
 {
@@ -19,6 +20,7 @@ namespace SpaceManager
         internal string ObjectName(string id)
         {
             if(string.IsNullOrWhiteSpace(id))return "未归属";
+            if(Privacy.Owner(id))return "已隐藏";
             return Data.Get(id)?.Name??Data.Volumes.SelectMany(x=>x.Breakdown).FirstOrDefault(x=>x.Owner==id)?.Title??"未核实对象";
         }
         private void BrowsePlace(RelatedPlace place)
@@ -33,9 +35,9 @@ namespace SpaceManager
         {
             Ui.Pair(Ui.Explanation(text,"Hint","Sub"),Ui.Explanation(value,"Body","Ink",13)).Gap(7).AddTo(panel);
         }
-        internal async void ShowOwnership(string id,string label)
+        internal async void ShowOwnership(string id,string label, bool showArtwork = false)
         {
-            if(string.IsNullOrEmpty(id))return;
+            if(string.IsNullOrEmpty(id) || Privacy.Owner(id))return;
             int ticket=++requestPanel;
             var host=new StackPanel();
             var status=Ui.Explanation("正在核对本机索引…","Hint").AddTo(host);
@@ -45,21 +47,29 @@ namespace SpaceManager
                 var list=await Task.Run(()=>Index.Connections(id));
                 if(shuttingDown || ticket!=requestPanel || PaneContent.Content!=host)return;
                 host.Children.Clear();
+                list.RemoveAll(x=>Privacy.Owner(x.Owner,x.Volume) || Privacy.Path(x.Volume,x.Path));
                 var owned=list.Where(x=>x.Owner==id).ToArray();
                 var associated=list.Where(x=>x.Owner!=id).ToArray();
                 var title=owned.FirstOrDefault()?.Title??Data.Get(id)?.Name??label;
                 var hero=new StackPanel();
                 if(owned.Any(x=>x.Category is Kind.Game or Kind.App))
                 {
-                    var fallback=Ui.Glyph("\uE7FC",28,"Accent").Gap(0,0,0,12);
-                    var bar=Ui.Row(fallback,Ui.Explanation(title,"SectionTitle","Ink",19));
-                    bar.AddTo(hero);AttachArtwork(bar,id,fallback,42);
-                    ArtworkControls(id,()=>ShowOwnership(id,title)).Gap(6).AddTo(hero);
+                    var fallback=Ui.Glyph(ToolSymbol.Brand,28,"Accent").Gap(0,0,0,12);
+                    var bar = new Grid();
+                    bar.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54) });
+                    bar.ColumnDefinitions.Add(new ColumnDefinition());
+                    fallback.AddTo(bar);
+                    var name = Ui.Explanation(title, "SectionTitle", "Ink", 19).AddTo(bar);
+                    name.VerticalAlignment = VerticalAlignment.Center;
+                    Grid.SetColumn(name, 1);
+                    AttachArtwork(bar,id,fallback,42);
+                    ArtworkControls(id, bar, () => ShowOwnership(id, title, true)).AddTo(hero).IsExpanded = showArtwork;
                 }
                 else Ui.Explanation(title,"SectionTitle","Ink",19).AddTo(hero);
                 long online=owned.Where(x=>Data.Drive(x.Volume)?.Online==true).Sum(x=>x.Bytes);
-                Ui.Explanation(Info.Bytes(online),"PageTitle","Ink",26).Gap(6).AddTo(hero);
-                Ui.Explanation("已建立索引的在线磁盘合计，关联容量不重复计入。","Hint").Gap(4).AddTo(hero);
+                var scope = Ui.Text("在线占用", "Hint", "Sub").Help("已建立索引的在线磁盘合计，关联容量不重复计入。");
+                scope.VerticalAlignment = VerticalAlignment.Center;
+                Ui.Pair(Ui.Text(Info.Bytes(online), "PageTitle", "Ink", 28), scope).Gap(11).AddTo(hero);
                 foreach(var byDisk in owned.GroupBy(x=>x.Volume))
                 {
                     var v=Data.Drive(byDisk.Key);
@@ -102,10 +112,10 @@ namespace SpaceManager
         }
         private List<OwnerOption> Targets()
         {
-            var options=Data.Volumes.SelectMany(v=>v.Breakdown)
+            var options=Data.Volumes.SelectMany(v=>v.Breakdown.Where(p=>!Privacy.Hidden(p,v.Id)))
                 .Where(p=>!string.IsNullOrEmpty(p.Owner) && p.Kind is Kind.Game or Kind.App or Kind.Project)
                 .Select(p=>new OwnerOption{Id=p.Owner,Kind=p.Kind,Label=p.Title}).ToList();
-            options.AddRange(Data.Apps.Select(a=>new OwnerOption{Id=a.Id,Label=a.Name,Kind=AppPurpose.Resolve(a,GetPref(a.Id)).Name}));
+            options.AddRange(Data.Apps.Where(a=>!Privacy.Owner(a.Id)).Select(a=>new OwnerOption{Id=a.Id,Label=a.Name,Kind=AppPurpose.Resolve(a,GetPref(a.Id)).Name}));
             return options.GroupBy(x=>x.Id,Info.CI).Select(g=>g.First()).OrderBy(x=>x.Label,Info.CI).ToList();
         }
         internal async void EditOwnership(string volume,string key,string path)
@@ -118,107 +128,145 @@ namespace SpaceManager
             {
                 var detail=await Task.Run(()=>Index.Detail(v,key,path));
                 if(shuttingDown || ticket!=requestPanel || PaneContent.Content!=panel)return;
-                Ui.Explanation(Path.GetFileName(path),"SectionTitle","Ink",18).AddTo(panel);
-                Ui.PathText(path).Gap(6).AddTo(panel);
-                AddSummary(panel,detail.Directory?"整个目录计入量":"实际占用",Info.Bytes(detail.Bytes));
-                if(detail.Directory)
-                {
-                    AddSummary(panel,"已计量文件",detail.Files.ToString("N0")+" 个");
-                    if(detail.Skipped>0)AddSummary(panel,"受限或跳过",detail.Skipped+" 项");
-                    if(detail.Shared>0)AddSummary(panel,"包含共享",Info.Bytes(detail.Shared));
-                }
-                if(!detail.Directory && (detail.Links>1 || detail.Names.Count>1))
-                {
-                    Ui.Section("同一文件的多个路径").AddTo(panel);
-                    Ui.Explanation("已找到 "+detail.Names.Count+" 个路径，文件系统报告 "+detail.Links+" 个链接。修正作用于同一个文件实体。","Hint").AddTo(panel);
-                    foreach(string location in detail.Names.Take(24))Ui.PathText(location).Gap(5).AddTo(panel);
-                }
-                if(detail.Reason!="")
-                {
-                    Ui.Section("为什么算在这里").AddTo(panel);
-                    Ui.Explanation(detail.Title+" · "+detail.Role+"\n"+detail.Reason,"Body","Sub",13).Gap(4).AddTo(panel);
-                }
-                else Ui.Explanation("这个目录有不同的用途，子项可分别核对。","Hint").Gap(8).AddTo(panel);
-                if(detail.Category==Kind.System)
-                {
-                    Ui.Explanation("Windows 系统项目仅供查看，不能在这里更正归属或迁移。").Gap(10).AddTo(panel);
-                    return;
-                }
-                if(detail.Owner!="")Ui.Btn("查看关联与跨盘占用",()=>ShowOwnership(detail.Owner,detail.Title),"Link").Gap().AddTo(panel);
-                if(!v.Supported || detail.Path.Length<=3)
-                {
-                    Ui.Explanation("磁盘离线或该位置是卷根，不允许修改归属。","Hint").Gap(12).AddTo(panel);return;
-                }
-                var last=Db.Reviews(volume).LastOrDefault(x=>x.Key==key);
-                if(detail.Directory && detail.Category!=Kind.System && (last==null || last.Disabled))
-                {
-                    var profile=AiSettings.Load(Db);
-                    string label=profile.IsDeepSeek?"用 DeepSeek 复核这个目录…":"用模型复核这个目录…";
-                    Ui.Btn(label,()=>ReviewOne(detail),"Flat").Gap(8).AddTo(panel);
-                }
-                if(last!=null && !last.Disabled)
-                    Ui.Btn("撤销上次更正",()=>UndoRule(last),"Link").Gap(8).AddTo(panel);
-                if (detail.Directory && detail.Files>0)
-                    Ui.Btn("选择其中一部分更正…",()=>SelectRange(detail),"Link").Gap(6).AddTo(panel);
-                Ui.Section("更正归属").AddTo(panel);
-                Ui.Explanation(detail.Directory?"范围为这个目录及其内容，独立的安装根、子工程和更具体的纠正会单独判断。":"只修改该文件及它的硬链接。","Hint").AddTo(panel);
-                var choices=new ComboBox{ItemsSource=Kind.Main.Select(Kind.Display).ToArray(),MinHeight=33}.Gap(10).AddTo(panel);
-                var associateOnly=new CheckBox{Content="仅关联，不改变原分类"}.Gap(6).AddTo(panel);
-                string Chosen()=>associateOnly.IsChecked==true?"仅关联":Kind.FromDisplay(choices.SelectedItem as string);
-                var targets=new ComboBox{MinHeight=33,IsTextSearchEnabled=true}.Gap().AddTo(panel);
-                var suggested=Path.GetFileName(path);
-                var name=Ui.Edit(suggested,"新归属名称").Gap().AddTo(panel);name.MaxLength=90;
-                var options=Targets();
-                var note=Ui.Explanation("","Hint","Sub",13).Gap(9).AddTo(panel);
-                targets.SelectionChanged+=(s,e)=>name.Visibility=Ui.Show((targets.SelectedItem as OwnerOption)?.Id=="");
-                void ChangeTargets()
-                {
-                    choices.IsEnabled=associateOnly.IsChecked!=true;
-                    string cat=Chosen();
-                    var list=options.Where(x=>cat=="仅关联" ? x.Id!=detail.Owner : x.Kind==cat).ToList();
-                    if(cat!="仅关联")list.Insert(0,new OwnerOption{Id="",Kind=cat,Label=cat==Kind.Project?"设为独立项目 / 拆出子项目":"使用独立名称"});
-                    targets.ItemsSource=list;
-                    targets.SelectedIndex=list.Count==0?-1:0;
-                    notice();
-                    void notice()
-                    {
-                        note.Text=cat=="仅关联"?"主归属和容量保持不变，目标对象可以查到这份资料。":
-                            cat==Kind.Project?"选已有项目可以合并归属。原文件的位置和名称保持不变。":"更正只改变本机分类，不能解除系统或应用保护。";
-                    }
-                }
-                choices.SelectionChanged+=(s,e)=>ChangeTargets();
-                associateOnly.Click+=(s,e)=>ChangeTargets();
-                choices.SelectedItem=Kind.Display(Kind.Personal(detail.Category)?detail.Category:Kind.Project);
-                var save=Ui.Btn("预览更正",()=>
-                {
-                    if(!(targets.SelectedItem is OwnerOption target)){Toast("请选择一个关联对象。");return;}
-                    string cat=Chosen();
-                    bool link=cat=="仅关联";
-                    string title=target.Id!=""?target.Label:Info.Clean(name.Text,90);
-                    if(title==""){Toast("请填写名称。");return;}
-                    var rule=new ReviewRule{Volume=volume,Key=key,Subtree=detail.Directory,Batch=Guid.NewGuid().ToString("N")};
-                    if(link)
-                    {
-                        if(last!=null && !last.Disabled)
-                        {
-                            rule.Kind=last.Kind;rule.Role=last.Role;rule.Title=last.Title;rule.Owner=last.Owner;rule.Association=last.Association;
-                        }
-                        rule.Association=Ownership.MergeLinks(rule.Association,target.Id);
-                    }
-                    else
-                    {
-                        rule.Owner=target.Id==""?"manual:"+Info.Id(volume+"|"+key+"|"+cat):target.Id;
-                        rule.Kind=cat;rule.Title=title;rule.Role=cat==Kind.Project?"项目资料":"人工归属";
-                    }
-                    string scope=(detail.Directory?"目录范围共 ":"文件计入 ")+Info.Bytes(detail.Bytes)+"，"+detail.Files+" 个已计量文件。"+
-                        (detail.Shared>0?"含共享 "+Info.Bytes(detail.Shared)+"。":"")+(detail.Skipped>0?"跳过 "+detail.Skipped+" 项。":"");
-                    if(!Ui.Confirm(this,link?"确认仅添加关联":"确认更正归属",
-                        (link?"关联至 ":"归入 "+Kind.Display(cat)+" / ")+title+"\n\n"+scope+"\n仅更新本机分类，可撤销。不会移动、重命名或删除磁盘文件。","保存"))return;
-                    _ = ApplyReviews(new[]{(detail,rule)});
-                },"Primary").Gap(15).AddTo(panel);
-                save.HorizontalAlignment=HorizontalAlignment.Right;
+                PresentOwnership(panel,v,detail);
             }
             catch(Exception ex){if(PaneContent.Content==panel)Ui.Explanation(Info.ShortError(ex),"Body","Sub").AddTo(panel);}
+        }
+        private void PresentOwnership(StackPanel panel,Volume v,IndexedDetail detail)
+        {
+            string volume=detail.Volume,key=detail.Key,path=detail.Path;
+            string heading=Path.GetFileName(path);
+            if(string.IsNullOrEmpty(heading))heading=path;
+            var caption=Ui.Explanation(heading,"SectionTitle","Ink",17).Gap(0,0,0,10);
+            var amount=Ui.Text(Info.Bytes(detail.Bytes),"SectionTitle","Ink",16);
+            amount.Help((detail.Directory?"整个目录计入量":"实际占用")+"  "+detail.Bytes.ToString("N0")+" 字节");
+            Ui.Pair(caption,amount).AddTo(panel);
+            Ui.PathText(path).Gap(4).AddTo(panel);
+            if(detail.Directory)
+            {
+                var facts=new List<string>{"已计量 "+detail.Files.ToString("N0")+" 个文件"};
+                if(detail.Skipped>0)facts.Add("受限或跳过 "+detail.Skipped+" 项");
+                if(detail.Shared>0)facts.Add("含共享 "+Info.Bytes(detail.Shared));
+                Ui.Explanation(string.Join("  ·  ",facts),"Hint").Gap(6).AddTo(panel);
+            }
+            if(!detail.Directory && (detail.Links>1 || detail.Names.Count>1))
+            {
+                var locations=new StackPanel();
+                foreach(string location in detail.Names.Take(24))Ui.PathText(location).Gap(4).AddTo(locations);
+                if(detail.Names.Count>24)Ui.Explanation("仅显示前 24 条路径。","Hint").Gap(5).AddTo(locations);
+                Ui.Disclosure("同一文件  ·  已找到 "+detail.Names.Count+" 条路径  ·  系统报告 "+detail.Links+" 个链接",
+                    locations).Gap(7,0,-6,-6).AddTo(panel);
+            }
+            if(detail.Reason!="")
+            {
+                var current=string.Join("  ·  ",new[]{detail.Title,detail.Role}.Where(value=>!string.IsNullOrWhiteSpace(value)));
+                var label=Ui.Explanation(current==""?"归属依据":current,"Body","Ink",14);
+                Ui.Disclosure("归属依据",Ui.Explanation(detail.Reason,"Body","Sub",13).Gap(4,6),label)
+                    .Gap(5,0,-6,-6).AddTo(panel);
+            }
+            else Ui.Explanation("这个目录有不同的用途，子项可分别核对。","Hint").Gap(7).AddTo(panel);
+            if(detail.Category==Kind.System)
+            {
+                Ui.Explanation("Windows 系统项目仅供查看，不能在这里更正归属或迁移。").Gap(10).AddTo(panel);
+                return;
+            }
+            var actions=new WrapPanel().AddTo(panel);
+            void Link(string label,Action action)
+            {
+                var button=Ui.Btn(label,action,"Link").Gap(4,0,0,9).AddTo(actions);
+                button.MinHeight=28;button.Padding=new Thickness(4,1,4,1);button.FontSize=13;
+            }
+            if(detail.Owner!="")Link("关联与跨盘占用",()=>ShowOwnership(detail.Owner,detail.Title));
+            if(!v.Supported || detail.Path.Length<=3)
+            {
+                Ui.Explanation("磁盘离线或该位置是卷根，不允许修改归属。","Hint").Gap(12).AddTo(panel);return;
+            }
+            var last=Db.Reviews(volume).LastOrDefault(x=>x.Key==key);
+            if(detail.Directory && detail.Category!=Kind.System && (last==null || last.Disabled))
+            {
+                var profile=AiSettings.Load(Db);
+                Link(profile.IsDeepSeek?"DeepSeek 复核…":"模型复核…",()=>ReviewOne(detail));
+            }
+            if(last!=null && !last.Disabled)
+                Link("撤销上次更正",()=>UndoRule(last));
+            if (detail.Directory && detail.Files>0)
+                Link("选择部分更正…",()=>SelectRange(detail));
+            Ui.Text("更正归属","SectionTitle","Ink",15).Gap(12,5).AddTo(panel);
+            if(detail.Directory || detail.Links>1 || detail.Names.Count>1)
+                Ui.Explanation(detail.Directory?"含子项，独立安装目录、子项目和已有的更正单独判断。":"此文件的所有硬链接会一并更正。","Hint").AddTo(panel);
+            var fields=new DockPanel().Gap(9).AddTo(panel);
+            var choices=new ComboBox{ItemsSource=Kind.Main.Select(Kind.Display).ToArray(),MinHeight=33,Width=122}.Gap(0,0,0,8).AddTo(fields);
+            AutomationProperties.SetName(choices,"归属分类");
+            var associateOnly=new CheckBox{Content="仅关联，不改变原分类",VerticalAlignment=VerticalAlignment.Center};
+            string Chosen()=>associateOnly.IsChecked==true?"仅关联":Kind.FromDisplay(choices.SelectedItem as string);
+            var targets=new ComboBox{MinHeight=33,IsTextSearchEnabled=true}.AddTo(fields);
+            AutomationProperties.SetName(targets,"归属对象");
+            var suggested=Path.GetFileName(path);
+            var name=Ui.Edit(suggested,"新归属名称").Gap().AddTo(panel);name.MaxLength=90;
+            var options=Targets();
+            associateOnly.Help("主归属和容量保持不变，目标对象可以查到这份资料。");
+            var problem=Ui.Explanation("","Hint","Red",13).Gap(0,8);
+            problem.Visibility=Visibility.Collapsed;
+            AutomationProperties.SetLiveSetting(problem,AutomationLiveSetting.Assertive);
+            name.TextChanged+=(s,e)=>problem.Visibility=Visibility.Collapsed;
+            void Warn(Control field,string message)
+            {
+                problem.Text=message;problem.Visibility=Visibility.Visible;
+                field.Focus();field.BringIntoView();
+            }
+            targets.SelectionChanged+=(s,e)=>
+            {
+                problem.Visibility=Visibility.Collapsed;
+                var option=targets.SelectedItem as OwnerOption;
+                name.Visibility=Ui.Show(option?.Id=="");
+                targets.Help(option?.Label);
+            };
+            void ChangeTargets()
+            {
+                choices.IsEnabled=associateOnly.IsChecked!=true;
+                string cat=Chosen();
+                var list=options.Where(x=>cat=="仅关联" ? x.Id!=detail.Owner : x.Kind==cat).ToList();
+                if(cat!="仅关联")list.Insert(0,new OwnerOption{Id="",Kind=cat,Label=cat==Kind.Project?"设为独立项目 / 拆出子项目":"使用独立名称"});
+                targets.ItemsSource=list;
+                targets.SelectedIndex=list.Count==0?-1:0;
+                choices.Help(cat=="仅关联"?"主归属和容量保持不变，目标对象可以查到这份资料。":
+                    cat==Kind.Project?"选已有项目可以合并归属。原文件的位置和名称保持不变。":"更正只改变本机分类，不能解除系统或应用保护。");
+            }
+            choices.SelectionChanged+=(s,e)=>ChangeTargets();
+            associateOnly.OnToggle(value=>ChangeTargets());
+            choices.SelectedItem=Kind.Display(Kind.Personal(detail.Category)?detail.Category:Kind.Project);
+            var save=Ui.Btn("预览更正",()=>
+            {
+                if(!(targets.SelectedItem is OwnerOption target)){Warn(targets,targets.Items.Count==0?"暂无其他可关联的对象。":"请选择一个关联对象。");return;}
+                string cat=Chosen();
+                bool link=cat=="仅关联";
+                string title=target.Id!=""?target.Label:Info.Clean(name.Text,90);
+                if(title==""){Warn(name,"请填写归属名称。");return;}
+                var rule=new ReviewRule{Volume=volume,Key=key,Subtree=detail.Directory,Batch=Guid.NewGuid().ToString("N")};
+                if(link)
+                {
+                    if(last!=null && !last.Disabled)
+                    {
+                        rule.Kind=last.Kind;rule.Role=last.Role;rule.Title=last.Title;rule.Owner=last.Owner;rule.Association=last.Association;
+                    }
+                    rule.Association=Ownership.MergeLinks(rule.Association,target.Id);
+                }
+                else
+                {
+                    rule.Owner=target.Id==""?"manual:"+Info.Id(volume+"|"+key+"|"+cat):target.Id;
+                    rule.Kind=cat;rule.Title=title;rule.Role=cat==Kind.Project?"项目资料":"人工归属";
+                }
+                string scope=(detail.Directory?"目录范围共 ":"文件计入 ")+Info.Bytes(detail.Bytes)+"，"+detail.Files+" 个已计量文件。"+
+                    (detail.Shared>0?"含共享 "+Info.Bytes(detail.Shared)+"。":"")+(detail.Skipped>0?"跳过 "+detail.Skipped+" 项。":"");
+                if(!Ui.Confirm(this,link?"确认仅添加关联":"确认更正归属",
+                    (link?"关联至 ":"归入 "+Kind.Display(cat)+" / ")+title+"\n\n"+scope+"\n仅更新本机分类，可撤销。不会移动、重命名或删除磁盘文件。","保存"))return;
+                _ = ApplyReviews(new[]{(detail,rule)});
+            },"Primary");
+            var footer=new StackPanel();
+            problem.AddTo(footer);
+            Ui.Pair(associateOnly,save).AddTo(footer);
+            PaneFoot.Child=footer;
+            PaneFoot.Visibility=Visibility.Visible;
         }
         internal async Task<bool> ApplyReviews((IndexedDetail Detail,ReviewRule Rule)[] changes)
         {
@@ -281,21 +329,39 @@ namespace SpaceManager
             if(result==null){ReloadPersisted();return;}
             HideDrawer();ShowIndex(result);Toast("已撤销仍有效的更正，离线位置将在下次核对时更新。");
         }
-        internal void ReviewHistory()
+        internal void ReviewHistory()=>ShowReviews(Db.Reviews());
+        private void ShowReviews(IEnumerable<ReviewRule> rules)
         {
             var body=new StackPanel();
-            Ui.Explanation("按批次撤销，后来单独修改过的对象不会被覆盖。","Hint").AddTo(body);
-            var entries=Db.Reviews().GroupBy(x=>(x.Volume,x.Key)).Select(x=>x.Last()).Where(x=>!x.Disabled && x.Batch!="")
+            var entries=rules.GroupBy(x=>(x.Volume,x.Key)).Select(x=>x.Last()).Where(x=>!x.Disabled && x.Batch!="")
                 .GroupBy(x=>x.Batch).OrderByDescending(g=>g.Max(x=>x.Seq)).ToList();
-            if(entries.Count==0)Ui.Explanation("还没有保存过更正。","Body").Gap(15).AddTo(body);
+            if(entries.Count==0)
+            {
+                var empty=EmptyArt.Message(EmptySubject.History,"暂无可撤销的更正","已撤销的记录不在这里显示。");
+                ShowPanel("归属更正",empty.Gap(30,35),width:440,key:"sheet:reviews");
+                return;
+            }
             foreach(var group in entries)
             {
                 var first=group.First();
-                string name=first.Title!=""?first.Title:"关联记录";
-                Ui.Pair(Ui.Explanation(first.Origin+" · "+name+"  ("+group.Count()+")"),Ui.Btn("撤销",()=>UndoRule(first),"Link")).Gap(9).AddTo(body);
-                Ui.Explanation(Info.Time(new DateTime(first.Changed,DateTimeKind.Utc)),"Hint").AddTo(body);
+                var titles=group.Select(item=>string.IsNullOrWhiteSpace(item.Title)?"关联记录":item.Title)
+                    .Distinct(Info.CI).ToArray();
+                string name=titles.Length>1?titles[0]+" 等 "+titles.Length+" 个归属":titles[0];
+                int count=group.Count();
+                string source=string.IsNullOrWhiteSpace(first.Origin)?"更正":first.Origin;
+                string time=Info.Time(new DateTime(first.Changed,DateTimeKind.Utc));
+                string meta=source+"  ·  "+count+" 项  ·  "+time;
+                var summary=new StackPanel();
+                Ui.Explanation(name,"Body","Ink",14.5).AddTo(summary).FontWeight=FontWeights.SemiBold;
+                Ui.Explanation(meta,"Hint","Sub",12.5).Gap(3).AddTo(summary);
+                var undo=Ui.Btn("撤销",()=>UndoRule(first),"Link");
+                undo.Help("撤销此批仍有效的 "+count+" 项。保留之后单独修改的归属，不改动磁盘文件。");
+                AutomationProperties.SetName(undo,"撤销 "+name+"，"+meta);
+                undo.VerticalAlignment=VerticalAlignment.Center;
+                if(body.Children.Count>0)Ui.Line().Gap(0).AddTo(body);
+                Ui.Pair(summary.Gap(0,0,0,10),undo).Gap(10,10).AddTo(body);
             }
-            ShowPanel("已保存的归属更正",body);
+            ShowPanel("已保存的归属更正",body,width:522);
         }
     }
 }

@@ -1,85 +1,133 @@
-<UserControl x:Class="SpaceManager.StatsView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" SizeChanged="WindowResized">
+<UserControl x:Class="SpaceManager.StatsView" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation" xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" xmlns:local="clr-namespace:SpaceManager" SizeChanged="WindowResized">
+ <UserControl.Resources>
+  <GridLength x:Key="StatsType">75</GridLength>
+  <GridLength x:Key="StatsMeterWidth">200</GridLength>
+  <GridLength x:Key="StatsTime">108</GridLength>
+  <GridLength x:Key="StatsCount">96</GridLength>
+  <GridLength x:Key="StatsBytes">120</GridLength>
+  <GridLength x:Key="StatsDate">165</GridLength>
+  <local:UsageAmount x:Key="UsageBytes"/>
+  <ControlTemplate x:Key="RelativeTime" TargetType="ProgressBar">
+   <Grid x:Name="PART_Track">
+    <Border Background="{DynamicResource Pale}" CornerRadius="3"/>
+    <Border x:Name="PART_Indicator" HorizontalAlignment="Left" Background="{TemplateBinding Foreground}" CornerRadius="3"/>
+   </Grid>
+  </ControlTemplate>
+  <Style x:Key="HistoryRow" TargetType="ListBoxItem" BasedOn="{StaticResource {x:Type ListBoxItem}}">
+   <Setter Property="AutomationProperties.Name" Value="{Binding Name}"/>
+   <Setter Property="AutomationProperties.HelpText">
+    <Setter.Value><MultiBinding StringFormat="{}{0}　{1}&#x0a;累计前台时间　{2}&#x0a;前台次数　{3}&#x0a;最近记录　{4}">
+     <Binding Path="Name"/><Binding Path="WithSpace"/><Binding Path="Focus"/><Binding Path="Count"/><Binding Path="When"/>
+    </MultiBinding></Setter.Value>
+   </Setter>
+   <Setter Property="ToolTip" Value="{Binding (AutomationProperties.HelpText), RelativeSource={RelativeSource Self}}"/>
+  </Style>
+ </UserControl.Resources>
  <Grid>
   <Grid.RowDefinitions>
    <RowDefinition Height="Auto"/><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/>
    <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
   </Grid.RowDefinitions>
-  <DockPanel>
-   <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-    <Button x:Name="Export" Content="导出报告…" Margin="0,0,8,0" Click="SaveReport" ToolTip="仅导出当前筛选结果，不包含文件位置"/>
-    <Button x:Name="Refresh" Style="{StaticResource Primary}" Content="刷新历史" Click="RefreshClick" ToolTip="重新读取当前账户的 Windows 记录   F5"/>
-   </StackPanel>
-   <StackPanel>
-    <TextBlock Text="使用统计" Style="{StaticResource PageTitle}"/>
-    <TextBlock x:Name="Current" Text="Windows 系统历史" Style="{StaticResource Hint}" Margin="1,4,4,0" TextTrimming="CharacterEllipsis"/>
-   </StackPanel>
-  </DockPanel>
-  <Border x:Name="Summary" Grid.Row="1" Background="{DynamicResource Mint}" Padding="20,14" CornerRadius="13" Margin="0,17,0,15">
+  <StackPanel x:Name="StatsActions" Orientation="Horizontal">
+   <Button x:Name="Export" Style="{StaticResource ToolIcon}" Click="SaveReport" AutomationProperties.Name="导出报告" ToolTip="导出筛选结果，不包含文件位置"><local:ToolGlyph Symbol="Export" Width="20" Height="20"/></Button>
+   <Button x:Name="Refresh" Style="{StaticResource ToolIcon}" Click="RefreshClick" AutomationProperties.Name="刷新历史" ToolTip="刷新 Windows 使用历史   F5"><local:ToolGlyph Symbol="Refresh" Width="20" Height="20"/></Button>
+  </StackPanel>
+  <local:SelectionRail x:Name="Summary" Height="32">
+   <TabControl x:Name="Scope" Template="{StaticResource ScopeLayout}" Width="156" SelectedIndex="0" SelectionChanged="FilterChanged" AutomationProperties.Name="历史范围"
+               KeyboardNavigation.DirectionalNavigation="Cycle" KeyboardNavigation.TabNavigation="Once" Focusable="False">
+      <TabItem x:Name="AllUsage" AutomationProperties.Name="全部" Style="{StaticResource ScopeTab}">
+       <TabItem.Header><StackPanel Orientation="Horizontal">
+        <TextBlock Text="全部"/><TextBlock x:Name="Total" FontSize="12" Margin="6,0,0,0" Opacity=".85"/>
+       </StackPanel></TabItem.Header>
+      </TabItem>
+      <TabItem x:Name="AppUsage" AutomationProperties.Name="应用" Style="{StaticResource ScopeTab}">
+       <TabItem.Header><StackPanel Orientation="Horizontal">
+        <TextBlock Text="应用"/><TextBlock x:Name="Timed" FontSize="12" Margin="6,0,0,0" Opacity=".85"/>
+       </StackPanel></TabItem.Header>
+      </TabItem>
+      <TabItem x:Name="GameUsage" AutomationProperties.Name="游戏" Style="{StaticResource ScopeTab}">
+       <TabItem.Header><StackPanel Orientation="Horizontal">
+        <TextBlock Text="游戏"/><TextBlock x:Name="Mapped" FontSize="12" Margin="6,0,0,0" Opacity=".85"/>
+       </StackPanel></TabItem.Header>
+      </TabItem>
+   </TabControl>
+  </local:SelectionRail>
+  <Grid Grid.Row="2" Margin="0,0,0,13">
+   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Grid>
-    <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
-    <StackPanel>
-     <TextBlock Style="{StaticResource Hint}" Text="已识别总数"/>
-     <TextBlock x:Name="Total" Style="{StaticResource SectionTitle}" FontSize="23" Margin="0,4,0,0"/>
-    </StackPanel>
-    <StackPanel Grid.Column="1">
-     <TextBlock Style="{StaticResource Hint}" Text="应用"/>
-     <TextBlock x:Name="Timed" Style="{StaticResource SectionTitle}" FontSize="23" Margin="0,4,0,0"/>
-    </StackPanel>
-    <StackPanel Grid.Column="2">
-     <TextBlock Style="{StaticResource Hint}" Text="游戏"/>
-     <TextBlock x:Name="Mapped" Style="{StaticResource SectionTitle}" FontSize="23" Margin="0,4,0,0"/>
-    </StackPanel>
+    <TextBox x:Name="UsageFind" TextChanged="SearchChanged" Padding="34,7,40,7" AutomationProperties.Name="搜索应用和游戏"/>
+    <local:ToolGlyph Symbol="Search" Width="17" Height="17" Foreground="{DynamicResource Dim}" HorizontalAlignment="Left" Margin="11,0"/>
+    <TextBlock x:Name="Hint" Text="搜索应用或游戏" Style="{StaticResource Hint}" Margin="34,0,8,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
+    <Button x:Name="ClearSearch" Click="ClearFind" Style="{StaticResource Quiet}" Visibility="Collapsed"
+            HorizontalAlignment="Right" Margin="2,0" ToolTip="清除搜索" AutomationProperties.Name="清除搜索">
+     <local:ToolGlyph Symbol="Close" Width="16" Height="16"/>
+    </Button>
    </Grid>
-  </Border>
-  <Grid Grid.Row="2" Margin="0,0,0,12">
-   <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
-   <Grid>
-    <TextBox x:Name="UsageFind" TextChanged="SearchChanged" Padding="12,7" AutomationProperties.Name="搜索应用和游戏"/>
-    <TextBlock x:Name="Hint" Text="搜索应用或游戏" Style="{StaticResource Hint}" Margin="14,0,0,0" IsHitTestVisible="False" VerticalAlignment="Center"/>
-   </Grid>
-   <ComboBox Name="Scope" Grid.Column="1" Width="149" Margin="10,0,0,0" SelectionChanged="FilterChanged" AutomationProperties.Name="历史范围"/>
-   <ComboBox Name="Sort" Grid.Column="2" Width="139" Margin="10,0,0,0" SelectionChanged="FilterChanged" AutomationProperties.Name="历史顺序"/>
+   <ComboBox Name="Sort" Grid.Column="1" Width="134" Margin="10,0,0,0" SelectionChanged="FilterChanged" AutomationProperties.Name="历史顺序"/>
   </Grid>
   <Border Grid.Row="3" Style="{StaticResource Panel}" Padding="7,7,7,5">
    <Grid>
     <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-    <Grid Margin="14,3,23,7">
-     <Grid.ColumnDefinitions><ColumnDefinition Width="33"/><ColumnDefinition/><ColumnDefinition Width="130"/><ColumnDefinition Width="78"/><ColumnDefinition Width="156"/></Grid.ColumnDefinitions>
-     <TextBlock Text="#" Style="{StaticResource ColumnLabel}"/>
-     <TextBlock Grid.Column="1" Text="应用或游戏" Margin="42,0,0,0" Style="{StaticResource ColumnLabel}"/>
-     <TextBlock Grid.Column="2" Text="累计前台时间" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right" ToolTip="Windows 记录的累计前台时长，可能包含空闲时间"/>
-     <TextBlock Grid.Column="3" Text="前台次数" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right"/>
-     <TextBlock Grid.Column="4" Text="最近记录" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right" ToolTip="系统记录的时间戳，不保证是最后使用时间"/>
+    <Grid x:Name="LeaderHeader">
+     <Grid Margin="15,4,19,9" Height="22">
+      <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="34"/><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="{DynamicResource StatsType}"/><ColumnDefinition Width="{DynamicResource StatsMeterWidth}"/>
+      <ColumnDefinition Width="{DynamicResource StatsTime}"/><ColumnDefinition Width="{DynamicResource StatsCount}"/>
+      <ColumnDefinition Width="{DynamicResource StatsBytes}"/><ColumnDefinition Width="{DynamicResource StatsDate}"/>
+     </Grid.ColumnDefinitions>
+      <TextBlock Text="#" Style="{StaticResource ColumnLabel}" ToolTip="当前排序中的序号"/>
+      <TextBlock x:Name="NameHead" Grid.Column="2" Text="名称" Style="{StaticResource ColumnLabel}"/>
+      <TextBlock Grid.Column="3" Text="分类" Style="{StaticResource ColumnLabel}"/>
+      <TextBlock x:Name="TimeHead" Grid.Column="5" Text="累计前台时间" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right" ToolTip="Windows 记录的累计前台时长，可能包含空闲时间"/>
+      <TextBlock x:Name="CountHead" Grid.Column="6" Text="前台次数" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right"/>
+      <TextBlock x:Name="SpaceHead" Grid.Column="7" Text="占用空间" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right" ToolTip="在线磁盘的已核实占用"/>
+      <TextBlock x:Name="DateHead" Grid.Column="8" Text="最近记录" Style="{StaticResource ColumnLabel}" HorizontalAlignment="Right" ToolTip="系统记录的时间戳，不保证是最后使用时间"/>
+     </Grid>
     </Grid>
-    <ListBox Name="Leaders" Grid.Row="1" PreviewMouseLeftButtonUp="ShowApp" KeyDown="LeaderKey"
+    <ListBox Name="Leaders" ItemContainerStyle="{StaticResource HistoryRow}" Grid.Row="1" PreviewMouseLeftButtonUp="ShowApp" KeyDown="LeaderKey"
       VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling"
       ScrollViewer.HorizontalScrollBarVisibility="Disabled" HorizontalContentAlignment="Stretch" Cursor="Hand" AutomationProperties.Name="Windows 使用历史">
      <ListBox.ItemTemplate>
       <DataTemplate>
-       <Grid Margin="7,5,7,6" ToolTip="{Binding Name}">
-        <Grid.ColumnDefinitions><ColumnDefinition Width="33"/><ColumnDefinition/><ColumnDefinition Width="130"/><ColumnDefinition Width="78"/><ColumnDefinition Width="156"/></Grid.ColumnDefinitions>
-        <TextBlock Text="{Binding Rank}" Style="{StaticResource Hint}" VerticalAlignment="Center"/>
-        <Border Grid.Column="1" Background="{DynamicResource Pale}" CornerRadius="7" Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center" Loaded="LogoLoaded" Unloaded="LogoUnloaded" DataContextChanged="LogoChanged"/>
-        <StackPanel Grid.Column="1" Margin="42,0,8,0">
-         <TextBlock Text="{Binding Name}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" TextWrapping="NoWrap"/>
-         <TextBlock Text="{Binding WithSpace}" TextTrimming="CharacterEllipsis" Style="{StaticResource Hint}" FontSize="11.5" Margin="0,2,0,0"/>
-        </StackPanel>
-        <StackPanel Grid.Column="2" VerticalAlignment="Center">
-         <TextBlock Text="{Binding Focus}" HorizontalAlignment="Right" FontWeight="SemiBold" FontSize="13"/>
-         <ProgressBar Minimum="0" Maximum="1" Value="{Binding Relative}" Height="4" Margin="12,5,0,0" BorderThickness="0" Background="{DynamicResource Pale}" Foreground="{DynamicResource Accent}"/>
-        </StackPanel>
-        <TextBlock Grid.Column="3" Text="{Binding Count}" FontSize="13" HorizontalAlignment="Right" VerticalAlignment="Center"/>
-        <TextBlock Grid.Column="4" Text="{Binding When}" FontSize="12.5" Foreground="{DynamicResource Sub}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+       <Grid Margin="14,0,18,0" Height="49">
+        <Grid.ColumnDefinitions>
+      <ColumnDefinition Width="34"/><ColumnDefinition Width="44"/><ColumnDefinition Width="*"/>
+      <ColumnDefinition Width="{DynamicResource StatsType}"/><ColumnDefinition Width="{DynamicResource StatsMeterWidth}"/>
+      <ColumnDefinition Width="{DynamicResource StatsTime}"/><ColumnDefinition Width="{DynamicResource StatsCount}"/>
+      <ColumnDefinition Width="{DynamicResource StatsBytes}"/><ColumnDefinition Width="{DynamicResource StatsDate}"/>
+     </Grid.ColumnDefinitions>
+        <TextBlock Text="{Binding Rank}" Style="{StaticResource Hint}" FontSize="12.5"/>
+        <Border Grid.Column="1" Width="32" Height="32" HorizontalAlignment="Left" VerticalAlignment="Center"
+                Loaded="LogoLoaded" Unloaded="LogoUnloaded" DataContextChanged="LogoChanged"/>
+        <TextBlock Name="RowName" Grid.Column="2" Text="{Binding Name}" FontSize="14.5" FontWeight="SemiBold" Margin="0,0,12,0"/>
+        <TextBlock Grid.Column="3" Text="{Binding Source}" Style="{StaticResource Hint}"/>
+        <ProgressBar x:Name="DurationBar" Grid.Column="4" Height="5" Margin="8,0,0,0" Minimum="0" Maximum="1"
+                     Template="{StaticResource RelativeTime}" Value="{Binding Relative,Mode=OneWay}" IsHitTestVisible="False"
+                     Foreground="{DynamicResource MeterFill}"/>
+        <TextBlock Name="RowTime" Grid.Column="5" Text="{Binding Focus}" HorizontalAlignment="Right" FontWeight="SemiBold" FontSize="13.5"/>
+        <TextBlock Name="RowCount" Grid.Column="6" Text="{Binding Count}" HorizontalAlignment="Right" FontSize="13" Foreground="{DynamicResource Sub}"/>
+        <TextBlock Name="RowSpace" Grid.Column="7" Text="{Binding Occupied,Converter={StaticResource UsageBytes}}" HorizontalAlignment="Right" FontSize="13" Foreground="{DynamicResource Sub}"/>
+        <Border Grid.Column="2" Grid.ColumnSpan="7" Height="1" VerticalAlignment="Bottom" Background="{DynamicResource Edge_EEF2F3}" Opacity=".65" IsHitTestVisible="False"/>
+        <TextBlock Name="RowDate" Grid.Column="8" Text="{Binding When}" HorizontalAlignment="Right" FontSize="12.5" Foreground="{DynamicResource Sub}"/>
        </Grid>
       </DataTemplate>
      </ListBox.ItemTemplate>
     </ListBox>
-    <TextBlock Grid.Row="1" Name="Empty" Style="{StaticResource Body}" TextAlignment="Center" HorizontalAlignment="Center" MaxWidth="460" TextWrapping="Wrap" VerticalAlignment="Center" Margin="20"/>
+    <StackPanel Grid.Row="1" VerticalAlignment="Center" Margin="12" Visibility="{Binding Visibility, ElementName=Empty}">
+    <local:EmptyArt x:Name="ResultMark" Subject="Stats" Width="76" Height="76" Margin="0,0,0,11"/>
+    <TextBlock Name="Empty" Style="{StaticResource Body}" TextAlignment="Center" HorizontalAlignment="Center" MaxWidth="460" TextWrapping="Wrap"/>
+    <Button Name="Retry" Style="{StaticResource Flat}" Content="重新读取" Click="RefreshClick" HorizontalAlignment="Center"
+            Margin="0,15,0,0" Visibility="Collapsed" IsEnabled="{Binding IsEnabled,ElementName=Refresh}" AutomationProperties.Name="重新读取使用历史"/>
+   </StackPanel>
    </Grid>
   </Border>
   <DockPanel Grid.Row="4" Margin="0,6,0,0">
-   <Button DockPanel.Dock="Right" Content="统计说明" Style="{StaticResource Link}" Click="Explain"/>
-   <TextBlock x:Name="SpanNote" Text="只读 Windows 历史。缺少记录不代表从未使用。" Style="{StaticResource Hint}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,9,0"/>
+   <Button DockPanel.Dock="Right" Style="{StaticResource ToolIcon}" Click="Explain" ToolTip="统计说明" AutomationProperties.Name="统计说明">
+    <local:ToolGlyph Symbol="Info" Width="18" Height="18" Foreground="{DynamicResource Sub}"/>
+   </Button>
+   <TextBlock x:Name="Current" DockPanel.Dock="Right" Text="Windows 使用历史" Style="{StaticResource Hint}" Margin="6,0,12,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+   <TextBlock x:Name="SpanNote" Text="" Style="{StaticResource Hint}" FontSize="12.5" TextWrapping="Wrap" VerticalAlignment="Center" Margin="0,0,9,0"/>
   </DockPanel>
  </Grid>
 </UserControl>

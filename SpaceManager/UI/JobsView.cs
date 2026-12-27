@@ -7,82 +7,156 @@ using System.Windows.Input;
 
 namespace SpaceManager
 {
-    internal sealed class JobsView : UserControl, ISpaceView
+    internal sealed partial class JobsView : UserControl, ISpaceView
     {
         private readonly MainWindow host;
-        private readonly StackPanel rows = new StackPanel();
-        private readonly TextBox find;
-        private readonly ComboBox status;
-        private readonly ScrollViewer scroll;
         private List<JobHeader> records = new List<JobHeader>();
+        private bool resetting;
+
         public JobsView(MainWindow owner)
         {
             host = owner;
-            var root = new DockPanel();
-            Content = root;
-            var head = new StackPanel();
-            Ui.Text("操作记录", "PageTitle").AddTo(head);
-            Ui.Text("每次跨盘移动和回收都保留逐项结果。中断的任务需要重新核对。", "Hint").Gap(4).AddTo(head);
-            var open = Ui.Btn("打开回收站", () => host.Try(Shell.OpenBin));
-            open.VerticalAlignment = VerticalAlignment.Center;
-            var top = Ui.Pair(head, open).AddTo(root);
-            DockPanel.SetDock(top, Dock.Top);
-            status = new ComboBox { ItemsSource = new[] { "全部任务", "需要核对", "已完成" }, SelectedIndex = 0, Width = 132 };
-            find = Ui.Edit("", "搜索文件名或任务状态");
-            status.Gap(0, 0, 12);
-            var query = new DockPanel();
-            DockPanel.SetDock(status, Dock.Right);
-            status.AddTo(query);
-            var label = Ui.Text("查找记录", "Hint").Gap(0, 0, 0, 11).AddTo(query);
-            DockPanel.SetDock(label, Dock.Left);
-            find.AddTo(query);
-            DockPanel.SetDock(query, Dock.Top);
-            query.Gap(18, 14).AddTo(root);
-            scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = rows };
-            scroll.AddTo(root);
-            status.SelectionChanged += (s, e) => Fill();
-            find.TextChanged += (s, e) => Fill();
+            InitializeComponent();
+            WheelMotion.Attach(Rows);
+            host.Header(PageId.Jobs, FilterRail);
+            host.Header(PageId.Jobs, OpenBin, true);
+            host.PageBar.SizeChanged += (s, e) => Fit();
+            FilterRail.IsVisibleChanged += (s, e) => Fit();
+            Status.SelectionChanged += (s, e) =>
+            {
+                FilterRail.Select(Status.SelectedItem as TabItem);
+                if (!resetting) Fill();
+            };
+            Find.TextChanged += (s, e) => { if (!resetting) Fill(); };
+            FilterRail.Select(Status.SelectedItem as TabItem);
+            Fit();
         }
-        public void Tick()
-        {
-        }
+        private void Fit() => Status.Width = Math.Min(237, Math.Max(147, host.PageBar.ActualWidth - 10));
+        public void Tick() { }
         public void FocusSearch()
         {
-            find.Focus();
-            find.SelectAll();
+            Find.Focus();
+            Find.SelectAll();
         }
         public void Reload()
         {
             records = host.Db.Jobs(500);
             Fill();
         }
+        private void ClearClick(object sender, RoutedEventArgs args)
+        {
+            Find.Clear();
+            Find.Focus();
+        }
+        private void ResetClick(object sender, RoutedEventArgs args)
+        {
+            resetting = true;
+            try { Status.SelectedIndex = 0; Find.Clear(); }
+            finally { resetting = false; }
+            Fill();
+            Find.Focus();
+        }
+        private void OpenBinClick(object sender, RoutedEventArgs args) => host.Try(Shell.OpenBin);
+        private void OpenJob(object sender, RoutedEventArgs args)
+        {
+            if (sender is Button { DataContext: JobLine line }) Show(line);
+        }
+        private void OnListKey(object sender, KeyEventArgs e)
+        {
+            if (e.Key != Key.Enter && e.Key != Key.Space || Keyboard.Modifiers != ModifierKeys.None) return;
+            var item = Ui.Parent<ListBoxItem>(e.OriginalSource as DependencyObject);
+            if ((item?.DataContext ?? Rows.SelectedItem) is not JobLine line) return;
+            e.Handled = true;
+            Show(line);
+        }
+        private void Show(JobLine line)
+        {
+            Rows.SelectedItem = line;
+            (Rows.ItemContainerGenerator.ContainerFromItem(line) as ListBoxItem)?.Focus();
+            host.Try(() =>
+            {
+                var job = host.Db.Job(line.Id);
+                if (job == null)
+                {
+                    Reload();
+                    host.Toast("找不到这条记录，列表已更新。", true);
+                    return;
+                }
+                host.JobDetail(job);
+            });
+        }
         private void Fill()
         {
-            rows.Children.Clear();
-            foreach (var r in records.Where(i => ((status.SelectedIndex == 0) || (status.SelectedIndex == 1 && (i.Status != "已完成" && i.Status != "已恢复" && i.Status != "已核对")) || (status.SelectedIndex == 2 && (i.Status=="已完成" || i.Status=="已恢复"))) &&
-                (i.Label + " " + i.Action + " " + i.Status + " " + i.Note).IndexOf(find.Text.Trim(), StringComparison.OrdinalIgnoreCase) >= 0))
+            string query = Find.Text.Trim();
+            int filter = Status.SelectedIndex;
+            var lines = new List<JobLine>();
+            string day = null;
+            foreach (var record in records)
             {
-                var info = new StackPanel();
-                Ui.Text(r.Action + "　" + r.Label, "SectionTitle", "Ink", 15).AddTo(info);
-                Ui.Text(r.Time + "   ·   " + r.Summary, "Hint").Gap(5).AddTo(info);
-                if (!r.Finished)
-                    Ui.Text("中断后未自动恢复，请核对源和目标。", "Body", "#995A28", 13).Gap(4).AddTo(info);
-                else if (r.Status != "已完成" && r.Status!="已恢复")
-                    Ui.Text(r.Note, "Body", "#995A28", 13).Gap(4).AddTo(info);
-                var next = Ui.Row(Ui.Badge(r.Status, (r.Status=="已完成" || r.Status=="已恢复") ? "Green" : "#8D561D", (r.Status=="已完成" || r.Status=="已恢复") ? "Mint" : "#FCEDDB"), Ui.Glyph("\uE76C", 13, "Dim").Gap(0, 0, 15));
-                var cell = Ui.Btn("查看操作记录", () => host.Try(() => host.JobDetail(host.Db.Job(r.Id))));
-                cell.Content = Ui.Pair(info, next);
-                cell.HorizontalContentAlignment = HorizontalAlignment.Stretch;
-                cell.Padding = new Thickness(18, 15, 18, 15);
-                cell.Gap(0, 10).AddTo(rows);
+                if (filter == 1 && !JobLine.NeedsReview(record) || filter == 2 && !JobLine.Done(record)) continue;
+                if (query != "" && (record.Label + " " + record.Action + " " + record.Status + " " + record.Note)
+                    .IndexOf(query, StringComparison.OrdinalIgnoreCase) < 0) continue;
+                var line = new JobLine(record, day);
+                day = line.Day;
+                lines.Add(line);
             }
-            if (rows.Children.Count == 0)
+            Rows.ItemsSource = lines;
+            Ui.FindChild<ScrollViewer>(Rows)?.ScrollToTop();
+            Placeholder.Visibility = Ui.Show(Find.Text.Length == 0);
+            Clear.Visibility = Ui.Show(Find.Text.Length > 0);
+            Surface.Visibility = Ui.Show(lines.Count != 0);
+            Empty.Visibility = Ui.Show(lines.Count == 0);
+            Count.Text = lines.Count == 0 ? "" : lines.Count.ToString("N0", Info.Display) + " 条";
+            bool first = records.Count == 0 && filter == 0 && query == "";
+            Mark.Subject = first ? EmptySubject.History : EmptySubject.Search;
+            Message.Text = first ? "还没有文件操作" : query != "" ? "未找到匹配的记录" :
+                filter == 1 ? "没有需要核对的任务" : "还没有已完成的任务";
+            Reset.Visibility = Ui.Show(!first);
+        }
+
+        internal sealed class JobLine
+        {
+            internal string Id { get; }
+            public string Day { get; }
+            public string Clock { get; }
+            public string Title { get; }
+            public string Action { get; }
+            public string Summary { get; }
+            public string Description { get; }
+            public string Status { get; }
+            public string Warning { get; }
+            public bool Attention { get; }
+            public ToolSymbol Symbol { get; }
+            public Visibility ShowWarning => Ui.Show(!string.IsNullOrWhiteSpace(Warning));
+            public Visibility ShowDay { get; }
+            internal static bool Done(JobHeader r) => r.Status == "已完成" || r.Status == "已恢复";
+            internal static bool NeedsReview(JobHeader r) => !Done(r) && r.Status != "已核对";
+
+            internal JobLine(JobHeader record, string previousDay)
             {
-                var empty = new StackPanel();
-                Ui.Glyph("\uE81C", 34, "Green").Gap(18, 14).AddTo(empty);
-                Ui.Text(records.Count == 0 ? "还没有文件操作" : "未找到匹配的任务", "SectionTitle").AddTo(empty).HorizontalAlignment = HorizontalAlignment.Center;
-                Ui.Text(records.Count == 0 ? "从文件整理中移动或回收资料后，可在这里查看结果。" : "更换关键词或筛选条件。", "Body").Gap(8, 22).AddTo(empty).HorizontalAlignment = HorizontalAlignment.Center;
-                Ui.Card(empty).AddTo(rows);
+                Id = record.Id;
+                bool valid = record.Stamp > 0 && record.Stamp <= DateTime.MaxValue.Ticks;
+                var time = valid ? new DateTime(record.Stamp, DateTimeKind.Utc).ToLocalTime() : default;
+                Day = valid ? time.ToString("yyyy 年 M 月 d 日", Info.Display) : "日期未知";
+                ShowDay = Ui.Show(previousDay != Day);
+                Clock = valid ? time.ToString("HH:mm", Info.Display) : "—";
+                Title = string.IsNullOrWhiteSpace(record.Label) ? record.Action : record.Label;
+                Action = Title == record.Action ? "" : record.Action ?? "";
+                Summary = record.Summary;
+                Status = record.Status;
+                Attention = NeedsReview(record);
+                Warning = !record.Finished ? "上次任务中断，未自动恢复。请核对源和目标。" : Attention ? record.Note : "";
+                Symbol = (record.Action ?? "") switch
+                {
+                    "复制" or "复制回原位置" => ToolSymbol.Copy,
+                    "移入回收站" or "缓存回收" => ToolSymbol.Trash,
+                    "重命名" => ToolSymbol.Rename,
+                    "新建文件夹" => ToolSymbol.Folder,
+                    "移动" or "跨盘移动" or "同盘移动" => ToolSymbol.Move,
+                    _ => ToolSymbol.Link
+                };
+                Description = string.Join("\n", new[] { Title, Action, Status, valid ? record.Time : Day, Summary, Warning }
+                    .Where(t => !string.IsNullOrWhiteSpace(t)));
             }
         }
     }

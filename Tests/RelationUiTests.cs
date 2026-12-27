@@ -136,7 +136,7 @@ namespace SpaceManager.Tests
                     Click(Control("查看依据 海岛旅行"));Shot(main.Frame,"links-night");main.CloseBoard();
                     Eq(main.Current,PageId.Collections);main.SetAppearance(false);
                 });
-                Case("B06 • 22 条关联按位置分组、展开、跨页选择与收起，批次不会自动勾上整组",()=>{
+                Case("B06 • 22 条关联按位置分组、展开、跨屏选择与收起，批次不会自动勾上整组",()=>{
                     var folder=volumes.Folder(volumes.First,"转场素材");
                     var refs=new List<string>();
                     for(int i=0;i<18;i++)
@@ -154,8 +154,10 @@ namespace SpaceManager.Tests
                     var group=Descendants<Button>(Board().Scene).Single(x=>AutomationProperties.GetName(x).StartsWith("展开 "));
                     Shot(main.Frame,"links-group");Click(group);Pump();
                     Eq(Board().GroupPath,folder);Eq(Board().SelectedCount,0);
-                    CheckButtons();Pick(Path.Combine(folder,"转场-00.mov"));
-                    Click(Control("下一页关联"));Eq(Board().Page,1);var another=Descendants<CheckBox>(Board().Scene).Select(x=>x.Tag as CatalogEntry).First(x=>x!=null && Ntfs.Under(x.Path,folder));
+                    Require(Board().ScrollLimit>0);Pick(Path.Combine(folder,"转场-00.mov"));
+                    Board().ScrollBoard(Board().ScrollLimit);Pump();Require(Board().ScrollOffset>0);
+                    var another=Descendants<CheckBox>(Board().Scene).Select(x=>x.Tag as CatalogEntry)
+                        .Single(x=>x?.Path==Path.Combine(folder,"转场-17.mov"));
                     Pick(another.Path);
                     Eq(Board().SelectedCount,2);Shot(main.Frame,"links-multiple");
                     Click(Control("全部位置"));Eq(Board().GroupPath,"");Eq(Board().SelectedCount,2);

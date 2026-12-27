@@ -41,11 +41,21 @@ namespace SpaceManager
     {
         internal readonly List<CatalogEntry> Rows=new List<CatalogEntry>();
         internal bool HasMore;
-        internal long TotalBytes,TotalFiles;
+        internal long TotalBytes,TotalFiles,HiddenBytes;
+        internal long VisibleBytes=>TotalBytes-HiddenBytes;
     }
 
     internal sealed partial class FileIndex
     {
+        private static void RegisterVisibility(IndexSql db,PrivateSpace privacy)
+        {
+            db.Db.CreateFunction<string,string,string,string,bool>("display_entry",(volume,key,owner,path)=>
+                !privacy.Owner(owner,volume) && !privacy.Path(volume,path,key));
+        }
+        // volume 仅为内部列名或参数名，文件名、路径和查询均保持参数化。
+        private static string VisibleEntry(string volume)=>@" AND display_entry("+volume+@",e.k,
+(SELECT owner FROM decision WHERE t=CASE WHEN e.bill>0 THEN e.bill ELSE e.tag END),
+CASE WHEN e.folder=1 THEN e.dir ELSE rtrim((SELECT dir FROM entry WHERE g=e.g AND n=e.p),'\')||'\'||e.name END) ";
         private const string ChargedFiles="folder=0 AND skip IS NULL AND bill>0 AND bytes>0";
         private const string EmptyFiles="folder=0 AND skip IS NULL AND bill>0 AND bytes=0";
         internal const string CatalogSchema="CREATE INDEX IF NOT EXISTS by_size ON entry(g,bytes DESC,n,bill) WHERE "+ChargedFiles+
@@ -103,18 +113,23 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
 
         // 文件类直接投影为实际计量的文件。只读取每盘需要的前若干项，跨盘归并保留稳定顺序。
         // 对旧索引可读，下一次写入时自动创建大小索引。
-        internal CatalogPage CategoryFiles(IEnumerable<Volume> volumes,string kind,int offset,int size,CancellationToken token)
+        internal CatalogPage CategoryFiles(IEnumerable<Volume> volumes,string kind,int offset,int size,CancellationToken token,PrivateSpace privacy=null)
         {
             if(!Kind.ByFile(kind) || size is <1 or >512 || offset<0)
                 throw new ArgumentOutOfRangeException();
             var page=new CatalogPage();
             using var db=Read();
             using var cancel=db.CancelOn(token);
-            var hint=db.Long("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_size'")!=0?" INDEXED BY by_size ":" ";
+            bool ordered=db.Long("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_size'")!=0;
+            var hint=ordered?" INDEXED BY by_size ":" ";
             bool hasEmpty=db.Long("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_empty_charge'")!=0;
             var scope=new List<Volume>();
             var sources=new List<string>();
             var args=new List<object>{kind,offset,size+1};
+            string firstPage=null;
+            var omitted=new Dictionary<long,HashSet<string>>();
+            if(privacy?.Active==true)
+                db.Db.CreateFunction<long,string,bool>("display_owner",(g,owner)=>!omitted.TryGetValue(g,out var ids) || !ids.Contains(owner));
             foreach(var v in volumes.GroupBy(x=>x.Id,Info.CI).Select(x=>x.First()).OrderBy(x=>x.Id,Info.CI))
             {
                 token.ThrowIfCancellationRequested();
@@ -122,33 +137,78 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
                 var g=Active(db,v);
                 var parts=v.Breakdown.Where(x=>x.Kind==kind).ToArray();
                 page.TotalBytes=checked(page.TotalBytes+parts.Sum(x=>x.Bytes));
-                long zero=db.Long("SELECT count(*) FROM entry "+(hasEmpty?"INDEXED BY by_empty_charge ":"")+
-                    "WHERE g=$0 AND "+EmptyFiles+" AND bill IN (SELECT t FROM decision WHERE g=$0 AND kind=$1)",g,kind);
-                page.TotalFiles=checked(page.TotalFiles+Math.Max(0,parts.Sum(x=>x.Files)-zero));
-                // 合并各盘已排序的名次。先确定这一页的主键，最后才为显示行解析路径。
+                string extra="",skip="";
+                var visible=parts;
+                if(privacy?.Active==true)
+                {
+                    var excluded=parts.Where(p=>privacy.Hidden(p,v.Id)).ToArray();
+                    if(excluded.Length>0)
+                    {
+                        var owners=omitted[g]=new HashSet<string>(excluded.Select(p=>p.Owner),Info.CI);
+                        visible=parts.Where(p=>!owners.Contains(p.Owner)).ToArray();
+                        page.HiddenBytes+=excluded.Sum(p=>p.Bytes);
+                        extra=" AND display_owner(g,owner)";
+                    }
+                }
+                bool noEmpty=hasEmpty && db.Long("SELECT 1 FROM entry INDEXED BY by_empty_charge WHERE g=$0 AND "+EmptyFiles+" LIMIT 1",g)==0;
+                long zero=noEmpty?0:db.Long("SELECT count(*) FROM entry "+(hasEmpty?"INDEXED BY by_empty_charge ":"")+
+                    "WHERE g=$0 AND "+EmptyFiles+" AND bill IN (SELECT t FROM decision WHERE g=$0 AND kind=$1"+extra+")",g,kind);
+                long total=Math.Max(0,visible.Sum(x=>x.Files)-zero);
+                if(privacy?.HasFiles==true)
+                {
+                    // 用带创建时间的文件身份点查实际计费行，处理重命名、硬链接和同名替换。
+                    var hidden=new HashSet<long>();
+                    foreach(var item in privacy.Items.Where(i=>i.Key!="" && Info.CI.Equals(i.Volume,v.Id)))
+                    {
+                        token.ThrowIfCancellationRequested();
+                        db.Read("SELECT n,bytes FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' AND k=$1 AND "+ChargedFiles+
+                            " AND bill IN (SELECT t FROM decision WHERE g=$0 AND kind=$2"+extra+")",r=>{
+                                if(hidden.Add(r.GetInt64(0)))page.HiddenBytes+=r.GetInt64(1);
+                            },g,item.Key,kind);
+                    }
+                    total-=hidden.Count;
+                    // 仅拼接来自整型列的内部行号，避免大量隐藏项超过 SQLite 的参数上限。
+                    if(hidden.Count>0)skip=" AND n NOT IN ("+string.Join(",",hidden.Select(x=>x.ToString(System.Globalization.CultureInfo.InvariantCulture)))+")";
+                }
+                page.TotalFiles=checked(page.TotalFiles+Math.Max(0,total));
                 var parameter="$"+args.Count;
+                // 只在单盘、无隐藏条件、浅页时试读大小索引前段。找不到额外一项时仍执行完整查询。
+                if(scope.Count==0 && ordered && privacy?.Active!=true && (long)offset+size<=256 && total>(long)offset+size)
+                    firstPage="SELECT e.g,e.n,e.bytes,0 AS disk FROM (SELECT g,n,bytes,bill FROM entry"+hint+
+                        " WHERE g="+parameter+" AND "+ChargedFiles+@" ORDER BY bytes DESC,n LIMIT 1024) e
+ CROSS JOIN decision d ON d.t=e.bill AND d.g=e.g WHERE d.kind=$0 ORDER BY e.bytes DESC,e.n";
                 sources.Add("SELECT g,n,bytes,"+scope.Count+" AS disk FROM entry"+hint+" WHERE g="+parameter+" AND "+ChargedFiles+
-                    " AND bill IN (SELECT t FROM decision WHERE g="+parameter+" AND kind=$0) ORDER BY bytes DESC,n");
+                    " AND bill IN (SELECT t FROM decision WHERE g="+parameter+" AND kind=$0"+extra+")"+skip+" ORDER BY bytes DESC,n");
                 args.Add(g);scope.Add(v);
             }
             if(sources.Count==0)return page;
             // 同大小文件可能有数十万，单盘按索引直接截取，多盘先限制每支，再归并可见页。
             string ranked=sources.Count==1?sources[0]:string.Join(" UNION ALL ",sources.Select(q=>
                 "SELECT * FROM ("+q+" LIMIT ($1+$2))"))+" ORDER BY bytes DESC,disk,n";
-            var sql="WITH ranked AS MATERIALIZED ("+ranked+
-                " LIMIT $2 OFFSET $1) SELECT "+CatalogColumns+
-                ",a.disk FROM ranked a CROSS JOIN entry e ON e.g=a.g AND e.n=a.n "+CatalogJoins+
-                " ORDER BY a.bytes DESC,a.disk,a.n";
-            db.Read(sql,r=>{
-                if(page.Rows.Count==size){page.HasMore=true;return;}
-                page.Rows.Add(ReadEntry(r,scope[r.GetInt32(16)]));
-            },args.ToArray());
+            void Fetch(string selection)
+            {
+                var sql="WITH ranked AS MATERIALIZED ("+selection+
+                    " LIMIT $2 OFFSET $1) SELECT "+CatalogColumns+
+                    ",a.disk FROM ranked a CROSS JOIN entry e ON e.g=a.g AND e.n=a.n "+CatalogJoins+
+                    " ORDER BY a.bytes DESC,a.disk,a.n";
+                db.Read(sql,r=>{
+                    if(page.Rows.Count==size){page.HasMore=true;return;}
+                    page.Rows.Add(ReadEntry(r,scope[r.GetInt32(16)]));
+                },args.ToArray());
+            }
+            if(sources.Count==1 && firstPage!=null)
+            {
+                Fetch(firstPage);
+                if(page.HasMore)return page;
+                page.Rows.Clear();
+            }
+            Fetch(ranked);
             return page;
         }
 
         // 合集和关系选择器只返回已发布索引中的具体文件或目录。路径查找将反斜杠、% 和 _ 视为普通字符。
         internal CatalogPage BrowseCatalog(IEnumerable<Volume> volumes,string query,int offset,int size,CancellationToken token,
-            string parentPath=null,string kind=null)
+            string parentPath=null,string kind=null,PrivateSpace privacy=null)
         {
             if(size is <1 or >200 || offset<0)throw new ArgumentOutOfRangeException();
             var page=new CatalogPage();
@@ -161,6 +221,7 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
             var sources=new List<string>();
             var scope=new List<Volume>();
             var args=new List<object>{pattern,size+1,offset};
+            if(privacy?.Active==true)RegisterVisibility(db,privacy);
             string byName=pathQuery?@"(CASE WHEN e.folder=1 THEN e.dir ELSE rtrim(p.dir,'\')||'\'||e.name END) LIKE $0 ESCAPE '\'":
                 @"e.name LIKE $0 ESCAPE '\'";
             foreach(var v in volumes.Where(v=>v.Generation>0 && v.IndexError==null).GroupBy(v=>v.Id,Info.CI).Select(g=>g.First()).OrderBy(v=>v.Name,Info.CI))
@@ -171,12 +232,13 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
                 var parent=parentPath==null?null:FindFolder(db,g,parentPath);
                 if(parentPath!=null && parent==null)continue;
                 string table=pathQuery?
-                    "entry p INDEXED BY by_level CROSS JOIN entry e INDEXED BY by_parent ON e.g=p.g AND e.p=p.n":"entry e";
+                    "entry p INDEXED BY by_directory CROSS JOIN entry e INDEXED BY by_parent ON e.g=p.g AND e.p=p.n":"entry e";
                 string joins=" ";
                 if(kind!=null)joins+=" JOIN decision d ON d.g=e.g AND d.t=CASE WHEN e.bill>0 THEN e.bill ELSE e.tag END ";
                 string where=" WHERE "+(pathQuery?"p.folder=1 AND p.g=$"+args.Count+" AND ":"")+
                     "e.g=$"+args.Count+" AND e.n>1 AND e.skip IS NULL AND e.k<>'' AND "+byName;
                 args.Add(g);
+                if(privacy?.Active==true){where+=VisibleEntry("$"+args.Count);args.Add(v.Id);}
                 if(pathQuery && query.LastIndexOf('\\')>0)
                 {
                     string pre=query.Substring(0,query.LastIndexOf('\\'));

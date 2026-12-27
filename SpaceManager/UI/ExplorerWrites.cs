@@ -10,11 +10,11 @@ namespace SpaceManager
 {
     public partial class FilesView
     {
-        private void NewFolderClick(object sender,RoutedEventArgs e)=>ChangeName(null);
-        private void PasteClick(object sender,RoutedEventArgs e)=>PasteCopies();
+        private bool CanWriteHere=>!reading && !unavailable && !string.IsNullOrEmpty(current) &&
+            host.Data.Drive(currentId)?.CanChange==true;
         private void PasteCopies()
         {
-            if(!host.Idle() || !PasteHere.IsEnabled)return;
+            if(!host.Idle() || !CanWriteHere)return;
             host.Try(()=>
             {
                 ValidateCurrent();
@@ -26,7 +26,7 @@ namespace SpaceManager
         }
         private async void ChangeName(FileRow sourceItem)
         {
-            if(!host.Idle() || !NewFolderButton.IsEnabled)return;
+            if(!host.Idle() || !CanWriteHere)return;
             var path=current;var id=currentId;var key=currentKey;
             try
             {
@@ -41,7 +41,7 @@ namespace SpaceManager
                     var names=new HashSet<string>(source.Select(x=>x.Name),Info.CI);
                     for(int i=2;names.Contains(proposed);i++)proposed="新建文件夹 ("+i+")";
                 }
-                var name=Ui.AskText(host,rename?"重命名":"新建文件夹",prompt,proposed,rename?"确认更名":"创建",false);
+                var name=Ui.AskText(host,rename?"重命名":"新建文件夹",prompt,proposed,rename?"确认更名":"创建",false,keepExtension:rename && !sourceItem.Folder);
                 if(name==null||rename&&name==sourceItem.Name)return;
                 if(!Ntfs.Same(current,path)||currentId!=id || key!=currentKey)throw new IOException("目录已经改变，未操作。");
                 var worker=new Transfers(host.Db,new FilePolicy(host.Data,host.Db.DirectoryPath));

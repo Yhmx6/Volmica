@@ -12,12 +12,13 @@ using System.Windows.Threading;
 
 namespace SpaceManager
 {
-    // 每帧持有稳定的卷与对象身份。列表页码与焦点只属于该帧。
+    // 每帧持有稳定的卷与对象身份。滚动位置与焦点随导航帧恢复，Page 仅用于索引分块。
     internal sealed class NavFrame
     {
         internal string Volume="", Path="", Key="", Category="", Owner="", Label="", Query="", Focus="", Mode="folder";
         internal long? Bytes;
         internal int Page, Size;
+        internal double ScrollY;
         internal bool ByName;
         internal long Generation;
         internal NavFrame Copy()=>(NavFrame)MemberwiseClone();
@@ -30,7 +31,7 @@ namespace SpaceManager
         internal bool Directory, Blocked;
         internal string Token => Key+"|"+Path+"|"+Owner;
     }
-    internal sealed class AnalysisPage
+    internal sealed partial class AnalysisPage
     {
         internal List<AnalysisRow> Items = new List<AnalysisRow>();
         internal int Total;
@@ -45,26 +46,20 @@ namespace SpaceManager
         private CancellationTokenSource readingDirectory;
         private int mapPage;
         private string mapFocus,savedDisk;
-        private static FrameworkElement RowSymbol(bool directory)
-        {
-            var mark=new System.Windows.Shapes.Path{Data=Geometry.Parse(MapPaint.IconFor(directory?"文件夹":"文档")),
-                Stretch=Stretch.Uniform,Stroke=Desk.Focus,StrokeThickness=1.5,Width=17,Height=17,
-                StrokeLineJoin=PenLineJoin.Round,VerticalAlignment=VerticalAlignment.Center};
-            return mark.Gap(0,0,0,11);
-        }
-        private int RowsPerPage=>Math.Max(3,(int)((Math.Max(350,ActualHeight)-224)/45));
+        private const int RowsPerChunk=64;
+        private static int AnalysisPitch(NavFrame frame)=>frame.Mode=="search"?54:44;
         private void ResizeAnalysis()
         {
-            if (Analysis==null || Searching && Analysis.Mode!="search" || Comparing || Analysis.Size==RowsPerPage) return;
-            Analysis.Page=Analysis.Page*Math.Max(1,Analysis.Size)/RowsPerPage;
-            RefreshAnalysis();
+            if(Analysis==null || Searching && Analysis.Mode!="search" || Comparing ||
+               !ReadingArea.IsEnabled || VisiblePage==null || resultWidth==WidthClass)return;
+            TrailForAnalysis();
+            PaintPage(Analysis,VisiblePage,ReadingArea.IsKeyboardFocusWithin);
         }
         private void ShowPendingScan()
         {
             var panel=new StackPanel();
-            Ui.Text("选择需要核对的磁盘。完成后可以逐层查看游戏、应用、项目和文件，下次打开时直接读取上次结果。").AddTo(panel);
-            Ui.Explanation("扫描只在本机建立索引，不调用外部模型。可取消，先完成的磁盘会单独保留。浏览时按需读取预览和关联字段。","Hint").Gap(12).AddTo(panel);
-            Ui.Btn("扫描全部磁盘",()=>{Host.HideDrawer();_ = Host.RefreshAll();},"Primary").Gap(16).AddTo(panel);
+            Ui.Btn("扫描全部磁盘",Host.RequestScan,"Primary")
+                .Help("在本机建立索引，可随时取消。已完成的磁盘会单独保留。不会发送数据或移动文件。").AddTo(panel);
             if(!IsCombined)Ui.Btn("仅扫描当前磁盘",()=>{Host.HideDrawer();_ = Host.RefreshDisk(Drive);}).Gap().AddTo(panel);
             Host.ShowPanel("尚未建立文件索引",panel);
         }
@@ -94,6 +89,7 @@ namespace SpaceManager
                 BuildTabs();
             }
             RefreshAnalysis();
+            Host.FadeView(ReadingArea);
         }
         private void CloseAnalysis()
         {
@@ -104,7 +100,7 @@ namespace SpaceManager
                 first=Math.Max(0,Host.Data.Volumes.FindIndex(x=>x.Id==Selected))/3*3;
                 BuildTabs();
             }
-            Analysis=null;VisiblePage=null;ancestors.Clear();
+            Analysis=null;VisiblePage=null;ancestors.Clear();StopResults();ReadingArea.IsEnabled=true;
             delay.Stop();SearchPanel.Visibility=Visibility.Collapsed;
             ReadingArea.Children.Clear();ReadingArea.Visibility=Visibility.Collapsed;
             Space.Visibility=Visibility.Visible;
@@ -112,77 +108,139 @@ namespace SpaceManager
         private void PopAnalysis()
         {
             if(ancestors.Count>0) {Analysis=ancestors.Pop();ActivateFrame();return;}
-            CloseAnalysis();Render(false);
+            CloseAnalysis();Render(false);Host.FadeView(Space);
             Map.Lines?.Move(mapPage-Map.Lines.Page);
-            Map.Tiles.FirstOrDefault(t=>t.Node.Key==mapFocus)?.Focus();
+            if(Map.Lines!=null)Map.Lines.RestoreFocus(mapFocus);
+            else Map.Tiles.FirstOrDefault(t=>t.Node.Key==mapFocus)?.Focus();
         }
         private void TrailForAnalysis()
         {
-            BackButton.Visibility=Visibility.Visible;Trail.Children.Clear();
-            void Part(string text,Action click)
+            AddressLine.Tag="detail";
+            BackButton.Visibility=Ui.Show(!Searching);
+            Trail.Children.Clear();
+            if(Searching){UpdateUsage();return;}
+            var locations=new List<(string Name,string Path,Action Jump)>();
+            if(Level!="") locations.Add((Kind.Display(Level),"",()=>{CloseAnalysis();tail=false;Render(false);}));
+            foreach(var item in ancestors.Reverse())
             {
-                var b=Ui.Btn(text,click,click==null?"Quiet":"Link");
-                b.Content=new TextBlock {Text=text,TextTrimming=TextTrimming.CharacterEllipsis};
-                b.Padding=new Thickness(4,0,4,0);b.MinHeight=0;b.Height=24;b.MaxWidth=ActualWidth<960?130:214;
-                b.ToolTip=text;b.Focusable=click!=null;b.IsHitTestVisible=click!=null;
-                b.AddTo(Trail);
-                if(click!=null)Ui.Text(" › ","Hint","Dim",15).AddTo(Trail);
+                var frame=item;
+                locations.Add((frame.Caption,frame.Path,()=>{
+                    if(!ancestors.Contains(frame))return;
+                    while(ancestors.Peek()!=frame)ancestors.Pop();
+                    PopAnalysis();
+                }));
             }
-            Part(IsCombined?"全部磁盘 "+Host.Data.Drive(Analysis.Volume)?.Name:Drive?.Name??"磁盘",()=>{CloseAnalysis();Level="";tail=false;Render(false);});
-            if(Level!="") Part(Kind.Display(Level),()=>{CloseAnalysis();tail=false;Render(false);});
-            if(ancestors.Count>0 && Analysis.Mode!="search")
+            void Add(Button button)
             {
-                var chain=ancestors.Reverse().ToArray();
-                if(chain.Length>1)
-                    Part("…",()=>{
-                        var menu=new ContextMenu();
-                        foreach(var frame in chain.Take(chain.Length-1))
-                        {
-                            var mi=new MenuItem {Header=frame.Caption, ToolTip=frame.Path};
-                            mi.Click+=(s,e)=>{while(ancestors.Count>0 && ancestors.Peek()!=frame)ancestors.Pop();PopAnalysis();};
-                            menu.Items.Add(mi);
-                        }
-                        menu.IsOpen=true;
-                    });
-                Part(chain.Last().Caption,PopAnalysis);
+                button.AddTo(Trail);
+                Ui.Glyph(ToolSymbol.Next,12,"Dim").Gap(0,0,1,1).AddTo(Trail);
             }
-            Part(Analysis.Caption,null);
+            void Link(string name,string path,Action jump,double width)
+            {
+                var link=Ui.Btn(name,jump,"Quiet");
+                link.Content=LibraryUi.Trimmed(name,13,"Sub");
+                link.Padding=new Thickness(5,0,5,0);
+                link.Height=28;link.MinHeight=0;link.MaxWidth=width;
+                link.Help(string.IsNullOrEmpty(path)?name:path);
+                Add(link);
+            }
+            string root=IsCombined?"全部磁盘":Drive?.Name??"磁盘";
+            string drive=Host.Data.Drive(Analysis.Volume)?.Name;
+            if(IsCombined && !string.IsNullOrEmpty(drive))root+="  "+drive;
+            bool tight=WidthClass==0;
+            Link(root,root,()=>{CloseAnalysis();Level="";tail=false;Render(false);},tight?90:145);
+            int hidden=Math.Max(0,locations.Count-(tight && locations.Count>1?0:WidthClass==2?2:1));
+            if(hidden>0)
+            {
+                var more=Ui.Icon(ToolSymbol.More,"上级位置",null);
+                more.Width=32;more.Padding=new Thickness(2,0,2,0);
+                var menu=new ContextMenu{PlacementTarget=more,Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom};
+                foreach(var item in locations.Take(hidden))
+                {
+                    var entry=new MenuItem{Header=item.Name,ToolTip=string.IsNullOrEmpty(item.Path)?item.Name:item.Path};
+                    entry.Click+=(s,e)=>item.Jump();
+                    menu.Items.Add(entry);
+                }
+                more.ContextMenu=menu;
+                more.Click+=(s,e)=>{menu.IsOpen=true;e.Handled=true;};
+                Add(more);
+            }
+            foreach(var item in locations.Skip(hidden))Link(item.Name,item.Path,item.Jump,tight?90:WidthClass==1?112:140);
+            var current=FileNameView.Heading(Analysis.Caption,14);
+            current.MaxWidth=tight?148:WidthClass==1?180:246;
+            current.Help(string.IsNullOrEmpty(Analysis.Path)?Analysis.Caption:Analysis.Path);
+            current.Gap(0,0,5).AddTo(Trail);
             UpdateUsage();
         }
+        private void ShowReadError(NavFrame frame, string title, string hint, string detail = null)
+        {
+            VisiblePage = null;
+            StopResults();ReadingArea.IsEnabled=true;
+            ReadingArea.Children.Clear();
+            var retry = Ui.Btn("重试", () =>
+            {
+                if (Analysis == frame && ReadingArea.IsVisible) RefreshAnalysis();
+            });
+            retry.MinWidth = 92;
+            var message = EmptyArt.Message(EmptySubject.Unsupported, title, hint, retry);
+            if (!string.IsNullOrWhiteSpace(detail))
+            {
+                var details = new Expander
+                {
+                    Header = "错误详情", HorizontalAlignment = HorizontalAlignment.Center,
+                    Content = Ui.PathText(detail).Gap(6)
+                };
+                details.SetResourceReference(Control.ForegroundProperty, "Sub");
+                details.Gap(12).AddTo(message);
+            }
+            LibraryUi.Scroll(message).AddTo(ReadingArea);
+        }
+
         private async void RefreshAnalysis(bool quiet=false)
         {
             var frame=Analysis;
             if(frame==null || Searching && frame.Mode!="search" || Comparing)return;
             readingDirectory?.Cancel();
+            if(frame.Mode=="search" && frame.Query!=Find.Text)return;
             var cts=readingDirectory=new CancellationTokenSource();
             Space.Visibility=Visibility.Collapsed;ReadingArea.Visibility=Visibility.Visible;
             UpdateGlass();
             if (!quiet)
             {
                 VisiblePage=null;
+                StopResults();ReadingArea.IsEnabled=true;
                 ReadingArea.Children.Clear();
-                Ui.Text("正在读取…","Hint").AddTo(ReadingArea);
+                var waiting = Ui.Text("正在读取…", "Hint");
+                waiting.HorizontalAlignment = HorizontalAlignment.Center;
+                waiting.VerticalAlignment = VerticalAlignment.Center;
+                waiting.AddTo(ReadingArea);
                 TrailForAnalysis();
             }
-            frame.Size=RowsPerPage;
+            frame.Size=RowsPerChunk;
+            frame.Page=(int)(frame.ScrollY/AnalysisPitch(frame))/RowsPerChunk;
             var disk=Host.Data.Drive(frame.Volume);
             var read=frame.Copy();
             var data=Host.Data;
+            string stamp=AnalysisPage.ReadStamp(data,read);
             var prefs=frame.Mode=="search"?Host.Prefs.ToDictionary(x=>x.Key,x=>x.Value.Copy(),Info.CI):null;
             try
             {
-                var page=await Task.Run(()=>read.Mode=="search"?Host.Index.Search(read,data,prefs,cts.Token):
-                    disk?.Generation>0?Host.Index.BrowsePage(read,disk,cts.Token):LoadPage(read,disk,cts.Token),cts.Token);
+                var page=await Task.Run(()=>read.Mode=="search"?Host.Index.Search(read,data,prefs,cts.Token,Host.Privacy):
+                    disk?.Generation>0?Host.Index.BrowsePage(read,disk,cts.Token,Host.Privacy):LoadPage(read,disk,cts.Token),cts.Token);
                 if(cts.IsCancellationRequested || Analysis!=frame || Searching && frame.Mode!="search" || Comparing)return;
+                if(quiet && frame.Page!=read.Page){RefreshAnalysis(true);return;}
                 frame.Key=read.Key;frame.Path=read.Path;frame.Mode=read.Mode;
                 frame.Label=read.Label;frame.Owner=read.Owner;
                 frame.Bytes=read.Bytes;frame.Generation=read.Generation;
                 if(page.Total<=frame.Page*frame.Size && frame.Page>0)
                 {
                     frame.Page=Math.Max(0,(page.Total-1)/frame.Size);
+                    frame.ScrollY=frame.Page*(double)frame.Size*AnalysisPitch(frame);
                     RefreshAnalysis(quiet);return;
                 }
-                if (quiet && VisiblePage != null && page.Total == VisiblePage.Total && page.Note == VisiblePage.Note &&
+                page.Start=page.Items.Count==page.Total?0:frame.Page*frame.Size;
+                page.Stamp=stamp;
+                if (quiet && VisiblePage != null && page.Stamp==VisiblePage.Stamp && page.Start==VisiblePage.Start && page.Total == VisiblePage.Total && page.Note == VisiblePage.Note &&
                     page.Items.Count == VisiblePage.Items.Count && page.Items.Zip(VisiblePage.Items, (x,y) =>
                         x.Token==y.Token && x.Bytes==y.Bytes && x.Role==y.Role && x.Name==y.Name && x.Reason==y.Reason).All(x=>x)) return;
                 VisiblePage=page;
@@ -212,8 +270,7 @@ namespace SpaceManager
                         disk.NeedsCheck=true;disk.CheckNote="原目录仍在，索引待核对";
                         if(VisiblePage==null)
                         {
-                            ReadingArea.Children.Clear();
-                            Ui.Explanation("目录仍在原位置，索引尚未同步。按 F5 更新本盘后重试。").Gap(20).AddTo(ReadingArea);
+                            ShowReadError(frame, "索引尚未同步", "目录仍在原位置。按 F5 更新本盘后重试。");
                         }
                         UpdateStatus();return;
                     }
@@ -227,8 +284,12 @@ namespace SpaceManager
                     return;
                 }
                 if(quiet && VisiblePage!=null && disk!=null) { disk.CheckNote="部分位置待核对"; UpdateStatus(); return; }
-                ReadingArea.Children.Clear();
-                Ui.Text("暂时无法核对该位置。"+Info.ShortError(ex),"Body","Sub").Gap(20).AddTo(ReadingArea);
+                bool searching = frame.Mode == "search";
+                bool index = ex is Microsoft.Data.Sqlite.SqliteException;
+                string hint = index ? "无法读取本机索引。请重试，或按 F5 更新扫描结果。" :
+                    ex is UnauthorizedAccessException ? "没有读取权限。请检查当前账户是否能打开这个位置。" :
+                    "请检查磁盘连接和文件位置，然后重试。";
+                ShowReadError(frame, searching ? "搜索未完成" : "暂时无法读取此位置", hint, Info.ShortError(ex));
             }
             finally { if(readingDirectory==cts)readingDirectory=null; cts.Dispose(); }
         }
@@ -256,121 +317,179 @@ namespace SpaceManager
                     }
                     catch(Exception) {row.Blocked=true;row.Role="无法核实";}
                 }
-                all.Add(row);
+                if(!Host.Privacy.Path(row.Volume,row.Path,row.Key))all.Add(row);
             }
             var sorted=f.ByName ? all.OrderBy(x=>x.Name,Info.CI) : all.OrderByDescending(x=>x.Directory).ThenByDescending(x=>x.Bytes).ThenBy(x=>x.Name,Info.CI);
             return new AnalysisPage{Total=all.Count, Note="目录全部内容 · 旧快照仅保存分类汇总"+(f.Bytes.HasValue?" · 该分类计入 "+Info.Bytes(f.Bytes):""),
-                Items=sorted.Skip(f.Page*f.Size).Take(f.Size).ToList()};
+                // 旧快照已枚举并排序整个目录，滑动时复用这次读取，避免每经过边界再扫同一目录。
+                Items=sorted.ToList()};
         }
         internal void PaintPage(NavFrame f,AnalysisPage page,bool restoreFocus=true)
         {
-            ReadingArea.Children.Clear();
-            var layout=new DockPanel { Margin=new Thickness(4,4,4,0) };
-            layout.AddTo(ReadingArea);
-            var actions=Ui.Row(Ui.Btn(f.ByName?"名称排序":"占用排序",()=>{f.ByName=!f.ByName;f.Page=0;RefreshAnalysis();},"Quiet"));
-            if(f.Owner!="" && !f.Owner.StartsWith("more:",StringComparison.Ordinal) && f.Generation>0)
-                Ui.Btn("归属详情",()=>Host.ShowOwnership(f.Owner,f.Caption),"Quiet").Gap(0,0,5).AddTo(actions);
-            if(f.Key!="" && f.Generation>0 && Host.Data.Drive(f.Volume)?.Supported==true)
-                Ui.Btn("更正归属",()=>Host.EditOwnership(f.Volume,f.Key,f.Path),"Quiet").Gap(0,0,5).AddTo(actions);
-            if(f.Mode!="registered" && f.Path!="" && Host.Data.Drive(f.Volume)?.Supported==true)
-                {
-                var organize=Ui.Btn("浏览完整目录",()=>OrganizeHere(f),"Flat").Gap(0,0,8).AddTo(actions);
-                organize.Content=Ui.Row(RowSymbol(true),Ui.Text("浏览完整目录","Body","Ink",13));
-            }
-            var headline=Ui.Text(f.Caption+"  ·  "+page.Total.ToString("N0")+" 项","SectionTitle","Ink",18);
-            headline.TextTrimming=TextTrimming.CharacterEllipsis;headline.TextWrapping=TextWrapping.NoWrap;
-            var sub=Ui.Text(page.Note,"Hint","Sub",12);sub.TextTrimming=TextTrimming.CharacterEllipsis;sub.TextWrapping=TextWrapping.NoWrap;sub.ToolTip=page.Note;
-            var heading=new StackPanel();headline.AddTo(heading);sub.Gap(2).AddTo(heading);
-            var top=Ui.Pair(heading,actions).Gap(0,9);
-            DockPanel.SetDock(top,Dock.Top);top.AddTo(layout);
-            int pages=Math.Max(1,(page.Total+f.Size-1)/f.Size);
-            var prev=Ui.PageButton("上一页",()=>PageOffset(-1),f.Page+1==pages);
-            var next=Ui.PageButton("下一页",()=>PageOffset(1));
-            prev.IsEnabled=f.Page>0;next.IsEnabled=f.Page+1<pages;
-            var bottom=Ui.Row(prev,Ui.Text((f.Page+1)+" / "+pages,"Hint","Dim").Gap(0,0,10,10),next);
-            bottom.HorizontalAlignment=HorizontalAlignment.Center;
-            bottom.Visibility=Ui.Show(pages>1);
-            DockPanel.SetDock(bottom,Dock.Bottom); bottom.AddTo(layout);
-            var panel=new StackPanel();
-            var card=Ui.Card(panel,4);card.VerticalAlignment=VerticalAlignment.Top;
-            card.ClipToBounds=true;
-            card.Background=Appearance.Raw(Desk.Dark?"#A91B1B20":"#BFFFFFFF");
-            card.AddTo(layout);
-            if(page.Total==0)Ui.Text(f.Mode=="search" && f.Query==""?"输入应用、项目、目录或文件名。":"此处暂无符合条件的项目。","Hint").Gap(24).AddTo(panel);
-            Button focus=null;
-            foreach(var row in page.Items)
+            StopResults();resultWidth=WidthClass;
+            ReadingArea.Children.Clear();ReadingArea.IsEnabled=true;
+            if(f.Mode=="search" && page.Total==0)
             {
+                bool ready = string.IsNullOrWhiteSpace(f.Query);
+                EmptyArt.Message(EmptySubject.Search, ready ? "搜索应用、项目或文件" : "没有匹配结果",
+                    ready ? "按名称查找全部磁盘中已索引的内容。" : "换一个名称，或缩短搜索词。").AddTo(ReadingArea);
+                return;
+            }
+            bool searching=f.Mode=="search";
+            var layout=new DockPanel { Margin=new Thickness(4,2,4,0),MaxWidth=searching?1120:double.PositiveInfinity };
+            layout.AddTo(ReadingArea);
+            if(searching)SearchHeader(layout,f,page);
+            else DirectoryHeader(layout,f,page);
+            if(page.Total==0)
+            {
+                EmptyArt.Message(EmptySubject.Folder,"暂无项目",page.Note).AddTo(layout);
+                return;
+            }
+            (FrameworkElement,System.Windows.Controls.Primitives.ButtonBase) BuildRow(int index)
+            {
+                var row=page.At(index);
+                if(row==null)return default;
+                var panel=new StackPanel();
                 var b=Ui.Btn(row.Name,()=>OpenRow(row),"Quiet");
-                b.Height=43;b.HorizontalContentAlignment=HorizontalAlignment.Stretch;b.Padding=new Thickness(13,0,13,0);
-                var name=Ui.Text(row.Name,"Body","Ink",14);
-                name.TextWrapping=TextWrapping.NoWrap;name.TextTrimming=TextTrimming.CharacterEllipsis;
-                var hint=Ui.Text(row.Role,"Hint","Sub",12);
-                hint.TextTrimming=TextTrimming.CharacterEllipsis;hint.TextWrapping=TextWrapping.NoWrap;hint.Width=ActualWidth<1020?140:220;
-                var size=Ui.Text(Desk.Amount(row.Bytes),"Body","Ink",13);
-                size.Width=112;size.TextAlignment=TextAlignment.Right;
-                var info=Ui.Row(hint);
-                if(row.Bytes.HasValue && f.Bytes>0 && f.Mode!="search" && ActualWidth>960)
-                {
-                    double ratio=Math.Min(1,(double)row.Bytes.Value/f.Bytes.Value);
-                    var bar=Ui.Meter(ratio,SpaceTile.CategoryPaint(row.Category),5);
-                    bar.Width=Math.Min(152,ActualWidth*.098);bar.VerticalAlignment=VerticalAlignment.Center;
-                    bar.Gap(0,0,0,15).AddTo(info);
-                    var share=Ui.Text(Desk.Percent(row.Bytes,f.Bytes),"Hint","Dim",12);
-                    share.Width=56;share.TextAlignment=TextAlignment.Right;share.AddTo(info);
-                }
-                size.AddTo(info);Ui.Text("  ›","Body","Dim",18).AddTo(info);
-                var line=Ui.Pair(name,info);
-                var marker=RowSymbol(row.Directory);
+                b.Height=searching?53:43;b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
+                b.Padding=new Thickness(13,0,10,0);
+                var line=searching?SearchLine(row):DirectoryLine(f,row);
+                var marker=ResultMark(row);
                 var wrap=new DockPanel();marker.AddTo(wrap);line.AddTo(wrap);
                 if(row.Mode=="app" || row.Mode=="places" && row.Category is Kind.Game or Kind.App)
-                    Host.AttachArtwork(wrap,row.Owner,marker,22);
-                b.Content=wrap;b.ToolTip=row.Path+"\n"+row.Reason;
+                    Host.AttachArtwork(wrap,row.Owner,marker,21);
+                b.Help(string.Join("\n",new[]{row.Path,row.Role,row.Reason,Desk.Amount(row.Bytes)}
+                    .Where(v=>!string.IsNullOrWhiteSpace(v))));
                 b.Tag=row;
                 b.GotKeyboardFocus+=(s,e)=>f.Focus=row.Token;
-                if((f.Generation>0 || f.Mode=="search") && row.Key!="" && !row.Blocked)
-                {
-                    var menu=new ContextMenu();
-                    var ownership=new MenuItem{Header="查看归属与更正…"};
-                    ownership.Click+=(s,e)=>Host.EditOwnership(row.Volume,row.Key,row.Path);
-                    menu.Items.Add(ownership);
-                    var related=new MenuItem{Header="查看关联…"};
-                    related.Click+=(s,e)=>Host.OpenRowRelations(row);
-                    menu.Items.Add(related);b.ContextMenu=menu;
-                }
-                if(!row.Blocked && row.Path!="" && row.Mode!="app" && row.Mode!="places")
-                {
-                    var menu=b.ContextMenu??new ContextMenu();b.ContextMenu=menu;
-                    var ask=new MenuItem{Header="问 AI 这个"+(row.Directory?"文件夹":"文件")+"有什么用…"};
-                    ask.Click+=(s,e)=>Host.AskAbout(row.Path,row.Directory,row.Logical??row.Bytes,row.Category,row.Role,row.Key);
-                    menu.Items.Add(ask);
-                    var locate=new MenuItem{Header="在文件整理中定位"};
-                    locate.Click+=(s,e)=>Host.LocateInFolder(row.Path,row.Volume,row.Key);
-                    menu.Items.Add(locate);
-                }
-                if(f.Mode!="registered" && (f.Generation>0 || f.Mode=="search"))ConnectRow(b,row);
+                BindAnalysisActions(b,row,f);
                 if(row.Mode is not ("app" or "places") && !row.Blocked)
                 {
-                    var details=Ui.Icon("\uE946","查看用途与影响",()=>Host.InspectLocation(row));
+                    b.Content=wrap;
+                    var details=Ui.Icon(ToolSymbol.Info,"查看用途与影响",()=>Host.InspectLocation(row));
                     details.Width=36;details.Padding=new Thickness(1);details.Height=33;
+                    details.Help(row.Name+" · 查看用途与影响");
                     Ui.Pair(b,details).AddTo(panel);
                 }
-                else b.AddTo(panel);
-                if(row.Token==f.Focus)focus=b;
-                if(row!=page.Items.Last())
+                else
                 {
-                    var lineRule=Ui.Line();lineRule.Height=1;lineRule.Margin=new Thickness(12,0,12,0);
-                    lineRule.Background=Appearance.Raw(Desk.Dark?"#25FFFFFF":"#1424385D");lineRule.AddTo(panel);
+                    var mark=Ui.Glyph(row.Blocked?ToolSymbol.Info:ToolSymbol.Next,16,row.Blocked?"Red":"Dim");
+                    mark.Width=36;
+                    b.Padding=new Thickness(13,0,0,0);
+                    b.Content=Ui.Pair(wrap,mark.Gap(0,0,10));
+                    b.AddTo(panel);
                 }
+                if(index<page.Total-1)
+                {
+                    var lineRule=Ui.Line();lineRule.Height=1;lineRule.Margin=new Thickness(45,0,12,0);
+                    lineRule.SetResourceReference(Border.BackgroundProperty,"Hairline");lineRule.AddTo(panel);
+                }
+                return (panel,b);
             }
-            if(restoreFocus && focus!=null && Host.Current==PageId.Home && !Host.Shade.IsVisible)
-                Dispatcher.BeginInvoke(new Action(()=>{if(focus.IsVisible)focus.Focus();}),DispatcherPriority.Loaded);
+            var list=results=new ScrollingRows(page.Total,AnalysisPitch(f),f.ScrollY,BuildRow);
+            var card=Ui.Card(list,4);
+            card.MaxHeight=page.Total*(double)AnalysisPitch(f)+10;
+            card.VerticalAlignment=VerticalAlignment.Top;
+            card.ClipToBounds=true;
+            if(!GlassArt.Active)card.Background=Appearance.Raw(Desk.Dark?"#A91B1B20":"#BFFFFFFF");
+            card.AddTo(layout);
+            list.Changed=()=>ResultsScrolled(list,f,page);
+            list.Unloaded+=(s,e)=>{if(list==results)CancelChunk();};
+            if(restoreFocus && f.Focus!="" && Host.Current==PageId.Home && !Host.Shade.IsVisible)
+                Dispatcher.BeginInvoke(new Action(()=>{
+                    if(results!=list || !list.IsVisible || Find.IsKeyboardFocusWithin || Host.Shade.IsVisible)return;
+                    list.Buttons.FirstOrDefault(b=>b.Tag is AnalysisRow row && row.Token==f.Focus)?.Focus();
+                }),DispatcherPriority.Loaded);
+        }
+        private void DirectoryHeader(DockPanel layout,NavFrame f,AnalysisPage page)
+        {
+            bool compact=WidthClass==0;
+            var disk=Host.Data.Drive(f.Volume);
+            var actions=Ui.Row(OrderButton(f));
+            void Command(ToolSymbol icon,string name,Action action)
+            {
+                if(WidthClass<2)
+                    LibraryUi.Tool(icon,name,name,action).AddTo(actions);
+                else LibraryUi.Compact(name,action).Gap(0,0,4).AddTo(actions);
+            }
+            if(f.Owner!="" && !f.Owner.StartsWith("more:",StringComparison.Ordinal) && f.Generation>0)
+                Command(ToolSymbol.Info,"归属详情",()=>Host.ShowOwnership(f.Owner,f.Caption));
+            if(f.Key!="" && f.Generation>0 && disk?.Supported==true)
+                Command(ToolSymbol.Rename,"更正归属",()=>Host.EditOwnership(f.Volume,f.Key,f.Path));
+            if(f.Mode!="registered" && f.Path!="" && disk?.Supported==true)
+            {
+                if(compact)Command(ToolSymbol.Folder,"浏览完整目录",()=>OrganizeHere(f));
+                else Ui.Btn("浏览完整目录",()=>OrganizeHere(f),"Flat",ToolSymbol.Folder).Gap(0,0,7,7).AddTo(actions);
+            }
+
+            string scope=f.Mode=="registered"?"已登记的包":f.Generation==0?"旧版汇总":
+                f.Mode=="places"?"本盘计入":f.Owner!="" || f.Category!=""?"分类计入":"";
+            string value=page.Total.ToString("N0")+" 项";
+            if(f.Bytes.HasValue || scope!="")value+="   ·   "+scope+(f.Bytes.HasValue?(scope!=""?" ":"")+Info.Bytes(f.Bytes):"");
+            string status=disk?.Online==false?"离线":disk?.NeedsCheck==true?"上次结果":"";
+            var count=LibraryUi.Trimmed(value,13,"Sub",true);
+            count.Help(page.Note);
+            var heading=new DockPanel();
+            if(status!="")
+            {
+                var alert=LibraryUi.Trimmed(status,12,"Red",true);
+                alert.Gap(0,0,0,9).AddTo(heading);
+            }
+            count.AddTo(heading);
+            var top=Ui.Pair(heading,actions).Gap(0,5,6,0);
+            DockPanel.SetDock(top,Dock.Top);top.AddTo(layout);
+        }
+        private FrameworkElement DirectoryLine(NavFrame f,AnalysisRow row)
+        {
+            var name=FileNameView.Heading(row.Name,14);
+            var hint=LibraryUi.Trimmed(row.Role,12.5,row.Blocked?"Red":"Sub");
+            hint.Width=WidthClass==0?90:WidthClass==1?142:176;
+            var size=LibraryUi.Trimmed(Desk.Amount(row.Bytes),13,"Ink");
+            size.Width=WidthClass==0?94:108;size.TextAlignment=TextAlignment.Right;
+            var info=Ui.Row(hint.Gap(0,0,12));
+            if(f.Bytes>0 && WidthClass==2)
+            {
+                double ratio=Math.Min(1,(double)(row.Bytes??0)/f.Bytes.Value);
+                var bar=Ui.Meter(ratio,SpaceTile.CategoryPaint(row.Category),4);
+                bar.Width=112;bar.VerticalAlignment=VerticalAlignment.Center;
+                bar.Visibility=row.Bytes.HasValue?Visibility.Visible:Visibility.Hidden;
+                bar.Gap(0,0,6,12).AddTo(info);
+                var share=LibraryUi.Trimmed(row.Bytes.HasValue?Desk.Percent(row.Bytes,f.Bytes):"",12,"Dim");
+                share.Width=56;share.TextAlignment=TextAlignment.Right;share.AddTo(info);
+            }
+            size.AddTo(info);
+            return Ui.Pair(name,info);
+        }
+        private void BindAnalysisActions(Button b,AnalysisRow row,NavFrame f)
+        {
+            if((f.Generation>0 || f.Mode=="search") && row.Key!="" && !row.Blocked)
+            {
+                var menu=new ContextMenu();
+                var ownership=new MenuItem{Header="查看归属与更正…"};
+                ownership.Click+=(s,e)=>Host.EditOwnership(row.Volume,row.Key,row.Path);
+                menu.Items.Add(ownership);
+                var related=new MenuItem{Header="查看关联…"};
+                related.Click+=(s,e)=>Host.OpenRowRelations(row);
+                menu.Items.Add(related);b.ContextMenu=menu;
+            }
+            if(!row.Blocked && row.Path!="" && row.Mode!="app" && row.Mode!="places")
+            {
+                var menu=b.ContextMenu??new ContextMenu();b.ContextMenu=menu;
+                var ask=new MenuItem{Header="问 AI 这个"+(row.Directory?"文件夹":"文件")+"有什么用…"};
+                ask.Click+=(s,e)=>Host.AskAbout(row.Path,row.Directory,row.Logical??row.Bytes,row.Category,row.Role,row.Key);
+                menu.Items.Add(ask);
+                var locate=new MenuItem{Header="在文件整理中定位"};
+                locate.Click+=(s,e)=>Host.LocateInFolder(row.Path,row.Volume,row.Key);
+                menu.Items.Add(locate);
+            }
+            if(f.Mode!="registered" && (f.Generation>0 || f.Mode=="search"))ConnectRow(b,row);
         }
         internal void PageOffset(int offset)
         {
-            if(Analysis==null || VisiblePage==null)return;
-            int target=Analysis.Page+offset;
-            if(target<0 || target*Analysis.Size>=VisiblePage.Total)return;
-            Analysis.Page=target;Analysis.Focus="";RefreshAnalysis();
+            if(Analysis==null || VisiblePage==null || !ReadingArea.IsEnabled || results==null)return;
+            bool focus=results.RowFocused;
+            int current=focus?results.FocusIndex:results.Range.First;
+            results.Go(RowRange.Target(VisiblePage.Total,current,Math.Sign(offset)*results.Step),focus);
         }
         internal void OrganizeHere(NavFrame f)
         {

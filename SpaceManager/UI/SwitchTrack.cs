@@ -1,0 +1,103 @@
+using System;
+using System.Windows;
+using System.Windows.Media;
+using System.Windows.Media.Animation;
+
+namespace SpaceManager
+{
+    // 外层保留 CheckBox 的焦点、键盘和自动化行为，轨道只负责绘制。
+    public sealed class SwitchTrack : FrameworkElement
+    {
+        public static readonly DependencyProperty OnProperty = DependencyProperty.Register(
+            nameof(On), typeof(bool?), typeof(SwitchTrack), new FrameworkPropertyMetadata(false, Changed));
+        public static readonly DependencyProperty PressedProperty = DependencyProperty.Register(
+            nameof(Pressed), typeof(bool), typeof(SwitchTrack),
+            new FrameworkPropertyMetadata(false, FrameworkPropertyMetadataOptions.AffectsRender));
+        private static readonly DependencyProperty PositionProperty = DependencyProperty.Register(
+            "Position", typeof(double), typeof(SwitchTrack),
+            new FrameworkPropertyMetadata(0d, FrameworkPropertyMetadataOptions.AffectsRender));
+        private static readonly DependencyProperty TintProperty = DependencyProperty.Register(
+            "Tint", typeof(Brush), typeof(SwitchTrack),
+            new FrameworkPropertyMetadata(null, FrameworkPropertyMetadataOptions.AffectsRender));
+
+        public bool? On { get => (bool?)GetValue(OnProperty); set => SetValue(OnProperty, value); }
+        public bool Pressed { get => (bool)GetValue(PressedProperty); set => SetValue(PressedProperty, value); }
+
+        public SwitchTrack()
+        {
+            IsHitTestVisible = false;
+            Width = 43;
+            Height = 25;
+            SetResourceReference(TintProperty, "SwitchOn");
+            Unloaded += (s, e) => Settle();
+        }
+
+        private AnimationClock motion;
+        internal void Settle()
+        {
+            var previous=motion;
+            motion=null;
+            SetValue(PositionProperty,On==true ? 1d : 0d);
+            ApplyAnimationClock(PositionProperty,null);
+            previous?.Controller?.Remove();
+        }
+        internal double Position => (double)GetValue(PositionProperty);
+
+        private static void Changed(DependencyObject d, DependencyPropertyChangedEventArgs e)
+        {
+            var view = (SwitchTrack)d;
+            double from = view.Position, to = view.On == true ? 1 : 0;
+            if (Math.Abs(from - to) < .01 || !view.IsVisible || !view.IsLoaded ||
+                Window.GetWindow(view) is not MainWindow host || !host.MotionEnabled)
+            {
+                view.Settle();
+                return;
+            }
+            // 第一帧合成之前也保持当前位置。中途反向时不先提交旧终点或新终点。
+            var previous=view.motion;
+            view.SetValue(PositionProperty,from);
+            var move = new DoubleAnimation(from, to, TimeSpan.FromMilliseconds(86+83*Math.Abs(to-from)))
+            {
+                EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
+            };
+            var next=view.motion=move.CreateClock();
+            next.Completed+=(s,args)=>{if(view.motion==next)view.Settle();};
+            view.ApplyAnimationClock(PositionProperty,next,HandoffBehavior.SnapshotAndReplace);
+            previous?.Controller?.Remove();
+        }
+
+        protected override void OnRender(DrawingContext dc)
+        {
+            bool contrast = SystemParameters.HighContrast;
+            double t = Position;
+            var track = new Rect(0, 0, ActualWidth, ActualHeight);
+            double r = track.Height * .5;
+            var off = contrast ? SystemColors.WindowBrush : MapPaint.Brush(Desk.Dark ? "#515258" : "#BABDC5");
+            var on = contrast ? SystemColors.HighlightBrush : (Brush)GetValue(TintProperty) ?? Desk.Focus;
+            var knob = contrast ? On == true ? SystemColors.HighlightTextBrush : SystemColors.WindowTextBrush : Brushes.White;
+            var border = contrast ? MapPaint.Outline(SystemColors.WindowTextBrush, 1) : null;
+            dc.DrawRoundedRectangle(off, border, track, r, r);
+            if (t > 0)
+            {
+                dc.PushOpacity(t);
+                dc.DrawRoundedRectangle(on, border, track, r, r);
+                dc.Pop();
+            }
+            double height = track.Height - 5, width = height + (Pressed ? 4 : GlassArt.Active?3.8*Math.Sin(Math.PI*t):0);
+            var cap = new Rect(2.5 + t * (track.Width - width - 5), 2.5, width, height);
+            if(GlassArt.Active)
+            {
+                LiquidFace.Draw(dc,new Rect(.5,.5,track.Width-1,track.Height-1),r,false,Pressed);
+                GlassKnob.Draw(dc,cap,Pressed,false);
+                return;
+            }
+            if (!contrast)
+            {
+                var shadow = cap;
+                shadow.Offset(0, 1.1);
+                dc.DrawRoundedRectangle(MapPaint.Brush("#26000000"), null, shadow, r, r);
+            }
+            dc.DrawRoundedRectangle(knob, null, cap, r, r);
+        }
+    }
+}

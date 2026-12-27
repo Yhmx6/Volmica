@@ -29,9 +29,7 @@
     <PackageReference Include="VirtualizingWrapPanel" Version="2.5.4" />
     <Resource Include="Assets/App.ico" Condition="Exists('Assets/App.ico')" />
     <Resource Include="Assets/Mark.png" />
-    <EmbeddedResource Include="Assets/pnpm.svg;Assets/puppeteer.svg;Assets/huggingface.svg">
-      <LogicalName>SpaceManager.Marks.%(Filename)%(Extension)</LogicalName>
-    </EmbeddedResource>
+    <EmbeddedResource Include="Assets/Gilt.png" LogicalName="SpaceManager.Gilt.png" />
     <Content Include="../使用说明.html" Link="使用说明.html" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="SpaceManager.Tests" />
     <InternalsVisibleTo Include="SpaceManager.Evaluation" />

@@ -17,6 +17,9 @@ namespace SpaceManager
         internal readonly DiskCanvas Map=new DiskCanvas();
         internal MainWindow Host;
         internal HomeView Home;
+        internal readonly GlassTransition Reveal;
+        internal readonly DriveSlide Slide;
+        internal readonly DensityZoom Zoom;
         internal string Selected="";
         internal string Level="";
         private bool tail,rendered;
@@ -25,27 +28,59 @@ namespace SpaceManager
         private readonly DispatcherTimer delay=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(145) };
         internal Volume Drive=>Host?.Data.Drive(Selected);
         internal bool Searching=>SearchPanel.Visibility==Visibility.Visible;
-        internal MapButton FilesButton,RefreshButton,SearchButton,OptionButton;
+        internal MapButton AllDisks,FilesButton,RefreshButton;
         public VolumeScreen()
         {
             InitializeComponent();
             Space.Children.Add(Map);
+            Slide=new DriveSlide(this);
+            Reveal=new GlassTransition(this);
+            Zoom=new DensityZoom(this);
+            comparison.IsVisibleChanged+=(s,e)=>{
+                Slide.Stop();
+                AddressLine.Tag=Comparing?"compare":null;
+                if(Comparing)UsageButton.Visibility=Usage.Visibility=Visibility.Visible;
+                FitUsageWidth();
+                foreach(var tab in DiskTabs.Children.OfType<MapButton>())tab.InvalidateVisual();
+                AllDisks?.InvalidateVisual();
+                SelectDiskButton();
+                if(RefreshButton!=null)DescribeScan();
+            };
             SetupDensity();
+            SearchPanel.IsVisibleChanged+=(s,e)=>{Breadcrumbs.Visibility=Ui.Show(!Searching);};
             Map.LayoutUpdated+=OnFrostLayout;
             Map.ArtChanged+=()=>{frostTimer.Stop();frostTimer.Start();};
-            Unloaded+=(s,e)=>{frostTimer.Stop();refit.Stop();StopObjectPage();};
-            frostTimer.Tick+=(s,e)=>{frostTimer.Stop();UpdateGlass();};
+            Unloaded+=(s,e)=>{frostTimer.Stop();refit.Stop();EndResize();StopObjectPage();};
+            frostTimer.Tick+=(s,e)=>{frostTimer.Stop();EndResize();UpdateGlass();};
             delay.Tick+=(s,e)=>{delay.Stop();if(Searching && IsVisible)Render(false);};
         }
-        private readonly DispatcherTimer frostTimer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(85)};
-        private string currentFrame="";
+        private readonly DispatcherTimer frostTimer=new DispatcherTimer {Interval=TimeSpan.FromMilliseconds(116)};
+        private (PileLayer layer,ExpandedMap scroll,Size size,bool comparing,bool dark,SkinKind skin) currentFrame;
+        private Size arranged;
+        protected override Size ArrangeOverride(Size size)
+        {
+            // 在子元素排版前标记连续缩放。文字和边界立即重排，昂贵的取光等最后一次尺寸变化完成。
+            if(arranged.Width>0 && arranged.Height>0 && size!=arranged && IsLoaded && IsVisible && GlassArt.Active)
+            {
+                Map.Resizing=true;
+                foreach(var chart in compareMaps)chart.Resizing=true;
+                frostTimer.Stop();frostTimer.Start();
+            }
+            arranged=size;
+            return base.ArrangeOverride(size);
+        }
+        private void EndResize()
+        {
+            Map.SettleSurface();
+            foreach(var chart in compareMaps)chart.SettleSurface();
+        }
         private void OnFrostLayout(object sender,EventArgs e)
         {
             if(!IsVisible)return;
-            string id=Map.Layer?.GetHashCode()+"|"+ActualWidth+"|"+ActualHeight+"|"+Comparing+"|"+Desk.Dark;
+            var id=(Map.Layer,Map.Expanded,RenderSize,Comparing,Desk.Dark,Appearance.Skin);
             if(id==currentFrame)return;
             currentFrame=id;
-            UpdateGlass();
+            if(!Map.Resizing)UpdateGlass();
             frostTimer.Stop();frostTimer.Start();
         }
         private void UpdateGlass()
@@ -58,29 +93,80 @@ namespace SpaceManager
         {
             Host=host;Home=home;
             Selected=host.Db.Get("activeVolume");
-            density=ReadDensity(host.Db);
+            // 盘签只创建一次，随总览借用标题栏的中央区域。留白仍交给 WindowChrome 拖动窗口。
+            Board.Children.Remove(TitleStrip);
+            host.PageBar.Children.Add(TitleStrip);
+            host.PreviewMouseDown+=(s,e)=>{Reveal.Stop();Zoom.Stop();};
+            host.PreviewKeyDown+=(s,e)=>{Reveal.Stop();Zoom.Stop();};
+            host.Deactivated+=(s,e)=>{Slide.Stop();Reveal.Stop();Zoom.Stop();};
             BuildControls();
             Map.Connect=Connect;
             Map.Open=Open;
             Map.Reconcile=()=>OpenStatus(this,new RoutedEventArgs());
+            Map.CompareGroup=()=>ShowComparison(true);
             Host.Shade.IsVisibleChanged+=(s,e)=>{if(!Host.Shade.IsVisible)QueueRefit();};
             ThemeChanged();
         }
         internal void ThemeChanged()
         {
-            Board.Background=Desk.Paper;
-            Separator.Background=Brush(Desk.Dark?"#50A4AAB3":"#496F7A8E");
-            Board.Resources["HeaderSurface"]=Brush(Desk.Dark?"#E0131519":"#DCFAFBFC");
-            FileAccessBar.Children.OfType<MapButton>().ToList().ForEach(b=>b.InvalidateVisual());
-            SearchPanel.Background=Desk.Paper;
+            EndResize();
+            Zoom.Stop();
+            EndCarry(Carry);
+            DiskContainer.Refresh();
+            Slide.Stop();
+            Reveal.Stop();
+            Board.Background=Host?.Wallpaper.Visibility==Visibility.Visible ? Brushes.Transparent : Desk.Paper;
+            foreach(var label in Trail.Children.OfType<TextBlock>())
+                if(ReferenceEquals(label.Foreground,Usage.Foreground))label.Foreground=Desk.Dim;
+                else if(comparison.Visibility==Visibility.Visible)label.Foreground=Desk.Ink;
+            foreach(var frame in comparison.Children.OfType<Border>())frame.BorderBrush=Desk.Line;
+            SearchPanel.Background=Brushes.Transparent;
             SearchHint.Foreground=Loupe.Foreground=Usage.Foreground=Desk.Dim;
-            Find.Background=Desk.Paper;
+            Find.SetResourceReference(Control.BackgroundProperty,"Field");
             Find.Foreground=Find.CaretBrush=Desk.Ink;
-            foreach(var button in Actions.Children.OfType<MapButton>())button.InvalidateVisual();
-            foreach(var button in CloseSearch.Children.OfType<MapButton>())button.InvalidateVisual();
-            if(rendered)Reload();
+            // 只重绘已创建的地图、行和按钮。重新加载会读取目录，并使滚动视图回到分带起点。
+            currentFrame=default;
+            Map.Expanded?.InvalidateVisual();
+            FilesButton.InvalidateVisual();
+            RefreshButton.InvalidateVisual();
+            Map.SetField(null);
+            RedrawTheme(Board);
+            RedrawTheme(TitleStrip);
         }
-        internal void Reload()
+        private void RedrawTheme(DependencyObject visual)
+        {
+            if(visual is MapButton button)
+            {
+                button.InvalidateVisual();
+                return;
+            }
+            if(visual is DiskCanvas canvas)
+            {
+                canvas.Light?.SetPointer(null);
+                canvas.InvalidateVisual();
+            }
+            else if(visual is DetailLines lines)lines.InvalidateVisual();
+            else if(visual==ReadingArea)
+            {
+                // 目录页的本地画刷会覆盖动态样式，直接更新现有行，保留焦点和查询。
+                foreach(var layout in ReadingArea.Children.OfType<DockPanel>())
+                foreach(var card in layout.Children.OfType<Border>())
+                {
+                    card.SetResourceReference(Border.BackgroundProperty,"PanelSurface");
+                    if(card.Child is StackPanel rows)
+                        foreach(var rule in rows.Children.OfType<Border>())
+                            rule.SetResourceReference(Border.BackgroundProperty,"Edge");
+                }
+            }
+            else if(visual is System.Windows.Shapes.Path symbol && ReadingArea.IsAncestorOf(symbol) &&
+                symbol.Parent is Panel &&
+                symbol.ReadLocalValue(System.Windows.Shapes.Shape.StrokeProperty) is SolidColorBrush)
+                symbol.SetResourceReference(System.Windows.Shapes.Shape.StrokeProperty,"Accent");
+            int count=VisualTreeHelper.GetChildrenCount(visual);
+            for(int i=0;i<count;i++)RedrawTheme(VisualTreeHelper.GetChild(visual,i));
+        }
+        internal void Reload()=>ReloadMap(true);
+        private void ReloadMap(bool animate)
         {
             if (Host==null) return;
             if(Searching)delay.Stop();
@@ -93,34 +179,50 @@ namespace SpaceManager
             BuildTabs();
             if(comparison.Visibility==Visibility.Visible){RefreshComparison();return;}
             string fingerprint=data.Saved+"|"+data.Apps.Count+"|"+Selected;
-            Render(priorFingerprint!=fingerprint);
+            Render(animate && priorFingerprint!=fingerprint);
             priorFingerprint=fingerprint;
             rendered=true;
         }
-        internal void SelectDrive(string id)
+        internal void SelectDrive(string id)=>SelectDriveCore(id,"");
+        private void SelectDriveCore(string id,string category,bool fromTab=false)
         {
             if(id!=EveryDisk && Host.Data.Drive(id)==null)return;
+            Zoom.Stop();
+            bool returning=id==Selected && Level!="" && comparison.Visibility!=Visibility.Visible && Analysis==null && !Searching;
+            if(!fromTab || HasDrag)Slide.Stop();
+            if(returning)Reveal.Prepare(Level,true);
+            else Reveal.Stop();
             if(comparison.Visibility==Visibility.Visible)EndComparison(false);
             // 程序显式定位、再按当前盘签时回到根。跨盘点击的恢复由 SwitchTab 负责。
             CloseAnalysis();
             Find.Clear();delay.Stop();
             savedDisk=mapFocus=null;mapPage=0;
-            Selected=id;Level="";tail=false;
-            Host.Db.Set("activeVolume",Selected);
-            Reload();
+            refit.Stop();
+            bool slide=fromTab && !HasDrag && Slide.Prepare(id);
+            try
+            {
+                Host.Db.Set("activeVolume",id);
+                Selected=id;Level=category;tail=false;
+                ReloadMap(category=="" && !slide);
+                if(category!="")SettleDrivePage();
+                if(slide)Slide.Start();
+                else if(!returning && !fromTab)Host.FadeView(Space);
+            }
+            catch { Slide.Stop();throw; }
         }
         internal void RefreshNumbers()
         {
             if(Host==null)return;
+            UpdateAllDisks();
             foreach(var tab in DiskTabs.Children.OfType<MapButton>())tab.InvalidateVisual();
-            if (Comparing)
+            if (comparison.Visibility==Visibility.Visible)
             {
-                ComparisonUsage();
                 foreach(var canvas in compareMaps)
                 {
                     var disk=Host.Data.Drive(canvas.Data.Disk.Id);
-                    if(disk!=null)canvas.Patch(new DriveData(disk,Host.Data,Host.Prefs),"");
+                    if(disk!=null)BindComparison(canvas,disk,true);
                 }
+                ComparisonUsage();
                 return;
             }
             if(IsCombined && !Searching && Analysis==null && Map.Data!=null)
@@ -135,7 +237,7 @@ namespace SpaceManager
                     virtualDisk.Available=volumes.Sum(x=>x.Available);
                 }
             }
-            // 预留量来自卷读数，未发生文件事件时也可能变化。分类图与右侧用量必须同时更新。
+            // 预留量来自卷读数，未发生文件事件时也可能变化。分类图与左下角用量必须同时更新。
             if(!Comparing && !Searching && Analysis==null && Map.Data!=null)
             {
                 if((Level=="" || Level==Kind.System) && Map.Data.ReserveChanged())
@@ -145,36 +247,39 @@ namespace SpaceManager
         }
         internal void Render(bool animate)
         {
+            Zoom.Stop();
+            EndCarry(Carry);
             if(Host==null)return;
-            var data=ScopeData();
             if(Searching && Host.Data.Volumes.Any(x=>x.Generation>0))
             {
                 if(Analysis?.Mode!="search")Browse(new NavFrame{Mode="search",Label="搜索结果",Query=Find.Text,Volume=Selected});
                 else
                 {
-                    if(Analysis.Query!=Find.Text){Analysis.Page=0;Analysis.Focus="";Analysis.Query=Find.Text;}
+                    if(Analysis.Query!=Find.Text){Analysis.Page=0;Analysis.ScrollY=0;Analysis.Focus="";Analysis.Query=Find.Text;}
                     RefreshAnalysis();
                 }
                 return;
             }
             if(Analysis!=null && !Searching) { RefreshAnalysis();return; }
+            var data=ScopeData();
             if(!Searching && data!=null && Kind.Paged(Level))
             {
                 ShowObjects(data,animate);return;
             }
             StopObjectPage();
             Map.PageObjects=null;Map.PageNote="";PageStrip.MinHeight=0;PageStrip.Margin=new Thickness();
-            OverviewLinks.Visibility=Visibility.Visible;PageSteps.Visibility=LocationsMode.Visibility=DensityTools.Visibility=Visibility.Collapsed;
+            Map.FitAll=false;
+            LocationsMode.Visibility=DensityTools.Visibility=Visibility.Collapsed;
             if(data?.Group(Level)==null){Level="";tail=false;}
             string key=Find.Text.Trim();
             List<SpaceLeaf> matches=null;
             if(Searching && key.Length>0)
             {
-                matches=Host.Data.Apps.Select(a=>new AppRow(a,Host.Data,Host.Prefs.TryGetValue(a.Id,out var p)?p:null,null,null,false))
+                matches=Host.Data.Apps.Where(a=>!Host.Privacy.Owner(a.Id)).Select(a=>new AppRow(a,Host.Data,Host.Prefs.TryGetValue(a.Id,out var p)?p:null,null,null,false))
                     .Where(r=>r.FullText.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0)
                     .OrderByDescending(r=>r.Bytes).ThenBy(r=>r.Name).Select(r=>SpaceLeaf.FromApp(r,true)).ToList();
             }
-            Map.Bind(data,Level,tail,matches,key,animate&&!Host.IsTest&&!Host.Db.Flag("disableMotion")&&SystemParameters.ClientAreaAnimation);
+            Map.Bind(data,Level,tail,matches,key,animate && !GlassArt.Active && !Host.IsTest && !Host.Db.Flag("disableMotion") && SystemParameters.ClientAreaAnimation);
             tail=Map.Remainder!=null;
             if(Diffused.Opacity!=1)UpdateGlass();
             UpdateTrail();
@@ -182,6 +287,11 @@ namespace SpaceManager
         }
         internal void Open(SpaceNode n)
         {
+            if(n.Leaf?.Source is OneScreenLayout.Overflow more)
+            {
+                if(CanResizeMap && fitAll){scrollAnchor=more.First;SetMapMode(false);}
+                return;
+            }
             if(n.Leaf!=null && Map.Group!=null && !Searching && Kind.Paged(n.Leaf.Category))
             {
                 var tile=Map.Tiles.FirstOrDefault(t=>t.Node==n);
@@ -215,6 +325,7 @@ namespace SpaceManager
             }
             if(n.IsGroup && Map.Overview)
             {
+                Reveal.Prepare(n.Name,false);
                 Level=n.Name;tail=false;Render(true);
                 return;
             }
@@ -226,16 +337,17 @@ namespace SpaceManager
         }
         internal bool Back()
         {
-            if(Comparing){EndComparison();return true;}
+            if(comparison.Visibility==Visibility.Visible){EndComparison();return true;}
             if(Searching){DismissSearch();return true;}
             if(Analysis!=null){PopAnalysis();return true;}
             if(tail){tail=false;Render(true);return true;}
-            if(Level!=""){Level="";Render(true);return true;}
+            if(Level!=""){Reveal.Prepare(Level,true);Level="";Render(true);return true;}
             return false;
         }
         private void UpdateTrail()
         {
             BackButton.Visibility=Ui.Show(Analysis!=null || Level!="" || tail);
+            AddressLine.Tag=Comparing?"compare":Analysis!=null || tail?"detail":null;
             Trail.Children.Clear();
             string disk=IsCombined?"全部磁盘":Drive?.Name??"磁盘";
             void Add(string label,Action jump)
@@ -249,26 +361,35 @@ namespace SpaceManager
             }
             void Chevron()
             {
-                var t=Ui.Glyph("\uE76C",10).Gap(0,0,4,10);t.Foreground=Desk.Dim;
+                var t=Ui.Glyph(ToolSymbol.Next,10).Gap(0,0,4,10);t.Foreground=Desk.Dim;
                 Trail.Children.Add(t);
             }
-            Add(disk,Level!=""?(Action)(()=>{Level="";tail=false;Render(true);}):null);
+            Add(disk,Level!=""?(Action)(()=>{Reveal.Prepare(Level,true);Level="";tail=false;Render(true);}):null);
             Chevron();
             Add(Level==""?"空间概览":Kind.Display(Level),tail?(Action)(()=>Back()):null);
             if(tail){Chevron();Add(Map.Remainder?.Name??"其他",null);}
             UpdateUsage();
+            if(!waitingForPage)Reveal.Ready();
         }
         private void UpdateUsage()
         {
             var d=Drive;
-            SpaceTools.Visibility=Ui.Show(Analysis==null && !Comparing && !Searching);
+            void ShowUsage(bool attention)
+            {
+                Usage.Visibility=Ui.Show(attention || Analysis!=null || Map.Group==null);
+                UsageButton.Visibility=Ui.Show(!Searching && (Analysis!=null || Comparing));
+                Usage.ToolTip=Usage.Text+"\n"+Usage.ToolTip+"\n查看构成与原始字节";
+                if(SpaceTools.Visibility==Visibility.Visible)FitPageStrip();
+            }
             if(IsCombined)
             {
-                var totals=Map.Data?.Disk.Id==EveryDisk?Map.Data:new DriveData(Host.Data,Host.Prefs);
+                var totals=Map.Data?.Disk.Id==EveryDisk?Map.Data:DriveData.Summary(Host.Data);
                 Usage.Text=totals.Included+" 块在线"+(totals.Missing>0?"  ·  未计入 "+totals.Missing+" 块":"")+
                     (totals.Unindexed+totals.Old>0?"  ·  "+(totals.Unindexed+totals.Old)+" 块待扫描":totals.Limited>0?"  ·  部分待核对":"  ·  合计用量");
-                Usage.ToolTip=UsageButton.ToolTip="按卷去重，离线和容量未知的磁盘不计入。点击查看各盘状态。";
-                UpdateCaption(totals.Disk);return;
+                Usage.ToolTip="按卷去重，离线和容量未知的磁盘不计入。点击查看各盘状态。";
+                UpdateCaption(totals.Disk);
+                ShowUsage(totals.Missing+totals.Unindexed+totals.Old+totals.Limited>0);
+                return;
             }
             UpdateCaption(d);
             Usage.Text=d==null?"暂无磁盘":!d.Online?"离线  ·  上次扫描 "+Info.Time(d.LastScan):
@@ -287,16 +408,21 @@ namespace SpaceManager
                 (d?.IndexError??(d?.Whole==true?"已细分本盘":"选择扫描本盘以建立索引"))+
                 (d?.LastSeen>0?"\n卷空间更新 "+new DateTime(d.LastSeen,DateTimeKind.Utc).ToLocalTime().ToString("HH:mm:ss"):"")+
                 "\n"+(d?.LastScan==null?"尚未核算":"上次扫描 "+Info.Time(d.LastScan));
-            UsageButton.ToolTip = Usage.ToolTip+"\n查看构成与原始字节";
+            ShowUsage(d==null || !d.Online || d.Legacy || !d.WholeVolumeKnown || d.Generation==0 ||
+                d.IndexError!=null || d.NeedsCheck || !string.IsNullOrEmpty(d.CheckNote) || d.Difference<(UsageSplit.ReserveOf(d)??0));
         }
         internal void ShowSearch()
         {
             if(Comparing)EndComparison();
             if(Analysis?.Mode=="search"){Find.Focus();Find.SelectAll();return;}
             if(Analysis!=null) { ReadingArea.Visibility=Visibility.Collapsed;Space.Visibility=Visibility.Visible; }
-            if(Host.Data.Volumes.Any(x=>x.Generation>0))Find.Clear();
+            bool indexed=Host.Data.Volumes.Any(x=>x.Generation>0);
+            SearchHint.Text=indexed?"搜索全部磁盘":"搜索应用和游戏";
+            if(indexed)Find.Clear();
             SearchPanel.Visibility=Visibility.Visible;
-            if(Host.Data.Volumes.Any(x=>x.Generation>0))Render(false);
+            Host.FadeView(Board);
+            SpaceTools.Visibility=Visibility.Collapsed;
+            if(indexed)Render(false);
             Find.Focus();Find.SelectAll();
         }
         private void DismissSearch(bool render=true)
@@ -307,15 +433,28 @@ namespace SpaceManager
             {
                 if(render)PopAnalysis();else CloseAnalysis();
             }
-            else if(render) Render(false);
-            SearchButton.Focus();
+            else if(render){Render(false);Host.FadeView(Board);}
+            AllDisks.Focus();
         }
+        private void ClearSearch(object sender,RoutedEventArgs e)
+        {
+            Find.Clear();Find.Focus();delay.Stop();
+            if(Searching)Render(false);
+        }
+        private void CloseQuery(object sender,RoutedEventArgs e)=>DismissSearch();
         private void SearchEdited(object sender,TextChangedEventArgs e)
         {
-            if(SearchHint==null)return;
+            if(SearchHint==null || ClearQuery==null)return;
             SearchHint.Visibility=Ui.Show(Find.Text.Length==0);
+            ClearQuery.Visibility=Ui.Show(Find.Text.Length>0);
             delay.Stop();
-            if(Searching)delay.Start();
+            if(!Searching)return;
+            if(Analysis?.Mode=="search" && Analysis.Query!=Find.Text)
+            {
+                readingDirectory?.Cancel();CancelChunk();
+                ReadingArea.IsEnabled=false;
+            }
+            delay.Start();
         }
         private void SearchKey(object s,KeyEventArgs e)
         {
@@ -325,42 +464,43 @@ namespace SpaceManager
             {
                 if(Analysis.Query!=Find.Text)Render(false);
                 else if(VisiblePage?.Total==1)OpenRow(VisiblePage.Items[0]);
-                else Ui.FindChild<Button>(ReadingArea)?.Focus();
+                else if(VisiblePage!=null)results?.Go(0,true);
                 e.Handled=true;return;
             }
             Render(false);
             if(Map.Results?.Count==1) Host.InspectApp(Map.Results[0].App.App);
+            else if(Map.Lines!=null)Map.Lines.FocusFirst();
             else Map.Tiles.FirstOrDefault()?.Focus();
             e.Handled=true;
         }
         private void OnKeys(object s,KeyEventArgs e)
         {
             if(Host?.Shade.IsVisible==true || e.Handled) return;
+            if(Analysis!=null && NavigateResults(e)){e.Handled=true;return;}
             if(DensityKey(e))return;
-            if(expanded && Map.Expanded!=null && Analysis==null && !Searching && !Comparing && Map.Expanded.OnNavigation(e.Key))
+            if(Map.Expanded!=null && Analysis==null && !Searching && !Comparing && Map.Expanded.OnNavigation(e.Key))
             { e.Handled=true;return; }
-            if(Analysis==null && PageSteps.IsVisible && (e.Key==Key.PageDown||e.Key==Key.PageUp))
-            {StepObjects(e.Key==Key.PageDown?1:-1);e.Handled=true;return;}
             if(Analysis!=null && (e.Key==Key.PageDown||e.Key==Key.PageUp))
             {PageOffset(e.Key==Key.PageDown?1:-1);e.Handled=true;return;}
             if(e.Key==Key.Escape)e.Handled=Back();
         }
         private void BackClicked(object sender,RoutedEventArgs e)=>Host.TryBack();
+        private void FitUsageWidth()=>Usage.MaxWidth=Comparing?Math.Min(320,Math.Max(220,ActualWidth*.4)):
+            ActualWidth<960?186:ActualWidth<1140?240:310;
         private void LayoutChanged(object sender,SizeChangedEventArgs e)
         {
-            AllDisks.Width=ActualWidth<880?79:102;
-            MoreTools.Content=ActualWidth<870?"更多":"更多分析";
-            MoveLink.Content=ActualWidth<870?"可迁移":"可迁移资料";
-            HeaderRow.Height=new GridLength(ActualHeight<600?54:62);
-            double gap=ActualWidth<900?8:14;
+            EndCarry(Carry);
+            Reveal?.Stop();
+            Slide?.Stop();
+            Zoom?.Stop();
+            double gap=ActualWidth<760?8:ActualWidth<1060?12:16;
             Space.Margin=new Thickness(gap,5,gap,gap);
-            TitleStrip.Margin=new Thickness(gap-2,1,gap,ActualHeight<600?5:7);
-            AddressLine.Margin=new Thickness(gap+3,0,153,0);
-            Brand.Visibility=Visibility.Collapsed;
-            Usage.MaxWidth=ActualWidth<960?186:ActualWidth<1140?240:310;
+            ReadingArea.Margin=new Thickness(gap,4,gap,gap);
+            AddressLine.Margin=new Thickness(gap,0,gap,0);
+            FitUsageWidth();
             if(Host!=null)
             {
-                ResizeTabs();ResizeAnalysis();
+                ResizeTabs();ResizeAnalysis();FitComparison();
                 QueueRefit();
             }
         }

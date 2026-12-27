@@ -19,23 +19,30 @@ namespace SpaceManager
         {
             if(sheetToken!=null){sheetToken.Cancel();sheetToken.Dispose();sheetToken=null;}
         }
-        private static FrameworkElement RatioCard(string label,double? ratio,long denominator,Brush color)
+        private static FrameworkElement RatioReadout(string label, double? ratio, long denominator, Brush color)
         {
-            var body=new StackPanel();
-            var val=Ui.Text(ratio.HasValue?Desk.Percent((long)Math.Round(ratio.Value*denominator),denominator):"待核实","SectionTitle","Ink",17);
-            Ui.Pair(Ui.Text(label,"Body","Sub",13),val).AddTo(body);
-            Ui.Meter(ratio??0,color,5).Gap(8,7).AddTo(body);
-            Ui.Text("总计  "+(ratio.HasValue?Info.Bytes(denominator,2):"暂无完整读数"),"Hint","Dim",12).AddTo(body);
-            return Ui.Card(body,13,"#F5F7FB");
+            var body = new StackPanel();
+            var amount = ratio.HasValue ? Desk.Percent((long)Math.Round(ratio.Value * denominator), denominator) : "待核实";
+            var total = ratio.HasValue ? "合计 " + Info.Bytes(denominator, 2) : "暂无完整读数";
+            var key = Ui.Explanation(label, "Hint", "Sub", 13);
+            key.VerticalAlignment = VerticalAlignment.Center;
+            Ui.Pair(key, Ui.Text(amount, "SectionTitle", "Ink", 16).Gap(0, 0, 5)).AddTo(body);
+            Ui.Meter(ratio ?? 0, color, 4).Gap(8, 2).AddTo(body);
+            AutomationProperties.SetName(body, label + "  " + amount);
+            return body.Help(label + "  ·  " + total);
         }
         private FrameworkElement TitleArt(SpaceLeaf leaf)
         {
-            var panel=new Border{Width=66,Height=66,CornerRadius=new CornerRadius(13),Background=Ui.Color("Pale"),
-                VerticalAlignment=VerticalAlignment.Center};
-            var path=new System.Windows.Shapes.Path{Data=Geometry.Parse(SpaceTile.CategoryIcon(leaf.Category)),
-                Width=31,Height=31,Stretch=Stretch.Uniform,Stroke=Desk.Focus,StrokeThickness=1.8,
-                HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center,StrokeLineJoin=PenLineJoin.Round};
-            panel.Child=path;
+            var panel = new Border { Width = 54, Height = 54, CornerRadius = new CornerRadius(13),
+                Background = Ui.Color("Pale"), VerticalAlignment = VerticalAlignment.Center };
+            var drawing = new DrawingGroup();
+            using (var dc = drawing.Open())
+            {
+                dc.DrawRectangle(Brushes.Transparent, null, new Rect(0, 0, 54, 54));
+                CategoryMark.Draw(dc, leaf.Category, new Point(27, 27), 41, Desk.Focus);
+            }
+            var path = new Image { Source = new DrawingImage(drawing), Width = 54, Height = 54, IsHitTestVisible = false };
+            panel.Child = path;
             var owner=leaf.App?.OwnerId??(leaf.Source as StoragePart)?.Owner;
             bool software=leaf.Category is Kind.App or Kind.Game && !string.IsNullOrEmpty(owner);
             int revision=0;
@@ -46,6 +53,12 @@ namespace SpaceManager
                 if(software)art=await Icons.ForOwner(owner,Data);
                 else if(leaf.Source is StoragePart part)art=await ContentPreview.Get(part.Poster??part.Entry,160);
                 if(shuttingDown || mine!=revision)return;
+                if(software)
+                {
+                    panel.Background=Brushes.Transparent;
+                    panel.Child=(FrameworkElement)AppSymbol.Element(art,42,leaf.Mark) ?? path;
+                    return;
+                }
                 if(art==null){panel.Background=Ui.Color("Pale");panel.Child=path;return;}
                 panel.Child=null;
                 panel.Background=new ImageBrush(art){Stretch=leaf.Category is Kind.App or Kind.Game or Kind.Docs?
@@ -66,7 +79,7 @@ namespace SpaceManager
             string type=account.File?.Type??"";
             string note=Kind.Display(account.Category)+(type!=""?"   ·   "+type:"")+"   ·   "+region+
                 (account.Files>0 && account.File==null?"   ·   "+account.Files.ToString("N0")+" 个文件":"");
-            Ui.Text(note,"Hint","Sub",12.5).Gap(5).AddTo(name);
+            Ui.Explanation(note,"Hint","Sub",12.5).Gap(4).AddTo(name);
             var hero=new DockPanel();
             var art=TitleArt(leaf).Gap(0,0,0,15);
             DockPanel.SetDock(art,Dock.Left);hero.Children.Add(art);
@@ -77,36 +90,50 @@ namespace SpaceManager
             label.HorizontalAlignment=HorizontalAlignment.Right;
             DockPanel.SetDock(numbers,Dock.Right);numbers.Gap(0,0,14).AddTo(hero);
             name.AddTo(hero);
-            hero.Gap(2,16).AddTo(panel);
+            hero.Gap(3, 18).AddTo(panel);
             var gauges=new Grid();
             gauges.ColumnDefinitions.Add(new ColumnDefinition());
             gauges.ColumnDefinitions.Add(new ColumnDefinition());
-            RatioCard("占"+Kind.Display(account.Category),account.CategoryRatio,account.CategoryBytes,Ui.Color("Accent"))
-                .Gap(0,0,0,6).AddTo(gauges);
-            var used=RatioCard("占已用空间",account.UsedRatio,account.UsedBytes,Ui.Color("#6878D8")).Gap(0,0,6).AddTo(gauges);
+            RatioReadout("占"+Kind.Display(account.Category),account.CategoryRatio,account.CategoryBytes,Ui.Color("Accent"))
+                .Gap(0,0,0,14).AddTo(gauges);
+            var used=RatioReadout("占已用空间",account.UsedRatio,account.UsedBytes,Ui.Color("#6878D8")).Gap(0,0,14).AddTo(gauges);
             Grid.SetColumn(used,1);
-            gauges.AddTo(panel);
+            gauges.Gap(0, 4).AddTo(panel);
             if(account.Partial)Ui.Explanation("部分位置尚待核对。数字按已读取的结果计算。","Hint","Dim",12).Gap(7).AddTo(panel);
         }
-        private async void ShowUse(StackPanel panel,string owner,CancellationToken ct)
+        private void FillUsage(StackPanel body, string owner)
         {
-            var label=Ui.Explanation("正在读取 Windows 前台记录…","Body","Sub",13).AddTo(panel);
+            bool hidden = GetPref(owner).Excluded;
+            var record = History.Find(owner);
+            var description = History.Description(owner, hidden);
+            body.Children.Clear();
+            body.Help("Windows 累计前台时间可能包含空闲。跨盘使用同一条记录。\n" + History.Status);
+            if (hidden || record == null || History.Issue != "")
+            {
+                Ui.Explanation(description, "Body", "Sub", 13).AddTo(body);
+                return;
+            }
+            Ui.Fact("累计前台时间", record.Focus).AddTo(body);
+            Ui.Fact("最近记录", record.When).Gap(3).AddTo(body);
+        }
+        private async void ShowUse(StackPanel panel, string owner, CancellationToken ct)
+        {
+            var body = new StackPanel().AddTo(panel);
+            var label = Ui.Explanation("正在读取 Windows 前台记录…", "Body", "Sub", 13).AddTo(body);
             try
             {
                 await LoadHistory();
-                if(ct.IsCancellationRequested || shuttingDown)return;
-                label.Text=History.Description(owner,GetPref(owner).Excluded);
-                if(History.Find(owner)!=null)label.FontWeight=FontWeights.SemiBold;
-                Ui.Explanation("Windows 累计前台时间可能包含空闲。跨盘使用同一条记录。","Hint","Dim",12).Gap(4).AddTo(panel);
+                if (ct.IsCancellationRequested || shuttingDown) return;
+                FillUsage(body, owner);
             }
-            catch(Exception){if(!ct.IsCancellationRequested)label.Text="暂无记录。当前无法读取 Windows 历史。";}
+            catch (Exception) { if (!ct.IsCancellationRequested) label.Text = "暂无记录。当前无法读取 Windows 历史。"; }
         }
         private static void BreakdownBar(StackPanel destination,IEnumerable<RelatedPlace> sources,long total)
         {
             var roles=sources.GroupBy(x=>string.IsNullOrWhiteSpace(x.Role)?"其他内容":x.Role)
                 .Select(g=>(Name:g.Key,Bytes:g.Sum(x=>x.Bytes))).OrderByDescending(x=>x.Bytes).Where(x=>x.Bytes>0).ToList();
             if(roles.Count==0 || total<=0)return;
-            var bar=new Grid{Height=9,ClipToBounds=true};
+            var bar=new Grid{Height=7,ClipToBounds=true};
             bar.SizeChanged+=(s,e)=>bar.Clip=new RectangleGeometry(new Rect(bar.RenderSize),4,4);
             var labels=new WrapPanel();
             var palette=new[]{"#386BCE","#119788","#D89239","#9866C8","#BB5674","#537882","#73859D"};
@@ -153,7 +180,8 @@ namespace SpaceManager
                     description.ToolTip=label+"\n"+first.Evidence;
                     var right=Ui.Text(Info.Bytes(total,2),"Body","Ink",13);
                     right.VerticalAlignment=VerticalAlignment.Center;
-                    var badge=Ui.Badge(disk==null?"历史":disk.Name+(disk.Online?"":" 离线"),"Accent","Pale").Gap(0,0,0,10);
+                    var badge=Ui.Text(disk==null?"历史":disk.Name+(disk.Online?"":" 离线"),"Hint","Sub",13).Gap(0,0,0,12);
+                    badge.VerticalAlignment = VerticalAlignment.Center;
                     var line=new DockPanel();
                     DockPanel.SetDock(badge,Dock.Left);badge.AddTo(line);
                     var access=new Button{Style=Ui.Style("Quiet"),Padding=new Thickness(0,2,0,2),
@@ -166,7 +194,7 @@ namespace SpaceManager
                         else BrowsePlace(first);
                     };
                     access.AddTo(line);
-                    Ui.Pair(line,right.Gap(0,0,12)).Gap(3).AddTo(panel);
+                    Ui.Pair(line,right.Gap(0,0,12)).Gap(2).AddTo(panel);
                     visible++;
                 }
                 if(visible<rows.Count)
@@ -190,26 +218,30 @@ namespace SpaceManager
             ObjectHeader(body,leaf,summary,scope);
             if(leaf.Category==Kind.System)
             {
-                Ui.Section(leaf.Source is VolumeReserve?"Windows 预留空间":"Windows 系统文件").AddTo(body);
+                Ui.Section(leaf.Source is VolumeReserve ? "预留空间" : "所在位置").AddTo(body);
                 if(leaf.Source is VolumeReserve reserve)
                 {
                     Ui.Explanation("Windows 为系统维护和更新预留的容量。它已包含在系统方块中，没有对应的文件夹。").Gap(6).AddTo(body);
                     if(reserve.Storage>0)
                     {
                         AmountLine(body,"其中，卷存储保留",reserve.Storage);
-                        Ui.Explanation("这一项已包含在上面的预留空间中。","Hint").Gap(4).AddTo(body);
+                        body.Help("卷存储保留已包含在预留空间中。");
                     }
                 }
                 else if(leaf.Source is StoragePart item)
                 {
-                    Ui.Explanation(string.Join(" · ",new[]{item.Role,item.Reason}.Where(x=>!string.IsNullOrWhiteSpace(x)).Distinct())).Gap(5).AddTo(body);
-                    if(Ntfs.IsDrivePath(item.Path))Ui.PathText(item.Path).Gap(9).AddTo(body);
+                    string detail = string.Join(" · ", new[] { item.Role, item.Reason }
+                        .Where(x => !string.IsNullOrWhiteSpace(x)).Distinct());
+                    if (Ntfs.IsDrivePath(item.Path)) Ui.PathText(item.Path).Help(detail).Gap(4).AddTo(body);
+                    else if (detail != "") Ui.Explanation(detail).Gap(5).AddTo(body);
                 }
-                Ui.Explanation("这里只展示已核实的占用。只读核对补充的受限文件线索保留在“其他已用”中。").Gap(12).AddTo(body);
                 var origin=leaf.Source is VolumeReserve rr?rr.VolumeId:string.IsNullOrEmpty(leaf.Origin)?scope:leaf.Origin;
                 var disk=Data.Drive(origin);
-                if(disk!=null)Ui.Text("所在磁盘  "+disk.Name+"  "+Desk.Label(disk),"Hint").Gap(8).AddTo(body);
-                ShowPanel("Windows 系统 · 只读",body,Ui.Btn("返回地图",HideDrawer,"Primary"),575,"sheet:system");
+                if (disk != null) Ui.Fact("磁盘", disk.Name + "  " + Desk.Label(disk)).Gap(8).AddTo(body);
+                var back = Ui.Btn("返回地图", HideDrawer, "Primary");
+                back.HorizontalAlignment = HorizontalAlignment.Right;
+                ShowPanel("Windows 系统 · 只读", body, back, 575, "sheet:system");
+                back.Help("仅展示已核实的占用。额外的受限文件线索保留在“其他已用”中。");
                 return;
             }
             var components=new StackPanel().AddTo(body);

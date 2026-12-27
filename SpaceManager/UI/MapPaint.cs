@@ -11,8 +11,12 @@ namespace SpaceManager
 {
     internal static class MapPaint
     {
-        internal static readonly Typeface Body = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI, Microsoft YaHei"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
-        internal static readonly Typeface Strong = new Typeface(Body.FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        private static readonly Typeface sans = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI, Microsoft YaHei"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
+        private static readonly Typeface semibold = new Typeface(sans.FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
+        private static readonly Typeface roman = new Typeface("Cambria, SimSun, Microsoft YaHei UI");
+        private static readonly Typeface title = new Typeface(roman.FontFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
+        internal static Typeface Body => Appearance.Skin==SkinKind.Gilt ? roman : sans;
+        internal static Typeface Strong => Appearance.Skin==SkinKind.Gilt ? title : semibold;
         internal static readonly Typeface Symbols = new Typeface("Segoe MDL2 Assets");
         private static readonly Dictionary<string, SolidColorBrush> cache = new Dictionary<string, SolidColorBrush>(StringComparer.Ordinal);
         internal static SolidColorBrush Brush(string hex)
@@ -38,7 +42,7 @@ namespace SpaceManager
         internal static Pen Outline(Brush color, double line = 1)
         {
             var p = new Pen(color, line) { StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round };
-            p.Freeze();
+            if(color.IsFrozen)p.Freeze();
             return p;
         }
         private static readonly Dictionary<string, Geometry> vector = new Dictionary<string, Geometry>();
@@ -61,25 +65,25 @@ namespace SpaceManager
         }
         internal static string IconFor(string category) => category switch
         {
-            "图像" => "M3,4 H21 V20 H3 Z M3,17 L9,11 L14,16 L17,13 L21,17 M16,8 A1.5,1.5 0 1 0 16.01,8 Z",
-            "音频" => "M9,17 V6 L20,4 V15 M9,9 L20,7 M9,17 A3.6,2.8 0 1 1 8.99,17 Z M20,15 A3.6,2.8 0 1 1 19.99,15 Z",
-            "文件夹" => "M2,5 H9 L12,8 H22 V20 H2 Z M2,11 H22",
-            "链接或占位" => "M5,4 H20 V19 M20,4 L4,20",
-            "压缩包" => "M3,4 H21 V9 H3 Z M5,9 V20 H19 V9 M9,13 H15",
+            "图像" => "M3 17 L9 10 L14 15 L17.5 11 L21 15 M16 5 A1.5 1.5 0 1 0 16.01 5",
+            "音频" => "M4 10 V14 M9.3 4 V20 M14.7 7 V17 M20 10 V14",
+            "文件夹" => ToolGlyph.FolderPath,
+            "链接或占位" => "M7 5 H19 V17 M19 5 L5 19",
+            "压缩包" => "M7 4 H17 M5 8 H19 M3 12 H21 V20 H3 Z M10 15.5 H14",
             "工程源码" => IconFor(AppPurpose.Dev),
             "程序" => IconFor(AppPurpose.Support),
             "视频" => IconFor(AppPurpose.Media),
             "文档" or "其他文件" => IconFor(AppPurpose.Office),
-            AppPurpose.Design => "M4,16 L15.7,4.3 Q17.5,2.5 19.4,4.5 Q21.5,6.6 19.7,8.3 L8,20 L3,21 Z M13.4,6.6 L17.4,10.6 M4,16 L8,20 M13,20 L21,20",
-            AppPurpose.Dev => "M7,6 L1.8,12 L7,18 M17,6 L22.2,12 L17,18 M14,3 L10,21",
-            AppPurpose.Games => "M8,6 L16,6 Q19.8,5.9 20.8,11 L22,17 C22.4,20.6 19.3,20.8 17.8,19 L15.2,16 L8.8,16 L6.2,19 C4.7,20.8 1.6,20.6 2,17 L3.2,11 Q4.2,5.9 8,6 Z M6.1,11.4 L10.1,11.4 M8.1,9.4 L8.1,13.4 M15,12.4 L15.1,12.4 M17.4,10 L17.5,10",
-            AppPurpose.Office => "M5,3 L14,3 L19,8 L19,20 Q19,21 18,21 L6,21 Q5,21 5,20 Z M13.7,3 L13.7,8.2 L19,8.2 M8.5,12 L15.5,12 M8.5,16 L13.5,16",
-            AppPurpose.Net => "M12,2.5 A9.5,9.5 0 0 1 12,21.5 A9.5,9.5 0 0 1 12,2.5 M2.5,12 L21.5,12 M12,2.5 C6,7 6,17 12,21.5 M12,2.5 C18,7 18,17 12,21.5",
-            AppPurpose.Media => "M6,4 L18,4 Q21,4 21,7 L21,17 Q21,20 18,20 L6,20 Q3,20 3,17 L3,7 Q3,4 6,4 Z M10,8.5 L15.5,12 L10,15.5 Z",
-            AppPurpose.Tools => "M3,6 L7,6 M11,6 L21,6 M3,12 L14,12 M18,12 L21,12 M3,18 L6,18 M10,18 L21,18 M7,6 A2,2 0 0 0 11,6 A2,2 0 0 0 7,6 M14,12 A2,2 0 0 0 18,12 A2,2 0 0 0 14,12 M6,18 A2,2 0 0 0 10,18 A2,2 0 0 0 6,18",
-            AppPurpose.Support => "M5,5 H19 V19 H5 Z M9,9 H15 V15 H9 Z M9,2 V5 M15,2 V5 M9,19 V22 M15,19 V22 M2,9 H5 M2,15 H5 M19,9 H22 M19,15 H22",
-            AppPurpose.Other => "M8.5,8 A3.6,3.6 0 1 1 14,11.1 Q12,12 12,14 M12,17.7 L12,18 M12,2 A10,10 0 1 1 11.9,2 Z",
-            _ => "M12,2 L22,7 L12,12 L2,7 Z M2,12 L12,17 L22,12 M2,17 L12,22 L22,17"
+            AppPurpose.Design => "M4 15 L15 4 Q17 2 20 5 Q22 7 20 9 L9 20 L3 21 Z M13 6 L18 11",
+            AppPurpose.Dev => "M7 6 L2 12 L7 18 M17 6 L22 12 L17 18 M14 3 L10 21",
+            AppPurpose.Games => "M3 12 H11 M7 8 V16 M15.4 14.5 h.6 M19.4 10 h.6",
+            AppPurpose.Office => "M5 6 H19 M5 12 H19 M5 18 H14",
+            AppPurpose.Net => "M12 3 A9 9 0 1 0 12.01 3 M3 12 H21 M12 3 Q6 12 12 21 Q18 12 12 3",
+            AppPurpose.Media => "M7 5 Q7 3 9 4 L20 11 Q21.5 12 20 13 L9 20 Q7 21 7 19 Z",
+            AppPurpose.Tools => "M3 7 H6 M11 7 H21 M3 17 H13 M18 17 H21 M8.5 4.5 A2.5 2.5 0 1 0 8.51 4.5 M15.5 14.5 A2.5 2.5 0 1 0 15.51 14.5",
+            AppPurpose.Support => "M4 4 H20 V20 H4 Z M10 12 H14",
+            AppPurpose.Other => "M8 8 A4 4 0 1 1 14.2 11.4 Q12 12.6 12 14.5 M12 19 V19.1",
+            _ => "M3 8 L12 3 L21 8 L12 13 Z M3 12.5 L12 17 L21 12.5 M3 16.5 L12 21 L21 16.5"
         };
         internal static SolidColorBrush Tone(string category) => Brush(category switch
         {
@@ -102,6 +106,52 @@ namespace SpaceManager
             AppPurpose.Other => "#76868F",
             _ => "#32766F"
         });
+        // 只改变末尾的容量单位，数值和单位共用基线。「待核实」等状态始终使用正文大小。
+        internal static FormattedText Quantity(string text, double size, Brush ink, double ppd, Typeface face = null)
+        {
+            var line = new FormattedText(text ?? "", Info.Display, FlowDirection.LeftToRight,
+                face ?? Body, size, ink, ppd) { TextAlignment = TextAlignment.Center };
+            int split = text?.LastIndexOf(' ') ?? -1;
+            if (size >= 14 && split > 0 && text.Length - split <= 4 && text.EndsWith("B", StringComparison.Ordinal))
+            {
+                int count = text.Length - split - 1;
+                line.SetFontSize(Math.Max(11.5, size * .64), split + 1, count);
+                line.SetFontWeight(FontWeights.Normal, split + 1, count);
+            }
+            return line;
+        }
+
+        internal static FormattedText FittedQuantity(string text, double width, double preferred,
+            double minimum, Brush ink, double ppd, Typeface face = null)
+        {
+            var line = Quantity(text, preferred, ink, ppd, face);
+            // 单位有最小字号，缩小整行的比例不一定等于实际宽度变化。
+            while (line.Width > width && preferred > minimum)
+            {
+                preferred = Math.Max(minimum, preferred * width / line.Width - .2);
+                line = Quantity(text, preferred, ink, ppd, face);
+            }
+            return line;
+        }
+
+        internal static void DrawQuantity(DrawingContext dc, FormattedText line, double x, double y, double ppd)
+        {
+            dc.DrawText(line, new Point(x, Math.Round((y - line.Height * .5) * ppd) / ppd));
+        }
+
+        internal static void WriteQuantity(DrawingContext dc, string text, double centerX, double centerY, double width,
+            double size, Brush ink, double ppd, Typeface face = null)
+        {
+            if (width < 3 || size < 2 || string.IsNullOrEmpty(text)) return;
+            var line = FittedQuantity(text, width, size, 9.5, ink, ppd, face);
+            if (line.Width > width)
+            {
+                Write(dc, text, centerX - width * .5, centerY, width, 9.5, ink, ppd, face, TextAlignment.Center);
+                return;
+            }
+            DrawQuantity(dc, line, centerX, centerY, ppd);
+        }
+
         public static void Write(DrawingContext dc, string text, double x, double centerY, double width, double size,
             Brush paint, double ppd, Typeface face = null, TextAlignment align = TextAlignment.Left)
         {
@@ -127,8 +177,21 @@ namespace SpaceManager
             VisualTree = new FrameworkElementFactory(typeof(Border))
         };
         public Action<DrawingContext, double, double, double> Draw;
+        internal ToolbarFeedback Lens {get;private set;}
+        internal void UseLens()=>Lens??=new ToolbarFeedback(this,this);
+        internal bool Magnify(DrawingContext dc,double w,double h)
+        {
+            double factor=Lens?.Draw(dc,w,h)??1;
+            if(factor==1)return false;
+            dc.PushTransform(new ScaleTransform(factor,factor,w*.5,h*.5));
+            return true;
+        }
+        // 自绘盘签没有 TextBlock 来监听前景变化。换肤时让 WPF 丢弃旧的字形绘制命令。
+        static MapButton() => ForegroundProperty.OverrideMetadata(typeof(MapButton),
+            new FrameworkPropertyMetadata(Brushes.Black, FrameworkPropertyMetadataOptions.AffectsRender));
         public MapButton()
         {
+            SetResourceReference(ForegroundProperty, "Ink");
             Template = surface;
             Style = null;
             MinHeight = 0;
@@ -153,6 +216,11 @@ namespace SpaceManager
                 return;
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
             Draw?.Invoke(dc, ActualWidth, ActualHeight, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+        }
+        protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs args)
+        {
+            base.OnPropertyChanged(args);
+            if (args.Property == IsPressedProperty && IsLoaded) InvalidateVisual();
         }
         protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); InvalidateVisual(); }
         protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); InvalidateVisual(); }

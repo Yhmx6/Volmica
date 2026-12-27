@@ -52,6 +52,7 @@ namespace SpaceManager
         internal long Id,Parent;
         internal string Path,Key,Scope,Mark="";
         internal bool Protect,ManagerStore;
+        internal bool? HasRegisteredChildren;
         internal bool? PrivateScope;
         internal string ScopeLabel;
         internal string Extra="";
@@ -105,9 +106,7 @@ namespace SpaceManager
                 sql.Read(SelectDefinition+"INDEXED BY by_owner WHERE g=$0 AND owner=$1",Remember,generation,o.Owner);
                 if(ids.TryGetValue(key,out id))return id;
             }
-            sql.Exec("INSERT INTO decision(g,kind,owner,title,role,why,related,origin) VALUES($0,$1,$2,$3,$4,$5,$6,$7)",
-                generation,o.Category,o.Owner,o.Title,o.Role,o.Reason,o.Related,o.Origin);
-            id=sql.Long("SELECT last_insert_rowid()");
+            id=sql.InsertDecision(generation,o);
             facts[id]=o;ids.Add(key,id);return id;
         }
     }
@@ -115,6 +114,7 @@ namespace SpaceManager
     {
         internal const string Edition="local-7.0.0";
         private readonly Dictionary<string,List<(Installed App,RootInfo Root)>> roots=new Dictionary<string,List<(Installed,RootInfo)>>(Info.CI);
+        private readonly HashSet<string> registeredParents=new HashSet<string>(Info.CI);
         private readonly Dictionary<string,ReviewRule> rules;
         private readonly Dictionary<string,Preference> preferences;
         private readonly Dictionary<string,Installed> apps;
@@ -138,6 +138,9 @@ namespace SpaceManager
                 if(r.FromIndex)continue;
                 if(!roots.TryGetValue(r.Path,out var list))roots.Add(r.Path,list=new List<(Installed,RootInfo)>());
                 list.Add((a,r));
+                // 登记根可能是单个文件。只有它的直接父目录需要逐文件拼接长路径。
+                int slash=r.Path.LastIndexOf('\\');
+                if(slash>=2)registeredParents.Add(r.Path.Substring(0,Math.Max(3,slash)));
             }
         }
         private Ownership Known(string path,string key)
@@ -195,19 +198,21 @@ namespace SpaceManager
                 if(rule.Kind=="")f.Extra=Ownership.MergeLinks(f.Extra,rule.Association);
             }
         }
+        private bool RegisteredChildren(FolderFacts folder)=>
+            folder.HasRegisteredChildren??=registeredParents.Contains(folder.Path);
+        internal bool NeedsChildKeys(FolderFacts folder)=>rules.Count!=0 || RegisteredChildren(folder);
         internal Ownership DecideFile(FolderFacts folder,IndexedChild file)
         {
-            // 没有登记根的卷只在人工规则需要时生成完整路径。
-            string path=roots.Count==0?null:Ntfs.Combine(folder.Path,file.Name);
+            string path=RegisteredChildren(folder)?Ntfs.Combine(folder.Path,file.Name):null;
             var result=path==null?folder.Boundary:Known(path,file.Key)??folder.Boundary;
-            result=FileRole(folder,file,result)??Plain(folder,file.Name);
-            if(rules.TryGetValue(file.Key,out var rule))result=Ownership.FromRule(rule,result,path??Ntfs.Combine(folder.Path,file.Name));
+            var ext=Path.GetExtension(file.Name);
+            result=FileRole(folder,file,result,ext)??Plain(folder,file.Name,ext);
+            if(rules.Count!=0 && rules.TryGetValue(file.Key,out var rule))result=Ownership.FromRule(rule,result,path??Ntfs.Combine(folder.Path,file.Name));
             if(folder.Extra!="" && result!=null)result=result.AsRole(result.Role,null,folder.Extra);
             return result;
         }
-        private Ownership Plain(FolderFacts dir,string name)
+        private Ownership Plain(FolderFacts dir,string name,string ext)
         {
-            string ext=Path.GetExtension(name);
             string type=Media.Contains(ext)?Kind.Media:Docs.Contains(ext)?Kind.Docs:Zip.Contains(ext)?Kind.Archive:
                 Installer.Contains(ext)?Kind.Downloads:Kind.Pending;
             // 缺少脚本或样式时，单凭入口文件名无法划出网页工程的边界。
@@ -217,8 +222,8 @@ namespace SpaceManager
             dir.PrivateScope??=dir.Path.IndexOf(@"\AppData\",StringComparison.OrdinalIgnoreCase)>=0 ||
                 Kind.Is(dir.ScopeLabel,"Program Files") || Kind.Is(dir.ScopeLabel,"Program Files (x86)") || Kind.Is(dir.ScopeLabel,"ProgramData");
             if(dir.PrivateScope.Value)type=Kind.Pending;
-            if(type==Kind.Pending && (Kind.Is(dir.Name,"Downloads") || Kind.Is(dir.Name,"下载") || Kind.Is(dir.Name,"迅雷下载") ||
-                Kind.Is(dir.Name,"LeStoreDownload")) && Kind.Is(ext,".exe"))type=Kind.Downloads;
+            if(type==Kind.Pending && Kind.Is(ext,".exe") && (Kind.Is(dir.Name,"Downloads") || Kind.Is(dir.Name,"下载") || Kind.Is(dir.Name,"迅雷下载") ||
+                Kind.Is(dir.Name,"LeStoreDownload")))type=Kind.Downloads;
             if(!loose.TryGetValue(dir.Scope,out var kinds))
                 loose[dir.Scope]=kinds=new Dictionary<string,Ownership>(Info.CI);
             if(!kinds.TryGetValue(type,out var o))
@@ -232,6 +237,6 @@ namespace SpaceManager
         }
         private static readonly HashSet<string> SystemRoots=Set("pagefile.sys swapfile.sys hiberfil.sys bootmgr bootnxt memory.dmp dumpstack.log.tmp");
         private partial void Detect(FolderFacts f,FolderFacts parent,List<IndexedChild> children,Ownership known);
-        private partial Ownership FileRole(FolderFacts dir,IndexedChild file,Ownership current);
+        private partial Ownership FileRole(FolderFacts dir,IndexedChild file,Ownership current,string ext);
     }
 }

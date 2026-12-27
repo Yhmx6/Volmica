@@ -14,6 +14,11 @@ namespace SpaceManager
     internal sealed class RefreshRequest
     {
         internal string Volume;
+        // 主动确认的多盘范围和普通刷新分开排队。即使稍后又插入磁盘，也不能扩大本次完整扫描。
+        internal IReadOnlyDictionary<string,string> ConfirmedRoots;
+        internal bool Covers(Volume disk) => disk.Supported &&
+            (ConfirmedRoots==null ? Volume=="*" || Info.CI.Equals(Volume,disk.Id) :
+             ConfirmedRoots.TryGetValue(disk.Id,out var root) && Info.CI.Equals(root,disk.Root));
         internal RefreshOrigin Origin;
         internal bool Manual => (Origin & (RefreshOrigin.User | RefreshOrigin.FullScan)) != 0;
         internal bool Full => (Origin & RefreshOrigin.FullScan) != 0;
@@ -34,22 +39,36 @@ namespace SpaceManager
         internal void Add(string volume, bool full, bool manual, IEnumerable<string> paths = null) =>
             Add(volume, full ? RefreshOrigin.FullScan : manual ? RefreshOrigin.User : RefreshOrigin.Watcher, paths);
 
+        internal void AddConfirmed(IReadOnlyDictionary<string,string> roots,bool full=true)
+        {
+            if(roots==null || roots.Count==0)throw new ArgumentException("需要已确认的磁盘范围");
+            var copy=roots.ToDictionary(p=>p.Key,p=>p.Value,Info.CI);
+            var same=pending.FirstOrDefault(r=>r.ConfirmedRoots?.Count==copy.Count &&
+                copy.All(p=>r.ConfirmedRoots.TryGetValue(p.Key,out var root) && Info.CI.Equals(p.Value,root)));
+            if(same!=null)
+            {
+                if(full)same.Origin=RefreshOrigin.FullScan;
+                return;
+            }
+            pending.Add(new RefreshRequest{Volume="*",Origin=full?RefreshOrigin.FullScan:RefreshOrigin.User,ConfirmedRoots=copy,Sequence=++sequence});
+        }
+
         internal void Add(string volume, RefreshOrigin origin, IEnumerable<string> paths = null)
         {
             if (string.IsNullOrWhiteSpace(volume)) throw new ArgumentException("需要卷标识");
-            var r = pending.FirstOrDefault(x => Info.CI.Equals(x.Volume, volume) || x.Volume == "*");
+            var r = pending.FirstOrDefault(x => x.ConfirmedRoots==null && (Info.CI.Equals(x.Volume, volume) || x.Volume == "*"));
             if (r == null)
             {
                 r = new RefreshRequest { Volume = volume };
                 if (volume == "*")
                 {
-                    foreach (var item in pending)
+                    foreach (var item in pending.Where(item=>item.ConfirmedRoots==null))
                     {
                         r.Origin |= item.Origin;
                         r.Paths.UnionWith(item.Paths);
                         r.Objects.UnionWith(item.Objects);
                     }
-                    pending.Clear();
+                    pending.RemoveAll(item=>item.ConfirmedRoots==null);
                 }
                 pending.Add(r);
             }

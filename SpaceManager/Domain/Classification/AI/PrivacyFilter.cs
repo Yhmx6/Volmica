@@ -102,43 +102,68 @@ namespace SpaceManager
 
     internal sealed partial class FileIndex
     {
-        internal ReviewTarget[] ReviewCandidates(Snapshot snapshot,string vol,string mode,int page,int size,System.Threading.CancellationToken token,string onlyKey=null)
+        internal ReviewTarget[] ReviewCandidates(Snapshot snapshot,string vol,string mode,int page,int size,System.Threading.CancellationToken token,
+            string onlyKey=null,Action<bool> remaining=null)
         {
             var disk=snapshot.Drive(vol);
             if(disk?.Supported!=true || disk.Generation==0)throw new IOException("请先为当前磁盘建立文件索引。");
             if(size<1 || size>20 || page<0 || page>1000000)throw new ArgumentOutOfRangeException();
             using var db=Read();
+            using var cancel=db.CancelOn(token);
             long g=Active(db,disk);
             long revision=store.RuleRevision(vol);
             var list=new List<(long Id,ReviewTarget Item)>();
+            // 隐私过滤发生在 LIMIT 之后，不能用返回的条数判断目录是否已经读完。
+            bool hasMore=false;
             var protectedSet=new HashSet<string>(store.Reviews(vol).GroupBy(x=>x.Key).Select(x=>x.Last()).Where(x=>!x.Disabled).Select(x=>x.Key));
-            void Collect(string where,int count,int offset)
+            // 排序只需要存疑量与总量。两个抽样范围共享汇总，只为本页计算详细归属。
+            int known=onlyKey==null && mode=="balanced"?Math.Max(1,size/3):0;
+            int first=onlyKey!=null?1:size-known;
+            int Limit(int count)=>count==0 || remaining==null?count:count+1;
+            var args=new List<object>{g,Limit(first),onlyKey!=null?0:page*first};
+            string keyClause="";
+            if(onlyKey!=null)
             {
-                if(count<=0)return;
-                db.Read(@"WITH q AS (
-SELECT r.n,sum(r.bytes) used,sum(r.files) files,sum(CASE WHEN d.kind IN ('待确认','共享占用') THEN r.bytes ELSE 0 END) unsure,
-max(CASE WHEN d.kind='共享占用' THEN 1 ELSE 0 END) conflict, CASE WHEN count(DISTINCT d.kind)=1 THEN min(d.kind) ELSE '待确认' END kind,
-CASE WHEN count(DISTINCT d.owner)=1 THEN min(d.owner) ELSE '' END owner
-FROM roll r JOIN decision d ON d.t=r.t WHERE r.g=$0 AND r.n<>1 GROUP BY r.n HAVING max(d.kind='系统')=0 AND sum(r.files)>0)
-SELECT q.n,e.dir,e.k,q.used,q.files,q.kind,q.owner,q.conflict,e.changed FROM q JOIN entry e ON e.g=$0 AND e.n=q.n
-WHERE e.skip IS NULL AND e.k<>'' AND ($3 IS NULL OR e.k=$3) AND "+where+@" ORDER BY q.unsure DESC,q.used DESC,q.n LIMIT $1 OFFSET $2",r=>
-                {
-                    token.ThrowIfCancellationRequested();
-                    if(protectedSet.Contains(r.GetString(2)) || LocalClassifier.IsPrivateData(r.GetString(1)))return;
-                    var t=new ReviewTarget{Volume=vol,Generation=g,Revision=disk.Revision,RuleRevision=revision,Path=r.GetString(1),
-                        Key=r.GetString(2),Bytes=r.GetInt64(3),Files=r.GetInt64(4),Kind=r.GetString(5),Owner=r.GetString(6),
-                        Conflict=r.GetInt32(7)==1,Changed=r.GetInt64(8)};
-                    list.Add((r.GetInt64(0),t));
-                },g,count,offset,onlyKey);
+                keyClause=" AND r.n IN (SELECT n FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' AND k=$3)";
+                args.Add(onlyKey);
             }
-            int known=mode=="balanced"?Math.Max(1,size/3):0;
-            if(onlyKey!=null)Collect("1=1",1,0);
-            else if(mode=="deep")Collect("1=1",size,page*size);
-            else
+            string primary=onlyKey!=null || mode=="deep"?"":" WHERE unsure>0";
+            string secondary="";
+            if(known>0)
             {
-                Collect("q.unsure>0",size-known,page*(size-known));
-                if(known>0)Collect("q.unsure=0",known,page*known);
+                secondary=" UNION ALL SELECT * FROM (SELECT n,used,unsure,1 FROM eligible WHERE unsure=0 ORDER BY used DESC,n LIMIT $3 OFFSET $4)";
+                args.Add(Limit(known));args.Add(page*known);
             }
+            var visits=new int[2];
+            db.Read(@"WITH q AS (
+ SELECT r.n,sum(r.bytes) used,sum(CASE WHEN d.kind IN ('待确认','共享占用') THEN r.bytes ELSE 0 END) unsure
+ FROM roll r CROSS JOIN decision d ON d.t=r.t WHERE r.g=$0 AND r.n<>1"+keyClause+@"
+ GROUP BY r.n HAVING max(d.kind='系统')=0 AND sum(r.files)>0),
+eligible AS (
+ SELECT q.n,q.used,q.unsure FROM q CROSS JOIN entry e ON e.g=$0 AND e.n=q.n WHERE e.skip IS NULL AND e.k<>''),
+picked AS MATERIALIZED (
+ SELECT * FROM (SELECT n,used,unsure,0 pool FROM eligible"+primary+@"
+ ORDER BY unsure DESC,used DESC,n LIMIT $1 OFFSET $2)"+secondary+@")
+SELECT p.n,e.dir,e.k,p.used,sum(r.files),
+ CASE WHEN count(DISTINCT d.kind)=1 THEN min(d.kind) ELSE '待确认' END,
+ CASE WHEN count(DISTINCT d.owner)=1 THEN min(d.owner) ELSE '' END,
+ max(d.kind='共享占用'),e.changed,p.pool
+ FROM picked p CROSS JOIN entry e ON e.g=$0 AND e.n=p.n
+ CROSS JOIN roll r ON r.g=e.g AND r.n=e.n CROSS JOIN decision d ON d.t=r.t
+ GROUP BY p.n ORDER BY p.pool,p.unsure DESC,p.used DESC,p.n",r=>
+            {
+                token.ThrowIfCancellationRequested();
+                int pool=r.GetInt32(9);
+                if(++visits[pool]>(pool==0?first:known)){hasMore=true;return;}
+                if(protectedSet.Contains(r.GetString(2)) || LocalClassifier.IsPrivateData(r.GetString(1)))return;
+                var t=new ReviewTarget{Volume=vol,Generation=g,Revision=disk.Revision,RuleRevision=revision,Path=r.GetString(1),
+                    Key=r.GetString(2),Bytes=r.GetInt64(3),Files=r.GetInt64(4),Kind=r.GetString(5),Owner=r.GetString(6),
+                    Conflict=r.GetInt32(7)==1,Changed=r.GetInt64(8)};
+                list.Add((r.GetInt64(0),t));
+            },args.ToArray());
+            var products=snapshot.Apps.Where(x=>!x.Offline)
+                .Select(app=>(app.Id,Code:ProductCatalog.Registered(app)??PrivacyFilter.Product(app.Name)))
+                .Where(x=>x.Code!=null).ToArray();
             foreach(var pair in list)
             {
                 token.ThrowIfCancellationRequested();
@@ -168,10 +193,9 @@ WHERE e.skip IS NULL AND e.k<>'' AND ($3 IS NULL OR e.k=$3) AND "+where+@" ORDER
                 db.Read("SELECT DISTINCT d.owner,d.related FROM roll r JOIN decision d ON r.t=d.t WHERE r.g=$0 AND r.n=$1 LIMIT 50",r=>
                 {involved.Add(r.GetString(0));involved.UnionWith(r.GetString(1).Split('|'));},g,pair.Id);
                 var ambiguous=new HashSet<string>(Info.CI);
-                foreach(var app in snapshot.Apps.Where(x=>!x.Offline))
+                foreach(var app in products)
                 {
-                    var code=ProductCatalog.Registered(app)??PrivacyFilter.Product(app.Name);
-                    if(code==null)continue;
+                    var code=app.Code;
                     if(involved.Contains(app.Id) || marks.Contains(code) || (code=="DaVinci Resolve" && (marks.Contains("CacheClip")||marks.Contains("ProxyMedia"))) ||
                         (code=="QQMusic" && marks.Contains("QQMusicCache")) || (code=="WeGame" && (marks.Contains("WeGameApps")||marks.Contains("rail_files"))) ||
                         (code=="Steam" && marks.Contains("steamapps")))
@@ -184,6 +208,7 @@ WHERE e.skip IS NULL AND e.k<>'' AND ($3 IS NULL OR e.k=$3) AND "+where+@" ORDER
                 item.Reason=item.Conflict?"共享争议":item.Kind==Kind.Pending?"归属待核对":"抽查已识别对象";
                 item.Features=PrivacyFilter.Summarize(item,marks,ext);
             }
+            remaining?.Invoke(hasMore);
             return list.Select(x=>x.Item).ToArray();
         }
     }

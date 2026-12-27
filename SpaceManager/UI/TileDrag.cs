@@ -20,6 +20,7 @@ namespace SpaceManager
         private MapButton hoverTab;
         private const string DragType="SpaceManager.Local.StorageTile";
         private Border ghost;
+        private TextBlock dropSummary;
         private VisualBrush glassSource;
         private void Connect(SpaceTile tile)
         {
@@ -33,7 +34,7 @@ namespace SpaceManager
                     {Home.ShowApplicationMenu(tile.Node.Leaf.App);e.Handled=true;}
                 };
             }
-            if(IsCombined){TileInfo(tile);return;}
+            if(IsCombined){ConnectLocalHold(tile);TileInfo(tile);PrivacyMenu(tile,Selected);return;}
             if(tile.Node.Leaf?.App==null && !tile.Node.IsGroup && tile.Node.Leaf?.Source is not StoragePart)return;
             MapSelection CurrentPick()=>MapSelection.FromTile(Map.Data?.Disk,tile.Node);
             ConnectSource(tile,CurrentPick,tile);
@@ -43,6 +44,7 @@ namespace SpaceManager
                 if(menu.Items.Count>0)tile.ContextMenu=menu;
             }
             TileInfo(tile);
+            PrivacyMenu(tile,Selected);
         }
         private void ConnectSource(Button button,Func<MapSelection> resolve,SpaceTile tile)
         {
@@ -108,7 +110,14 @@ namespace SpaceManager
         }
         internal void ShowLift(SpaceTile tile,Point p)
         {
+            EndCarry(Carry);
             dragging=tile;
+            if (GelPane.Active && tile != null && !tile.Line && tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21)
+            {
+                BeginCarry(tile, p, false);
+                UpdateLiftTargets();
+                return;
+            }
             if(tile!=null){tile.Lifted=true;tile.InvalidateVisual();}
             var text=new StackPanel();
             var name=Ui.Text(MovingSelection?.Name??Kind.Display(tile?.Node.Name),"SectionTitle",null,15);
@@ -118,6 +127,7 @@ namespace SpaceManager
             details.Foreground=Desk.Dim;
             name.AddTo(text);details.Gap(5).AddTo(text);
             var tip=Ui.Text(MovingSelection!=null?"拖至其他盘符，先预览":tile.Node.IsGroup?"松开查看分区":"松开查看处理方式","Hint",null,11.5);
+            dropSummary=tip;
             tip.Foreground=Desk.Focus;
             tip.Gap(9).AddTo(text);
             glassSource=new VisualBrush(tile==null?(Visual)ReadingArea:Space){ViewboxUnits=BrushMappingMode.Absolute,Stretch=Stretch.Fill};
@@ -135,12 +145,17 @@ namespace SpaceManager
             };
             DragLayer.Children.Add(ghost);
             MoveGhost(p);
+            UpdateLiftTargets();
+        }
+        private void UpdateLiftTargets()
+        {
             Map.DropTarget.Visibility=Ui.Show(MovingSelection==null);
             foreach(var tab in DiskTabs.Children.OfType<MapButton>())tab.InvalidateVisual();
             Map.InvalidateArrange();
         }
         internal void MoveGhost(Point p)
         {
+            if (Carry != null) { Carry.Move(p); return; }
             if(ghost==null)return;
             Canvas.SetLeft(ghost,Math.Max(5,Math.Min(ActualWidth-190,p.X-57)));
             Canvas.SetTop(ghost,Math.Max(5,Math.Min(ActualHeight-110,p.Y-23)));
@@ -155,25 +170,43 @@ namespace SpaceManager
             if(hoverTab==target)return;
             hoverTab?.InvalidateVisual();
             hoverTab=target;
+            if((dropSummary!=null || Carry!=null) && MovingSelection!=null)
+            {
+                var dest=Host.Data.Drive((target?.Tag as Volume)?.Id);
+                var bytes=MovingSelection.Bytes;
+                string hint=dest==null?"拖至其他盘符，先预览":
+                    !CanDrop(MovingSelection,dest)?(dest.Id==MovingSelection.Volume?"当前为源磁盘":"此盘不可用"):
+                    bytes>dest.Available?"空间可能不足 · 可用 "+Desk.Amount(dest.Available):
+                    bytes.HasValue?"预计余 "+Desk.Amount(dest.Available-bytes.Value)+" · 先预览":
+                    "可用 "+Desk.Amount(dest.Available)+" · 先预览";
+                if (dropSummary != null) dropSummary.Text = hint;
+                Carry?.SetCue(dest == null ? null : hint);
+            }
             target?.InvalidateVisual();
             Map.HighlightDrop=ReferenceEquals(target,Map.DropTarget);
             Map.DropTarget.InvalidateVisual();
         }
         internal void ClearLift()
         {
-            if(dragging!=null){dragging.Lifted=false;dragging.InvalidateVisual();}
+            if (Carry != null)
+            {
+                if (accepted) EndCarry(Carry);
+                else ReturnCarry();
+            }
+            else if(dragging!=null){dragging.Lifted=false;dragging.InvalidateVisual();}
+            if (ghost != null) DragLayer.Children.Remove(ghost);
             if(glassSource!=null)glassSource.Visual=null;
-            glassSource=null;dragging=null;ghost=null;
+            glassSource=null;dragging=null;ghost=null;dropSummary=null;
             MovingSelection=null;dragToken=null;accepted=false;
             foreach(var tab in DiskTabs.Children.OfType<MapButton>())tab.InvalidateVisual();
-            DragLayer.Children.Clear();
             Map.DropTarget.Visibility=Visibility.Collapsed;
             HoverTarget(null);
         }
         private void SetupDrop()
         {
+            InstallGestures();
             AllowDrop=true;
-            PreviewDragOver+=(s,e)=>{if(HasDrag)MoveGhost(e.GetPosition(this));};
+            Host.PreviewDragOver+=(s,e)=>{if(HasDrag)MoveGhost(e.GetPosition(this));};
             ConnectDrop(Map.DropTarget,null);
         }
         internal static bool CanDrop(MapSelection pick,Volume target)=>pick!=null && target?.CanChange==true &&

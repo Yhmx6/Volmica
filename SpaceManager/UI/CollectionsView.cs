@@ -27,12 +27,14 @@ namespace SpaceManager
             var view=new Grid();
             box.Padding=new Thickness(33,6,32,6);
             box.AddTo(view);
-            var icon=Ui.Glyph("\uE721",14,"Dim");
+            var icon = new ToolGlyph { Symbol = ToolSymbol.Search, Width = 17, Height = 17 };
+            icon.SetResourceReference(ToolGlyph.ForegroundProperty, "Dim");
             icon.IsHitTestVisible=false;icon.VerticalAlignment=VerticalAlignment.Center;icon.HorizontalAlignment=HorizontalAlignment.Left;
             icon.Gap(0,0,11).AddTo(view);
             var placeholder=Trimmed(label,13,"Dim");
             placeholder.IsHitTestVisible=false;placeholder.Gap(0,0,34,6).AddTo(view);
-            var clear=Ui.Icon("\uE711","清空搜索",()=>{box.Clear();box.Focus();});
+            var clear=Ui.Icon(ToolSymbol.Close,"清空搜索",()=>{box.Clear();box.Focus();});
+            clear.Content = new ToolGlyph { Symbol = ToolSymbol.Close, Width = 17, Height = 17 };
             clear.Width=29;clear.MinHeight=25;clear.Height=28;clear.Padding=new Thickness(0);
             clear.HorizontalAlignment=HorizontalAlignment.Right;
             clear.Gap(0,0,0,3).AddTo(view);
@@ -47,24 +49,33 @@ namespace SpaceManager
         internal static ScrollViewer Scroll(UIElement child)=>new ScrollViewer{Content=child,
             VerticalScrollBarVisibility=ScrollBarVisibility.Auto,HorizontalScrollBarVisibility=ScrollBarVisibility.Disabled,
             CanContentScroll=false,PanningMode=PanningMode.VerticalOnly};
-        internal static Border Symbol(string type,string key,double side=40,CatalogEntry item=null)
+        internal static Button Tool(ToolSymbol symbol, string label, string tip, Action action)
         {
+            var b = Ui.Btn(label, action, "ToolIcon");
+            b.Content = Ui.Glyph(symbol, 18, "Sub");
+            b.Height = b.Width = 34;
+            b.Help(tip);
+            return b;
+        }
+        internal static Border Symbol(string type,string key,double side=40,CatalogEntry item=null,bool plain=false)
+        {
+            if (type == "合集")
+                return new Border { Width = side, Height = side, Child = Ui.Glyph(ToolSymbol.Collection, 22, "Sub"),
+                    VerticalAlignment = VerticalAlignment.Center };
             bool folder=item?.Folder==true || type=="文件夹";
             string identity=item?.Type switch{
                 "WAV" or "MP3" or "M4A" or "OGG" or "AIF" or "FLAC" or "AAC"=>"音频",
                 "JPEG" or "PNG" or "JPG" or "TIFF" or "DNG" or "BMP" or "HEIC" or "WEBP"=>"图像",
                 "AVI" or "M4V" or "MOV" or "MP4" or "MTS" or "MKV" or "WMV"=>"视频",
                 "TXT" or "MD" or "PDF" or "DOCX" or "DOC"=>"文档",_=>null};
-            string spec=type=="合集"?
-                "M3,6 Q3,4 5,4 H10 L13,7 H19 Q21,7 21,9 V17 Q21,20 18,20 H6 Q3,20 3,17 Z M8,12 H16 M8,16 H13":
-                folder?MapPaint.IconFor("文件夹"):identity!=null?MapPaint.IconFor(identity):SpaceTile.CategoryIcon(type);
-            var tone=folder?Ui.Color("#A7680E"):type=="合集"?Icons.Paint(key,true):identity!=null?MapPaint.Tone(identity):SpaceTile.CategoryPaint(type);
+            string spec = folder ? ToolGlyph.FolderPath : identity != null ? MapPaint.IconFor(identity) : SpaceTile.CategoryIcon(type);
+            var tone = plain ? Ui.Color("Sub") : folder ? Ui.Color("#A7680E") : identity != null ? MapPaint.Tone(identity) : SpaceTile.CategoryPaint(type);
             var icon=new System.Windows.Shapes.Path{Data=Geometry.Parse(spec),Width=side*.52,Height=side*.52,
                 Stretch=Stretch.Uniform,Stroke=tone,StrokeThickness=1.7,StrokeLineJoin=PenLineJoin.Round,
                 StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
                 HorizontalAlignment=HorizontalAlignment.Center,VerticalAlignment=VerticalAlignment.Center};
             var tile=new Border{CornerRadius=new CornerRadius(side*.24),Width=side,Height=side,Child=icon,
-                Background=folder?Ui.Color("#FFF1D7"):type=="合集"?Icons.Paint(key):Ui.Color("Pale"),
+                Background=plain ? Brushes.Transparent : folder?Ui.Color("#FFF1D7"):Ui.Color("Pale"),
                 VerticalAlignment=VerticalAlignment.Center};
             if(item!=null && (!folder || item.Poster!=null))
             {
@@ -76,26 +87,25 @@ namespace SpaceManager
             }
             return tile;
         }
-        internal static FrameworkElement Blank(string title,string body,Button action=null)
-        {
-            var block=new StackPanel{VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,
-                MaxWidth=400,Margin=new Thickness(12)};
-            Symbol("合集","我的资料",54).AddTo(block);
-            Ui.Text(title,"SectionTitle","Ink",18).Gap(14,7).AddTo(block).TextAlignment=TextAlignment.Center;
-            Ui.Explanation(body,"Hint","Dim",13).AddTo(block).TextAlignment=TextAlignment.Center;
-            if(action!=null){action.HorizontalAlignment=HorizontalAlignment.Center;action.Gap(18).AddTo(block);}
-            return block;
-        }
+        internal static FrameworkElement Blank(string title, string body, Button action = null, EmptySubject subject = EmptySubject.Collection) =>
+            EmptyArt.Message(subject, title, body, action);
         internal static Button Compact(string label,Action method,string style="Quiet")
         {
             var b=Ui.Btn(label,method,style);
             b.Padding=new Thickness(10,5,10,5);b.MinHeight=30;b.VerticalAlignment=VerticalAlignment.Center;
             return b;
         }
+        internal static TextBlock ParentPath(string path)
+        {
+            string location=path??"";
+            int cut=location.LastIndexOf('\\');
+            var text=Trimmed(cut>2?location.Substring(0,cut):cut==2?location.Substring(0,3):location,12,"Dim");
+            text.Help(location);
+            return text;
+        }
         internal static bool Match(string value,string term)=>string.IsNullOrEmpty(term) ||
             value?.IndexOf(term,StringComparison.CurrentCultureIgnoreCase)>=0;
-        internal static Border Bordered(UIElement inner,int inset=16)=>new Border{Background=Ui.Color("Paper"),
-            BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(13),
+        internal static Border Bordered(UIElement inner,int inset=16)=>new Border{Style=Ui.Style("Panel"),
             Padding=new Thickness(inset),Child=inner};
     }
 
@@ -111,53 +121,91 @@ namespace SpaceManager
         private readonly DockPanel detail=new DockPanel();
         private readonly Grid content=new Grid();
         private readonly TextBlock summary=LibraryUi.Trimmed("",13,"Dim");
-        private TextBlock count;
+        private TextBlock count, warning;
+        private StackPanel matchInfo;
         private readonly Grid memberSearch;
-        private readonly Button create;
         private readonly ColumnDefinition left=new ColumnDefinition();
+        private readonly Border sidebar, mainPane;
+        private readonly StackPanel start = new StackPanel { VerticalAlignment=VerticalAlignment.Center, HorizontalAlignment=HorizontalAlignment.Center };
+        private readonly HashSet<string> shown = new HashSet<string>(Info.CI);
+        private Button back;
+        private bool showShelves;
+        private bool Compact => ActualWidth < 800;
         private readonly ScrollViewer shelfScroll;
         private List<CollectionInfo> list=new List<CollectionInfo>();
         private List<CollectionMember> members=new List<CollectionMember>();
         private CancellationTokenSource loading;
         private string active;
-        private int offset;
-        private const int CountPerPage=36;
+        private double offset;
+        private const double MemberHeight=64;
         internal CollectionInfo Selected=>list.FirstOrDefault(x=>x.Id==active);
         internal List<CollectionMember> VisibleMembers=>members;
         internal bool Loading=>loading!=null;
         internal CollectionsView(MainWindow main)
         {
             host=main;
-            memberSearch=LibraryUi.Search(find,"查找成员名称或路径");
-            var root=new DockPanel();Content=root;
-            var title=new StackPanel();
-            Ui.Text("合集","PageTitle").AddTo(title);
-            summary.Gap(4).AddTo(title);
-            create=Ui.Btn("新建合集",()=>host.NameShelf(null,Activate),"Primary","\uE710");
-            create.VerticalAlignment=VerticalAlignment.Center;
-            var header=Ui.Pair(title,create).Gap(0,17).AddTo(root);
-            DockPanel.SetDock(header,Dock.Top);
+            memberSearch=LibraryUi.Search(find,"搜索成员");
+            var root=new Grid();Content=root;
+            var shelfTools=new DockPanel();
+            var create=LibraryUi.Tool(ToolSymbol.Add,"新建合集","新建合集",()=>host.NameShelf(null,Activate));
             var body=new Grid().AddTo(root);
             body.ColumnDefinitions.Add(left);
             body.ColumnDefinitions.Add(new ColumnDefinition());
             var side=new DockPanel();
-            var search=LibraryUi.Search(filter,"搜索合集").Gap(0,10).AddTo(side);
-            DockPanel.SetDock(search,Dock.Top);
+            DockPanel.SetDock(shelfTools,Dock.Top);
+            DockPanel.SetDock(create,Dock.Right);
+            shelfTools.Gap(0,10).AddTo(side);
+            create.Gap(0,0,5).AddTo(shelfTools);
+            LibraryUi.Search(filter,"搜索合集").AddTo(shelfTools);
+            summary.Gap(8,2,4).AddTo(side);
+            DockPanel.SetDock(summary,Dock.Bottom);
             shelfScroll=LibraryUi.Scroll(shelves).AddTo(side);
-            LibraryUi.Bordered(side,12).Gap(0,0,0,14).AddTo(body);
-            Grid.SetColumn(LibraryUi.Bordered(detail,17).AddTo(body),1);
-            SizeChanged+=(s,e)=>left.Width=new GridLength(ActualWidth<805?198:ActualWidth<1050?230:270);
+            sidebar=LibraryUi.Bordered(side,12).Gap(0,0,0,12).AddTo(body);
+            mainPane=LibraryUi.Bordered(detail,15).AddTo(body);
+            Grid.SetColumn(mainPane,1);
+            start.AddTo(root);
+            new EmptyArt { Subject=EmptySubject.Collection, Width=82, Height=82 }.Gap(0,10).AddTo(start);
+            Ui.Text("还没有合集","SectionTitle","Ink",17).AddTo(start);
+            Ui.Btn("新建合集",()=>host.NameShelf(null,Activate),"Primary",ToolSymbol.Add).Gap(16).AddTo(start);
+            SizeChanged+=(s,e)=>Adapt();
             filter.TextChanged+=(s,e)=>ShowShelfList();
             find.TextChanged+=(s,e)=>{offset=0;Fill();};
             Unloaded+=(s,e)=>{if(host.Current!=PageId.Collections || !IsLoaded)Stop();};
             Loaded+=(s,e)=>{if(Selected?.Count>0 && members.Count==0 && !Loading)ShowSelection();};
         }
-        public void FocusSearch(){var box=Selected==null?filter:find;box.Focus();box.SelectAll();}
+        private void Adapt()
+        {
+            bool blank=list.Count==0;
+            bool browse=Compact && showShelves;
+            start.Visibility=Ui.Show(blank);
+            sidebar.Visibility=Ui.Show(!blank && (!Compact || browse));
+            mainPane.Visibility=Ui.Show(!blank && !browse);
+            sidebar.Margin=new Thickness(0,0,Compact ? 0 : 12,0);
+            left.Width=new GridLength(blank || Compact && !browse ? 0 : browse ? Math.Max(0,ActualWidth) : ActualWidth < 1050 ? 224 : 265);
+            if(back!=null)back.Visibility=Ui.Show(Compact);
+            if(browse && find.IsKeyboardFocusWithin)filter.Focus();
+            else if(!browse && Compact && filter.IsKeyboardFocusWithin)find.Focus();
+        }
+        private void Browse()
+        {
+            showShelves=true;
+            Adapt();
+            filter.Focus();
+            filter.SelectAll();
+            shelves.Children.OfType<Button>().FirstOrDefault(b=>b.Tag is CollectionInfo item && item.Id==active)?.BringIntoView();
+        }
+        public void FocusSearch()
+        {
+            if(list.Count==0){start.Children.OfType<Button>().First().Focus();return;}
+            var box=(Compact && showShelves) || !memberSearch.IsVisible ? filter : find;
+            if(!box.IsVisible && back?.IsVisible==true){Browse();return;}
+            box.Focus();box.SelectAll();
+        }
         public void Tick(){}
         private void Stop(){loading?.Cancel();loading=null;}
         internal void Activate(string id)
         {
-            active=id;host.Db.Set("selectedCollection",id??"");offset=0;filter.Clear();find.Clear();Reload();
+            showShelves=false;active=id;host.Db.Set("selectedCollection",id??"");offset=0;filter.Clear();find.Clear();Reload();
         }
         public void Reload()
         {
@@ -166,8 +214,10 @@ namespace SpaceManager
             list=host.Db.Collections();
             active??=host.Db.Get("selectedCollection");
             if(Selected==null)active=list.FirstOrDefault()?.Id;
-            summary.Text=list.Count+" 个合集   ·   跨盘访问原件，不复制文件";
-            ShowShelfList();ShowSelection();
+            summary.Text=list.Count+" 个合集";
+            summary.ToolTip="跨盘访问原件，不复制文件";
+            summary.Visibility=Ui.Show(list.Count>0);
+            ShowShelfList();ShowSelection();Adapt();
         }
         private void ShowShelfList()
         {
@@ -176,44 +226,59 @@ namespace SpaceManager
             foreach(var c in list.Where(x=>LibraryUi.Match(x.Name,term)))
             {
                 var row=new DockPanel();
-                LibraryUi.Symbol("合集",c.Id,34).Gap(0,0,0,10).AddTo(row);
+                LibraryUi.Symbol("合集",c.Id,27).Gap(0,0,0,9).AddTo(row);
                 var description=new StackPanel();
                 LibraryUi.Trimmed(c.Name,14,"Ink",true).AddTo(description);
-                LibraryUi.Trimmed(c.Count==0?"空合集":c.Count+" 项   ·   "+c.Volumes+" 块磁盘",12,"Dim")
+                LibraryUi.Trimmed(c.Count==0?"空合集":c.Count+" 项  ·  "+c.Volumes+" 块磁盘",12,"Dim")
                     .Gap(2).AddTo(description);
                 description.AddTo(row);
                 var b=Ui.Btn(c.Name,()=>{
-                    if(active==c.Id)return;
+                    showShelves=false;
+                    Adapt();
+                    if(active==c.Id){if(back?.IsVisible==true)back.Focus();return;}
                     active=c.Id;host.Db.Set("selectedCollection",active);offset=0;
                     find.Clear();ShowShelfList();ShowSelection();
+                    if(back?.IsVisible==true)back.Focus();
                 },"Quiet");
                 b.Tag=c;b.ToolTip=c.Name;b.Content=row;b.Padding=new Thickness(9,10,8,10);
                 b.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-                if(c.Id==active){b.Background=Ui.Color("Mint");b.BorderBrush=Ui.Color("#A7CEC9");}
+                if(c.Id==active){b.SetResourceReference(BackgroundProperty,"Mint");AutomationProperties.SetItemStatus(b,"当前合集");}
                 b.Gap(0,4).AddTo(shelves);
             }
-            if(shelves.Children.Count==0)Ui.Explanation(term==""?"还没有合集":"没有匹配的合集").Gap(10,0,5).AddTo(shelves);
+            if(shelves.Children.Count==0 && list.Count>0)Ui.Explanation("没有匹配的合集").Gap(10,0,5).AddTo(shelves);
         }
         private async void ShowSelection()
         {
             Stop();detail.Children.Clear();content.Children.Clear();members.Clear();
-            chosenItems.Clear();selectionBar=null;
+            chosenItems.Clear();shown.Clear();selectionBar=null;back=null;
             var chosen=Selected;
-            if(chosen==null)
-            {
-                LibraryUi.Blank("把不同盘的资料放在一起","先建一个空合集，再从文件地图或搜索添加文件和目录。原件保留在各自的位置。",
-                    Ui.Btn("创建第一个合集",()=>host.NameShelf(null,Activate),"Primary")).AddTo(detail);return;
-            }
-            var heading=new StackPanel();
-            LibraryUi.Trimmed(chosen.Name,20,"Ink",true).AddTo(heading);
+            if(chosen==null)return;
+            var leading=new DockPanel();
+            back=LibraryUi.Tool(ToolSymbol.Previous,"合集列表","返回合集列表",Browse).Gap(0,0,0,6).AddTo(leading);
+            back.Visibility=Ui.Show(Compact);
+            var heading=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
+            LibraryUi.Trimmed(chosen.Name,19,"Ink",true).AddTo(heading);
             count=LibraryUi.Trimmed("",12.5,"Dim");
-            count.Text=chosen.Count==0?"空合集":chosen.Count+" 项   ·   正在核对位置";
-            count.Gap(3).AddTo(heading);
-            var actions=Ui.Row(LibraryUi.Compact("改名",()=>host.NameShelf(chosen,Activate)),
-                LibraryUi.Compact("解散",()=>Dissolve(chosen)).Gap(0,0,2,9),
-                Ui.Btn("添加",()=>Add(chosen),"Primary","\uE710"));
-            var header=Ui.Pair(heading,actions).Gap(0,13).AddTo(detail);DockPanel.SetDock(header,Dock.Top);
-            var fields=memberSearch.Gap(0,10).AddTo(detail);DockPanel.SetDock(fields,Dock.Top);
+            count.Text=chosen.Count==0?"空合集":chosen.Count+" 项  ·  正在核对位置";
+            warning=LibraryUi.Trimmed("",12.5,"Ochre");
+            warning.Visibility=Visibility.Collapsed;
+            var line=new DockPanel{HorizontalAlignment=HorizontalAlignment.Left};
+            DockPanel.SetDock(warning,Dock.Right);
+            warning.Gap(0,0,10).AddTo(line);
+            count.AddTo(line);
+            line.Gap(3).AddTo(heading);
+            heading.Gap(0,0,0,8).AddTo(leading);
+            var rename=LibraryUi.Tool(ToolSymbol.Rename,"改名","重命名合集",()=>host.NameShelf(chosen,Activate));
+            var dissolve=LibraryUi.Compact("解散",()=>Dissolve(chosen)).Gap(0,0,2,8);
+            dissolve.Help("解散当前合集，原文件留在原处");
+            var actions=Ui.Row(rename,dissolve,Ui.Btn("添加",()=>Add(chosen),"Flat",ToolSymbol.Add));
+            var header=Ui.Pair(leading,actions).Gap(0,12).AddTo(detail);DockPanel.SetDock(header,Dock.Top);
+            memberSearch.Visibility=Ui.Show(chosen.Count>0);
+            var fields=new DockPanel().Gap(0,8).AddTo(detail);DockPanel.SetDock(fields,Dock.Top);
+            matchInfo=Ui.Row().AddTo(fields);
+            DockPanel.SetDock(matchInfo,Dock.Right);
+            if(memberSearch.Parent is Panel previous)previous.Children.Remove(memberSearch);
+            memberSearch.AddTo(fields);
             choosing=LibraryUi.Trimmed("已选 0 项",13,"Ink",true);
             var commands=Ui.Row(LibraryUi.Compact("取消选择",()=>{chosenItems.Clear();Fill();UpdateSelectionBar();}),
                 LibraryUi.Compact("复制到…",()=>host.MoveSelection(chosenItems.Values.ToArray(),WorkType.Copy),"Flat").Gap(0,0,6),
@@ -242,13 +307,17 @@ namespace SpaceManager
             {
                 if(source!=loading)return;
                 count.Text="位置待核对";content.Children.Clear();
-                LibraryUi.Blank("无法核对成员",Info.ShortError(e),Ui.Btn("重试",Reload)).AddTo(content);
+                var state=new StackPanel{VerticalAlignment=VerticalAlignment.Center,HorizontalAlignment=HorizontalAlignment.Center,MaxWidth=440};
+                Ui.Text("无法核对成员","SectionTitle").AddTo(state).TextAlignment=TextAlignment.Center;
+                Ui.Explanation(Info.ShortError(e),"Body","Ochre",13).Gap(6).AddTo(state).TextAlignment=TextAlignment.Center;
+                Ui.Btn("重试",Reload,"Flat").Gap(12).AddTo(state).HorizontalAlignment=HorizontalAlignment.Center;
+                state.AddTo(content);
             }
             finally{if(loading==source)loading=null;}
         }
         internal void BindMembers(List<CollectionMember> rows)
         {
-            members=rows;
+            members=rows.Where(m=>!host.Privacy.Hidden(m.Entry) && !host.Privacy.Path(m.Volume,m.Location,m.Key)).ToList();
             Fill();
         }
         private void Add(CollectionInfo target)=>host.PickMembers(target,Reload);
@@ -263,54 +332,84 @@ namespace SpaceManager
         {
             if(loading!=null || Selected==null)return;
             content.Children.Clear();
+            shown.Clear();
+            matchInfo.Children.Clear();
+            warning.Visibility=Visibility.Collapsed;
+            memberSearch.Visibility=Ui.Show(members.Count>0);
             if(members.Count==0)
             {
                 count.Text="空合集";
-                LibraryUi.Blank("这个合集还是空的","从文件地图挑选内容，或按名称和路径跨盘搜索。",
-                    Ui.Btn("添加成员",()=>Add(Selected),"Flat")).AddTo(content);
+                count.Visibility=Visibility.Collapsed;
+                UpdateSelectionBar();
+                LibraryUi.Blank("还没有成员","").AddTo(content);
                 return;
             }
             var term=find.Text.Trim();
             var visible=members.Where(m=>LibraryUi.Match(m.Location,term)||LibraryUi.Match(m.LastPath,term)).ToList();
             int drives=members.Select(x=>x.Volume).Distinct(Info.CI).Count(),issues=members.Count(x=>!x.Ready);
-            count.Text=members.Count+" 项   ·   "+drives+" 块磁盘"+(issues>0?"   ·   "+issues+" 项待核对":"");
-            if(visible.Count==0){LibraryUi.Blank("没有匹配的成员","换一个文件名或路径试试。").AddTo(content);return;}
-            offset=Math.Max(0,Math.Min(offset,(visible.Count-1)/CountPerPage*CountPerPage));
-            var listView=new DockPanel().AddTo(content);
-            if(visible.Count>CountPerPage)
+            count.Visibility=Visibility.Visible;
+            count.Text=members.Count+" 项  ·  "+drives+" 块磁盘";
+            warning.Text=issues+" 项待核对";
+            warning.Visibility=Ui.Show(issues>0);
+            count.Help(count.Text+(issues>0?"  ·  "+warning.Text:""));
+            if(visible.Count==0)
             {
-                var prev=Ui.PageButton("上一页",()=>{offset-=CountPerPage;Fill();},offset+CountPerPage>=visible.Count);
-                var next=Ui.PageButton("下一页",()=>{offset+=CountPerPage;Fill();});
-                prev.IsEnabled=offset>0;next.IsEnabled=offset+CountPerPage<visible.Count;
-                var bar=Ui.Pair(LibraryUi.Trimmed((offset+1)+"–"+Math.Min(visible.Count,offset+CountPerPage)+" / "+visible.Count,12,"Dim"),
-                    Ui.Row(prev,next.Gap(0,0,8))).Gap(7).AddTo(listView);
-                DockPanel.SetDock(bar,Dock.Bottom);
+                UpdateSelectionBar();
+                LibraryUi.Blank("没有匹配的成员", "", Ui.Btn("清空搜索",()=>{find.Clear();find.Focus();},"Link"),EmptySubject.Search).AddTo(content);
+                return;
             }
-            var rows=new StackPanel();
-            foreach(var m in visible.Skip(offset).Take(CountPerPage))MemberRow(m).AddTo(rows);
-            LibraryUi.Scroll(rows).AddTo(listView);
+            if(term!="")
+                LibraryUi.Trimmed(visible.Count+" 项匹配",12.5,"Dim").Gap(0,0,12,5).AddTo(matchInfo);
+            var rows=new ScrollingRows(visible.Count,MemberHeight,offset,i=>MemberRow(visible[i]));
+            rows.Changed=()=>{
+                if(rows.Parent!=content)return;
+                offset=rows.Range.Offset;
+                shown.Clear();
+                int end=Math.Min(visible.Count,(int)Math.Ceiling((offset+rows.ViewportHeight)/MemberHeight));
+                for(int i=rows.Range.First;i<end;i++)shown.Add(visible[i].Identity);
+                UpdateSelectionBar();
+            };
+            rows.AddTo(content);
+            UpdateSelectionBar();
         }
         private void UpdateSelectionBar()
         {
             if(selectionBar==null)return;
             selectionBar.Visibility=Ui.Show(chosenItems.Count>0);
-            choosing.Text="已选 "+chosenItems.Count+" 项";choosing.ToolTip="仅处理本次勾选的成员。";
+            int other=chosenItems.Keys.Count(key=>!shown.Contains(key));
+            choosing.Text="已选 "+chosenItems.Count+" 项"+(other>0?"  ·  "+other+" 项在视野外":"");
+            choosing.Help(choosing.Text+"。复制或移动会包含本次勾选的全部成员。");
         }
-        private FrameworkElement MemberRow(CollectionMember member)
+        private (FrameworkElement,System.Windows.Controls.Primitives.ButtonBase) MemberRow(CollectionMember member)
         {
             var line=new DockPanel();
+            var shell=new Border{Padding=new Thickness(6,7,4,7),Child=line,Background=Brushes.Transparent,Tag=member};
+            shell.SetResourceReference(Border.CornerRadiusProperty,"TagRadius");
             var file=member.Entry;
             var check=new CheckBox{IsChecked=chosenItems.ContainsKey(member.Identity),VerticalAlignment=VerticalAlignment.Center,
-                IsEnabled=member.Ready,Width=20,ToolTip=member.Ready?"选择此成员进行复制或移动":"位置尚未核实",Tag=member};
+                IsEnabled=member.Ready,Width=22,ToolTip=member.Ready?"选择此成员进行复制或移动":"位置尚未核实",Tag=member};
             AutomationProperties.SetName(check,"选择成员 "+member.Name);
-            check.Click+=(s,e)=>{
+            void Mark()
+            {
+                bool selected=check.IsChecked==true;
+                bool over=shell.IsMouseOver || shell.IsKeyboardFocusWithin;
+                check.Opacity=selected || over ? 1 : .5;
+                if(selected || over)shell.SetResourceReference(BackgroundProperty, selected ? "Mint" : "Hover");
+                else shell.Background=Brushes.Transparent;
+            }
+            shell.MouseEnter+=(s,e)=>Mark();shell.MouseLeave+=(s,e)=>Mark();
+            shell.IsKeyboardFocusWithinChanged+=(s,e)=>Mark();
+            Mark();
+            check.OnToggle(selected=>{
                 if(!member.Ready)return;
-                if(check.IsChecked==true)chosenItems[member.Identity]=file;else chosenItems.Remove(member.Identity);
-                UpdateSelectionBar();
-            };
+                if(selected)chosenItems[member.Identity]=file;else chosenItems.Remove(member.Identity);
+                Mark();UpdateSelectionBar();
+            });
             check.Gap(0,0,0,6).AddTo(line);
-            var mark=LibraryUi.Symbol(member.Folder?"文件夹":member.Kind,member.Key,39,file);
-            mark.Gap(0,0,0,11).AddTo(line);
+            FrameworkElement mark=file==null && !member.Folder
+                ? new Border { Width=36, Height=36, Child=Ui.Glyph(new FileRow{Name=member.Name}.Symbol,20,"Sub") }
+                : LibraryUi.Symbol(member.Folder?"文件夹":member.Kind,member.Key,36,file,true);
+            mark.Gap(0,0,0,8).AddTo(line);
             var actions=new StackPanel{Orientation=Orientation.Horizontal,VerticalAlignment=VerticalAlignment.Center};
             if(member.Ready)
             {
@@ -318,31 +417,28 @@ namespace SpaceManager
                 space.ToolTip=member.Folder?"目录主账合计":"文件实际占用";
                 space.Gap(0,0,7,10).AddTo(actions);
             }
-            var locate=LibraryUi.Compact("定位",()=>host.LocateInFolder(file.Path,file.Volume,file.Key),"Link");
-            AutomationProperties.SetName(locate,"打开实际位置");locate.ToolTip="在文件整理中定位";
+            var locate=LibraryUi.Tool(ToolSymbol.Locate,"打开实际位置","在文件整理中定位",()=>host.LocateInFolder(file.Path,file.Volume,file.Key));
             locate.IsEnabled=member.Ready;
             locate.Tag=member;
-            locate.Padding=new Thickness(9,5,9,5);locate.AddTo(actions);
+            locate.AddTo(actions);
             ExtraMemberActions(member,actions);
-            var remove=LibraryUi.Compact("移出",()=>{
+            var remove=LibraryUi.Tool(ToolSymbol.Minus,"从合集移出","仅从当前合集移出，原文件留在原处",()=>{
                 host.ConfirmLibrary("移出成员","从“"+Selected.Name+"”中移出“"+member.Name+"”。文件仍在原位置，其他合集不受影响。","移出",()=>{
                     host.Db.RemoveMembers(member.CollectionId,new[]{member});Reload();
                 });
             });
-            AutomationProperties.SetName(remove,"从合集移出");remove.ToolTip="只从当前合集移出";
-            remove.Padding=new Thickness(9,5,9,5);remove.AddTo(actions);
+            remove.AddTo(actions);
             DockPanel.SetDock(actions,Dock.Right);actions.AddTo(line);
             var text=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
-            LibraryUi.Trimmed(member.Name,14,"Ink",true).AddTo(text);
+            FileNameView.Heading(member.Name).AddTo(text);
             var sub=new DockPanel();
             if(member.State!=MemberState.Present)
                 LibraryUi.Trimmed(member.Explanation,12,member.Ready?"Green":"Red").Gap(0,0,6,8).AddTo(sub);
-            var path=LibraryUi.Trimmed(member.Location,12,"Dim");
-            path.ToolTip=member.State==MemberState.Moved?"上次位置  "+member.LastPath+"\n现在  "+member.Location:member.Location;
+            var path=LibraryUi.ParentPath(member.Location);
+            path.Help(member.State==MemberState.Moved?"上次位置  "+member.LastPath+"\n现在  "+member.Location:member.Location);
             path.AddTo(sub);sub.Gap(4).AddTo(text);
-            text.AddTo(line);
-            return new Border{Padding=new Thickness(2,10,4,10),Child=line,BorderThickness=new Thickness(0,0,0,1),
-                BorderBrush=Ui.Color("Edge"),Tag=member};
+            text.Gap(0,0,0,8).AddTo(line);
+            return (shell,check);
         }
         partial void ExtraMemberActions(CollectionMember member,Panel actions);
     }

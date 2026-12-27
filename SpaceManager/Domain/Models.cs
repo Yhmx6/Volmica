@@ -4,6 +4,7 @@ using System.Globalization;
 using System.IO;
 using System.Linq;
 using System.Security.Cryptography;
+using System.Runtime.Serialization;
 using System.Text;
 using System.Web.Script.Serialization;
 
@@ -104,12 +105,12 @@ namespace SpaceManager
         public int DeferredFolders {get;set;}
         public string IndexRoot {get;set;}="";
         public string RulesVersion {get;set;}="";
-        [ScriptIgnore] public bool NeedsCheck {get;set;}
-        [ScriptIgnore] public string CheckNote {get;set;} = "";
-        [ScriptIgnore] public int ChangeCount {get;set;}
+        [ScriptIgnore,IgnoreDataMember] public bool NeedsCheck {get;set;}
+        [ScriptIgnore,IgnoreDataMember] public string CheckNote {get;set;} = "";
+        [ScriptIgnore,IgnoreDataMember] public int ChangeCount {get;set;}
         public long LastIncremental {get;set;}
         public int LastScopeCount {get;set;}
-        [ScriptIgnore] public string IndexError {get;set;}
+        [ScriptIgnore,IgnoreDataMember] public string IndexError {get;set;}
         public List<StoragePart> Breakdown { get; set; } = new List<StoragePart>();
         public string Id
         {

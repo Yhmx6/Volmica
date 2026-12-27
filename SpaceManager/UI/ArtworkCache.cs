@@ -102,7 +102,12 @@ namespace SpaceManager
                 {
                     if(!Alive(req))continue;
                     if(Interlocked.Exchange(ref shellRefresh,0)!=0)ShellArtwork.Refresh();
-                    image=Find(req,trace);
+                    var result=Find(req,trace);
+                    if(result!=null)
+                    {
+                        if(!result.IsFrozen)result.Freeze();
+                        image=result;
+                    }
                 }
                 catch(Exception){trace.Note="本机资源暂时不可用";}
                 finally
@@ -157,7 +162,7 @@ namespace SpaceManager
                 if(manifest.Ambiguous){trace.Note=manifest.Reason;return null;}
                 if(manifest.Reason!="")error=manifest.Reason;
                 result=ShellArtwork.Get(req.Family,req.Title);
-                if(result!=null)
+                if(result is System.Windows.Media.Imaging.BitmapSource icon && ToolMarks.HasPixels(icon))
                 {
                     trace.Candidates++;trace.Source="Windows 应用入口";trace.Note=pinnedFailure;return result;
                 }
@@ -185,11 +190,11 @@ namespace SpaceManager
                 if((result=Try(link))!=null)return result;
             foreach(var item in req.Files.Where(x=>x.Rank<100))
                 if((result=Try(item))!=null)return result;
-            var mark=ToolMarks.Render(req.Owner,req.Title,req.Pixels);
+            var mark=ToolMarks.IsManager(req.Owner,req.Title)?ToolMarks.ManagerLogo():null;
             if(mark!=null)
             {
-                trace.Source=req.Owner==LocalClassifier.ManagerId?"本程序标志":"离线工具标志 · Devicon";
-                trace.Note=pinnedFailure!=""?pinnedFailure:req.Owner==LocalClassifier.ManagerId?"其他数据目录":"仅标识对应工具，不代表已安装";
+                trace.Source="本程序标志";
+                trace.Note=pinnedFailure!=""?pinnedFailure:"其他数据目录";
                 return mark;
             }
             trace.Note=pinnedFailure!=""?pinnedFailure:error!=""?error:"没有匹配的本机图标";
@@ -248,7 +253,7 @@ namespace SpaceManager
                 var ordered=choices.OrderByDescending(x=>x.Source=="手动指定").ThenByDescending(x=>x.Rank)
                     .GroupBy(x=>x.Path+"|"+x.Number,Info.CI).Select(x=>x.First()).Take(12).ToArray();
                 if(ordered.Length==0 && (installRoots==null||installRoots.Length==0) && !Steam.Number(steamId) && string.IsNullOrEmpty(family) &&
-                    ToolMarks.Key(owner,title)=="")
+                    !ToolMarks.IsManager(owner,title))
                 {
                     if(owner!="")reports[owner]=new ArtworkInfo{Note="没有可信的本机候选"};
                     return Task.FromResult<ImageSource>(null);

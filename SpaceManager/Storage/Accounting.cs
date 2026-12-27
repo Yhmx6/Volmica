@@ -22,8 +22,10 @@ DELETE FROM work; DELETE FROM touched;");
 INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
         }
         internal static void Assign(IndexSql db,long g,LocalClassifier classifier,Definitions defs,bool all,bool staging,
-            CancellationToken token,IProgress<ProgressInfo> progress)
+            CancellationToken token,IProgress<ProgressInfo> progress,bool localRefresh=false)
         {
+            // 只有事件范围完全位于根目录下方时，根目录才可能只受子目录汇总影响。
+            bool patchRoot=localRefresh && !all && !staging && db.Long("SELECT 1 FROM work WHERE n=1")==0;
             if(all)db.Exec("INSERT OR REPLACE INTO work SELECT n,1 FROM entry INDEXED BY by_level WHERE g=$0 AND folder=1 AND k<>''",g);
             else Parents(db,g);
             classifier.UseEvidence(db,g);
@@ -31,16 +33,23 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
             classifier.LoadPlatforms(db,g);
             classifier.LoadPackageEvidence(db,g);
             if (all && db.Long("SELECT count(*) FROM sqlite_master WHERE name='package_root' AND type='table'")>0)
-                db.Exec(@"INSERT OR IGNORE INTO work SELECT e.p,0 FROM package_root b JOIN entry e ON b.g=e.g AND b.n=e.n WHERE b.g=$0 AND b.attached=1",g);
-            var ordered=new List<(int Depth,long Id,bool Assign)>();
-            db.Read(@"SELECT e.depth,e.n,w.assign FROM work w CROSS JOIN entry e ON e.g=$0 AND e.n=w.n WHERE e.folder=1 AND e.k<>'' ORDER BY e.depth,e.n",
-                r=>ordered.Add((r.GetInt32(0),r.GetInt64(1),r.GetInt32(2)==1)),g);
-            var context=new Dictionary<long,FolderFacts>();
+                db.Exec(@"INSERT OR IGNORE INTO work SELECT e.p,0 FROM package_root b CROSS JOIN entry e ON b.g=e.g AND b.n=e.n WHERE b.g=$0 AND b.attached=1",g);
+            // 只保留后续还有子目录要分类的父级。最后一个直接子目录用完即可释放路径和边界信息。
+            var ordered=new List<(long Id,bool Assign)>();
+            var parents=new Dictionary<long,(int Last,FolderFacts Folder)>();
+            db.Read(@"SELECT e.n,w.assign,e.p FROM work w CROSS JOIN entry e ON e.g=$0 AND e.n=w.n
+ WHERE e.folder=1 AND e.k<>'' ORDER BY e.depth,e.n",r=>
+            {
+                parents[r.GetInt64(2)]=(ordered.Count,null);
+                ordered.Add((r.GetInt64(0),r.GetInt32(1)==1));
+            },g);
             var children=new List<IndexedChild>();
             var timer=Stopwatch.StartNew();
+            var commit=Stopwatch.StartNew();
             int count=0,steps=0;
-            foreach(var item in ordered)
+            for(int pos=0;pos<ordered.Count;pos++)
             {
+                var item=ordered[pos];
                 token.ThrowIfCancellationRequested();
                 var folder=new FolderFacts{Id=item.Id};
                 long lastTag=0;
@@ -48,8 +57,10 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     folder.Parent=r.GetInt64(0);folder.Path=r.GetString(1);folder.Key=r.GetString(2);lastTag=r.GetInt64(3);
                     if(!r.IsDBNull(4))folder.Mark=r.GetString(4);
                 },g,item.Id);
-                context.TryGetValue(folder.Parent,out var parent);
-                context[folder.Id]=folder;
+                var prior=parents[folder.Parent];
+                var parent=prior.Folder;
+                if(prior.Last==pos)parents.Remove(folder.Parent);
+                if(parents.TryGetValue(folder.Id,out var needed))parents[folder.Id]=(needed.Last,folder);
                 if(!item.Assign)
                 {
                     folder.Boundary=defs.Get(lastTag);
@@ -58,11 +69,20 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     continue;
                 }
                 children.Clear();
-                db.Read(@"SELECT n,name,k,folder,tag,bill,marker FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1 AND skip IS NULL ORDER BY n",r=>
+                // 增量通过键维护 touched。全量只有人工规则和文件登记需要解码每个子项的身份字符串。
+                bool readKeys=!all || classifier.NeedsChildKeys(folder);
+                const string scope=" FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1 AND skip IS NULL ORDER BY n";
+                bool fresh=staging && all && !readKeys;
+                db.Read(fresh?"SELECT n,name,folder,marker"+scope:"SELECT n,name,folder,marker,k,tag,bill"+scope,r=>
                 {
                     if((children.Count&255)==0)token.ThrowIfCancellationRequested();
-                    children.Add(new IndexedChild{Id=r.GetInt64(0),Name=r.GetString(1),Key=r.GetString(2),Folder=r.GetInt32(3)==1,
-                        Tag=r.GetInt64(4),Bill=r.GetInt64(5),Marker=r.IsDBNull(6)?"":r.GetString(6)});
+                    var child=new IndexedChild{Id=r.GetInt64(0),Name=r.GetString(1),Folder=r.GetInt32(2)==1,
+                        Marker=r.IsDBNull(3)?"":r.GetString(3)};
+                    if(!fresh)
+                    {
+                        child.Key=r.GetString(4);child.Tag=r.GetInt64(5);child.Bill=r.GetInt64(6);
+                    }
+                    children.Add(child);
                 },g,item.Id);
                 classifier.DecideFolder(folder,parent,children);
                 if(folder.Protect!=(folder.Mark=="protect"))db.Exec("UPDATE entry SET marker=$2 WHERE g=$0 AND n=$1",g,item.Id,folder.Protect?"protect":null);
@@ -72,14 +92,18 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                 {
                     if(child.Folder)continue;
                     if((steps++ & 255)==0)token.ThrowIfCancellationRequested();
-                    var tag=defs.Index(classifier.DecideFile(folder,child));
+                    var owner=classifier.DecideFile(folder,child);
+                    var tag=ReferenceEquals(owner,folder.Boundary)?dirTag:defs.Index(owner);
                     if(tag==0)throw new InvalidDataException("未生成文件分类。");
                     if(child.Tag!=tag || all && child.Bill!=tag)
                     {
-                        db.Exec("UPDATE entry SET tag=$2,bill=$2 WHERE g=$0 AND n=$1",g,child.Id,tag);
+                        db.AssignEntry(g,child.Id,tag);
                         if(!all)db.Exec("INSERT OR IGNORE INTO touched VALUES($0)",child.Key);
                     }
-                    if(staging && steps>=8000){db.Commit();db.Begin();steps=0;}
+                    if(staging && (steps>=24576 || (steps&255)==0 && commit.ElapsedMilliseconds>=450))
+                    {
+                        db.Commit();db.Begin();steps=0;commit.Restart();
+                    }
                 }
                 count++;
                 if(timer.ElapsedMilliseconds>220)
@@ -88,17 +112,31 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     timer.Restart();
                 }
             }
-            ResolveLinks(db,g,defs,all,token);
+            if(ResolveLinks(db,g,defs,all,token))patchRoot=false;
             if(!all)Parents(db,g);
-            Summarize(db,g,staging,token,progress);
+            Summarize(db,g,staging,token,progress,patchRoot);
         }
-        private static void ResolveLinks(IndexSql db,long g,Definitions defs,bool all,CancellationToken token)
+        private static IEnumerable<string> TouchedKeys(IndexSql db)
         {
-            if(all)db.Exec(@"INSERT OR IGNORE INTO touched SELECT k FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' AND folder=0 AND skip IS NULL GROUP BY k HAVING count(*)>1",g);
-            var keys=new List<string>();
-            db.Read("SELECT k FROM touched WHERE k<>''",r=>keys.Add(r.GetString(0)));
+            // 同一事务内 touched 到此已固定。用主键续读，避免一次持有全部文件身份。
+            var page=new List<string>(1024);
+            string after="";
+            do
+            {
+                page.Clear();
+                db.Read("SELECT k FROM touched WHERE k>$0 ORDER BY k LIMIT 1024",r=>page.Add(r.GetString(0)),after);
+                foreach(var key in page)yield return key;
+                if(page.Count!=1024)yield break;
+                after=page[page.Count-1];
+            }while(true);
+        }
+        private static bool ResolveLinks(IndexSql db,long g,Definitions defs,bool all,CancellationToken token)
+        {
+            bool rootChanged=false;
+            // 先从身份索引筛出重复键，再在下方核对有效文件。唯一键不必逐个回表。
+            if(all)db.Exec(@"INSERT OR IGNORE INTO touched SELECT k FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' GROUP BY k HAVING count(*)>1",g);
             var links=new List<(long Id,long Parent,long Tag,long Bytes,long Bill,long Changed,long Logical,long Links)>();
-            foreach(string key in keys)
+            foreach(string key in TouchedKeys(db))
             {
                 token.ThrowIfCancellationRequested();
                 links.Clear();
@@ -112,12 +150,15 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     if(uses.Any(x=>x==null))throw new InvalidDataException("硬链接归属缺失。");
                     if(uses.Select(x=>x.Owner).Distinct(Info.CI).Count()>1)
                     {
-                        var parties=Ownership.MergeLinks(uses.SelectMany(x=>x.Category==Kind.Shared?new[]{x.Related}:new[]{x.Owner}).ToArray());
+                        var parties=Ownership.MergeLinks(uses.Select(x=>x.Category==Kind.Shared?x.Related:x.Owner).ToArray());
                         bill=defs.Index(Ownership.Shared("同一文件多个路径","同卷文件标识相同，跨对象只记一次。",parties));
                     }
                 }
                 // 后写入的路径可能只有别名。把最新属性同步到所有路径，原主记账行也要重新汇总。
-                var latest=links.OrderByDescending(x=>x.Changed).ThenByDescending(x=>x.Id).First();
+                var latest=links[0];
+                for(int i=1;i<links.Count;i++)
+                    if(links[i].Changed>latest.Changed || links[i].Changed==latest.Changed && links[i].Id>latest.Id)
+                        latest=links[i];
                 foreach(var link in links)
                 {
                     var charge=link.Id==links[0].Id?bill:0;
@@ -126,18 +167,49 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     db.Exec("UPDATE entry SET bill=$2,bytes=$3,logical=$4,changed=$5,links=$6 WHERE g=$0 AND n=$1",
                         g,link.Id,charge,latest.Bytes,latest.Logical,latest.Changed,latest.Links);
                     db.Exec("INSERT OR IGNORE INTO work VALUES($0,0)",link.Parent);
+                    if(link.Parent==1)rootChanged=true;
                 }
             }
+            return rootChanged;
         }
-        private static void Summarize(IndexSql db,long g,bool staging,CancellationToken token,IProgress<ProgressInfo> progress)
+
+        // 只读出本次处理的一级子目录，改动前减、改动后加，计算每个归属在根目录的净变化。
+        private const string BranchTotals=@"SELECT r.t,sum(r.bytes),sum(r.logical),sum(r.files)
+ FROM work w CROSS JOIN entry e ON e.g=$0 AND e.n=w.n
+ CROSS JOIN roll r ON r.g=e.g AND r.n=e.n WHERE e.p=1 AND e.folder=1 GROUP BY r.t";
+        private static bool ApplyRootDelta(IndexSql db,long g)
+        {
+            db.Exec(@"UPDATE root_delta SET bytes=-bytes,logical=-logical,files=-files;
+INSERT INTO root_delta "+BranchTotals+@"
+ ON CONFLICT(t) DO UPDATE SET bytes=excluded.bytes+root_delta.bytes,
+ logical=excluded.logical+root_delta.logical,files=excluded.files+root_delta.files",g);
+            db.Exec(@"
+INSERT INTO roll(g,n,t,bytes,logical,files)
+ SELECT $0,1,t,bytes,logical,files FROM root_delta WHERE bytes<>0 OR logical<>0 OR files<>0
+ ON CONFLICT(g,n,t) DO UPDATE SET bytes=roll.bytes+excluded.bytes,
+ logical=roll.logical+excluded.logical,files=roll.files+excluded.files",g);
+            if(db.Long(@"SELECT 1 FROM root_delta x CROSS JOIN roll r ON r.g=$0 AND r.n=1 AND r.t=x.t
+ WHERE r.bytes<0 OR r.logical<0 OR r.files<0 OR (r.files=0 AND (r.bytes<>0 OR r.logical<>0))
+ OR typeof(r.bytes)<>'integer' OR typeof(r.logical)<>'integer' OR typeof(r.files)<>'integer' LIMIT 1",g)!=0)return false;
+            db.Exec("DELETE FROM roll WHERE g=$0 AND n=1 AND t IN (SELECT t FROM root_delta) AND files=0",g);
+            return true;
+        }
+
+        private static void Summarize(IndexSql db,long g,bool staging,CancellationToken token,IProgress<ProgressInfo> progress,bool patchRoot)
         {
             var ids=new List<long>();
             db.Read(@"SELECT e.n FROM work w CROSS JOIN entry e ON e.g=$0 AND e.n=w.n WHERE e.folder=1 ORDER BY e.depth DESC",
                 r=>ids.Add(r.GetInt64(0)),g);
+            patchRoot=patchRoot && ids.Count is >1 and <=128 && ids[ids.Count-1]==1 &&
+                db.Long("SELECT 1 FROM roll WHERE g=$0 AND n=1 LIMIT 1 OFFSET 512",g)!=0;
+            if(patchRoot)
+                db.Exec(@"CREATE TEMP TABLE root_delta(t INTEGER PRIMARY KEY,bytes INTEGER,logical INTEGER,files INTEGER);
+INSERT INTO root_delta(t,bytes,logical,files) "+BranchTotals,g);
             var sw=Stopwatch.StartNew();int count=0;
             foreach(var dir in ids)
             {
                 token.ThrowIfCancellationRequested();
+                if(patchRoot && dir==1 && ApplyRootDelta(db,g))continue;
                 db.Exec(@"DELETE FROM roll WHERE g=$0 AND n=$1;
 INSERT INTO roll(g,n,t,bytes,logical,files)
 SELECT $0,$1,t,sum(bytes),sum(logical),sum(files) FROM (
@@ -175,20 +247,28 @@ SELECT $0,$1,t,sum(bytes),sum(logical),sum(files) FROM (
             }
         }
         private const string OverviewRows = @"SELECT d.kind,d.owner,d.title,d.role,d.why,d.related,d.origin,r.bytes,r.files,r.logical FROM roll r
-JOIN decision d ON d.g=r.g AND d.t=r.t WHERE r.g=$0 AND r.n=1";
+CROSS JOIN decision d ON d.g=r.g AND d.t=r.t WHERE r.g=$0 AND r.n=1";
         // 大量零散位置的尾项在 SQL 中归并，保持与 More 的排序、分页和字节口径一致。
         private const string Loose = "(d.owner LIKE 'location:%' OR d.owner LIKE 'candidate:%')";
-        private const string BoundedOverview = @"WITH positions AS (
-SELECT d.kind,d.owner,min(d.t) t,sum(r.bytes) amount,sum(r.files) files,sum(r.logical) logical,
- CASE WHEN min(d.origin)=max(d.origin) THEN min(d.origin) ELSE '' END origin
-FROM roll r CROSS JOIN decision d ON d.t=r.t AND d.g=r.g
-WHERE r.g=$0 AND r.n=1 AND "+Loose+@" GROUP BY d.kind,d.owner),
-ranked AS (SELECT *,row_number() OVER(PARTITION BY kind ORDER BY amount DESC,owner) num FROM positions)
-SELECT d.kind,d.owner,d.title,d.role,d.why,d.related,x.origin,x.amount,x.files,x.logical
+        private const string PositionSource=@" FROM roll r CROSS JOIN decision d ON d.t=r.t AND d.g=r.g
+ WHERE r.g=$0 AND r.n=1 AND "+Loose;
+        private const string SimplePositions=@"SELECT d.kind,d.owner,d.t,r.bytes amount,r.files,r.logical,1 same"+PositionSource;
+        private const string GroupedPositions=@"SELECT d.kind,d.owner,min(d.t) t,sum(r.bytes) amount,sum(r.files) files,
+ sum(r.logical) logical,min(d.origin)=max(d.origin) same"+PositionSource+" GROUP BY d.kind,d.owner";
+        private const string RankedOverview=@"),
+ranked AS (SELECT kind,t,amount,files,logical,same,row_number() OVER(PARTITION BY kind ORDER BY amount DESC,owner) num FROM positions)
+SELECT d.kind,d.owner,d.title,d.role,d.why,d.related,CASE WHEN x.same THEN d.origin ELSE '' END,x.amount,x.files,x.logical
 FROM ranked x CROSS JOIN decision d ON x.t=d.t WHERE num<=$1
 UNION ALL SELECT kind,'more:'||kind,'其余 '||count(*)||' 个位置','','按位置汇总，展开查看所有目录','','',
 sum(amount),sum(files),sum(logical) FROM ranked WHERE num>$1 GROUP BY kind
 UNION ALL "+OverviewRows+" AND NOT "+Loose+" ORDER BY 8 DESC";
+        private static string BoundedOverview(IndexSql db,long g)
+        {
+            // 覆盖索引先判定是否一处位置有多条决定。只有存在重复归属时才需分组与路径合并。
+            bool grouped=db.Long(@"SELECT 1 FROM decision d INDEXED BY by_owner WHERE d.g=$0 AND "+Loose+
+                " GROUP BY d.owner HAVING count(*)>1 LIMIT 1",g)!=0;
+            return "WITH positions AS ("+(grouped?GroupedPositions:SimplePositions)+RankedOverview;
+        }
         internal static void Account(IndexSql db,long g,Snapshot snapshot,Volume v,bool verifyAll)
         {
             var parts=new Dictionary<(string,string),StoragePart>();
@@ -207,7 +287,7 @@ UNION ALL "+OverviewRows+" AND NOT "+Loose+" ORDER BY 8 DESC";
             long classified=0,files=0,measured=0;
             v.PendingBytes=v.ConflictBytes=v.SharedCount=v.Shared=v.UnresolvedGames=0;
             bool bounded=db.Long("SELECT 1 FROM roll WHERE g=$0 AND n=1 LIMIT 1 OFFSET 4096",g)!=0;
-            db.Read(bounded?BoundedOverview:OverviewRows+" ORDER BY r.bytes DESC",r=>
+            db.Read(bounded?BoundedOverview(db,g):OverviewRows+" ORDER BY r.bytes DESC",r=>
             {
                 var kind=r.GetString(0);var id=r.GetString(1);var title=r.GetString(2);var role=r.GetString(3);
                 var why=r.GetString(4);var links=r.GetString(5);var path=r.GetString(6);
@@ -260,8 +340,18 @@ UNION ALL "+OverviewRows+" AND NOT "+Loose+" ORDER BY 8 DESC";
             }
             if(verifyAll)
             {
-                long raw=db.Long("SELECT coalesce(sum(bytes),0) FROM entry WHERE g=$0 AND bill>0",g);
-                long entities=db.Long("SELECT count(*) FROM (SELECT k FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' AND folder=0 AND skip IS NULL GROUP BY k)",g);
+                // 独立复核。顺序读一次主表，身份索引只对重复键取回路径，包含被跳过目录的旧索引也适用。
+                long raw=0,paths=0;
+                db.Read(@"SELECT coalesce(sum(bytes) FILTER(WHERE bill>0),0),
+ count(*) FILTER(WHERE k<>'' AND folder=0 AND skip IS NULL) FROM entry WHERE g=$0",r=>{
+                    raw=r.GetInt64(0);paths=r.GetInt64(1);
+                },g);
+                long aliases=db.Long(@"SELECT coalesce(sum(c-1),0) FROM (
+ SELECT count(*) c FROM (
+   SELECT k FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' GROUP BY k HAVING count(*)>1
+ ) dup CROSS JOIN entry e INDEXED BY by_identity ON e.g=$0 AND e.k=dup.k AND e.k<>''
+ WHERE e.folder=0 AND e.skip IS NULL GROUP BY e.k)",g);
+                long entities=paths-aliases;
                 if(raw!=measured || entities!=files)throw new InvalidDataException("文件实体与目录汇总不符，保留上次索引。");
             }
             if(measured!=checked(classified+v.Shared+v.PendingBytes))throw new InvalidDataException("分类空间账不一致。");

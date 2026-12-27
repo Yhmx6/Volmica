@@ -43,135 +43,80 @@ namespace SpaceManager.Tests
             var win=QAWindow(store);var ui=win.Home.Surface;var map=ui.Map;
             try
             {
-                // 仅给离线排版夹具补齐扫描状态。实际 SQLite 读取另在文件分页用例验证。
+                // 仅给离线排版夹具补齐扫描状态。实际 SQLite 读取另在文件滚动用例验证。
                 foreach(var d in win.Data.Volumes){d.IndexError=null;d.NeedsCheck=false;d.CheckNote="";}
                 var drive=win.Data.Volumes.First();
                 void Size(int w,int h){win.Width=w;win.Height=h;Pump(250);}
                 void Layout()
                 {
-                    Pump(125);CheckMap(ui,3);
-                    foreach(var b in new[]{ui.DensityAuto,ui.DensityOne,ui.ExpandAll,ui.PrevObjects,ui.NextObjects})
-                    {
-                        if(!b.IsVisible || !b.IsEnabled)continue;
-                        var pt=b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),win);
-                        Require(Ui.Parent<Button>(win.InputHitTest(pt) as DependencyObject)==b,b.Name+" 点击被挡住");
-                    }
+                    Pump(140);SpinUntil(()=>!ui.LoadingObjects && map.Expanded?.Reading!=true);
+                    CheckMap(ui,3);
+                    var b=ui.ExpandAll;
+                    Require(b.IsVisible && b.IsEnabled);
+                    var pt=b.TranslatePoint(new Point(b.ActualWidth/2,b.ActualHeight/2),win);
+                    Require(Ui.Parent<Button>(win.InputHitTest(pt) as DependencyObject)==b,b.Name+" 点击被挡住");
                     Require(ui.MapCaption.ActualWidth>92,"标题区过窄");
-                    Require(map.Tiles.All(t=>t.Spot.Square.Width>=48 && t.Spot.Square.Height>=42));
-                    Console.WriteLine($"TILES window={win.ActualWidth}x{win.ActualHeight} level={ui.CurrentDensity} pageSize={ui.PageSize} count={map.Tiles.Count} offset={ui.ObjectOffset} minWidth={map.Tiles.Min(t=>t.Spot.Square.Width):F1} minHeight={map.Tiles.Min(t=>t.Spot.Square.Height):F1}");
+                    Require(!Descendants<Button>(ui.PageStrip).Any(x=>x.Content?.ToString().Contains("页")==true));
                 }
-                Case("T01 • 自动与标准切换，顺序唯一，容量与占比分母固定",()=>{
+                Case("T01 • 分类默认滚动，一屏总览无滚动条，名称、身份与用量完整",()=>{
                     Size(1360,800);ui.SelectDrive(drive.Id);Pump(120);
                     Click(map.Tiles.Single(t=>t.Node.Name==Kind.App));Layout();
-                    Eq(ui.CurrentDensity,0);Click(ui.DensityOne);Layout();
-                    int count=ui.PageSize;Eq(ui.CurrentDensity,1);
-                    var expected=map.Group.Items;
-                    Require(expected.Length>count*3);
-                    Eq(map.Tiles.Count,count);Shot(win.Frame,"density-1");
-                    Click(ui.DensityAuto);Layout();Require(ui.PageSize>count);Eq(map.Tiles.Count,ui.PageSize);
-                    var rows=new List<SpaceLeaf>();
-                    while(true)
-                    {
-                        rows.AddRange(map.PageObjects);
-                        if(!ui.NextObjects.IsEnabled)break;
-                        Click(ui.NextObjects);Layout();
-                    }
-                    Require(rows.Select(x=>x.Id).SequenceEqual(expected.Select(x=>x.Id)));
-                    Eq(rows.Sum(x=>x.Bytes),map.Group.Bytes);Eq(VolumeScreen.ReadDensity(store),0);
+                    Require(ui.IsExpanded && map.Expanded!=null && map.Expanded.ScrollableHeight>0);
+                    Eq((string)ui.ExpandAll.Content,"一屏总览");
+                    Click(ui.ExpandAll);Layout();
+                    Require(ui.IsFitAll && map.Expanded==null && !Descendants<ScrollViewer>(map).Any());
+                    Eq((string)ui.ExpandAll.Content,"滚动浏览");
+                    Eq(map.Tiles.Count,map.Group.Items.Length);Eq(map.Tiles.Sum(t=>t.Node.Bytes),map.Group.Bytes);
+                    Require(map.Tiles.Select(t=>t.Node.Leaf.Id).SequenceEqual(map.Group.Items.Select(x=>x.Id)));
+                    Require(map.Tiles.All(t=>t.Basis==map.Group.Bytes));
+                    Shot(win.Frame,"density-1");
                 });
-                Case("T02 • 换密度、调高窗口、缩小至最小尺寸、模拟高 DPI 与主题切换保留原方块",()=>{
-                    Click(ui.PrevObjects);Layout();
-                    var current=map.Tiles[map.Tiles.Count-3];
-                    string key=current.Node.Leaf.Id;
-                    Click(current);Pump(90);Require(win.Shade.IsVisible);win.HideDrawer();Pump(80);
-                    Click(ui.DensityOne);Layout();Require(map.PageObjects.Any(x=>x.Id==key));
-                    Size(1360,600);Layout();int a=ui.PageSize;
-                    Size(1360,1010);Layout();Require(ui.PageSize>a);Require(map.PageObjects.Any(x=>x.Id==key));
-                    Size(840,545);Click(ui.DensityAuto);Layout();Require(map.PageObjects.Any(x=>x.Id==key));
-                    win.SetAppearance(true);Layout();Require(map.PageObjects.Any(x=>x.Id==key));
-                    Shot(win.Frame,"density-small",1.5);
-                    Size(1920,1080);Layout();Require(ui.PageSize>50 && map.PageObjects.Any(x=>x.Id==key));
+                Case("T02 • 小窗、宽窗和换肤始终一屏，后台更新复用原控件",()=>{
+                    foreach(var size in new[]{(1360,600),(1360,1010),(840,545),(1920,1080)})
+                    {
+                        Size(size.Item1,size.Item2);Layout();
+                        Eq(map.Tiles.Count,map.Group.Items.Length);Require(map.Expanded==null && ui.IsFitAll);
+                    }
+                    win.SetAppearance(true);Layout();
                     var initial=map.Tiles.ToArray();
                     ui.Publish(new Dictionary<string,HashSet<string>>{{drive.Id,new HashSet<string>()}});Pump(120);
-                    Require(initial.SequenceEqual(map.Tiles),"同页更新不重建方块");
+                    Require(initial.SequenceEqual(map.Tiles),"同一分类不应重建方块");
                     win.SetAppearance(false);Size(1360,800);
                 });
-                Case("T05 • 自动档宽高分别生效，翻页可见可点击、方向键和对象锚点",()=>{
-                    ui.SelectDrive(drive.Id);Pump(150);
-                    Click(map.Tiles.Single(t=>t.Node.Name==Kind.App));Click(ui.DensityAuto);Layout();
-                    Eq(VolumeScreen.ReadDensity(store),0);
-                    Size(1360,800);Layout();int initial=ui.PageSize;
-                    Shot(win.Frame,"density-auto");
-                    Size(1360,1000);Layout();int tall=ui.PageSize;Require(tall>initial);
-                    Size(1920,1000);Layout();Require(ui.PageSize>tall);
-                    Size(840,545);Layout();Require(ui.PageSize<initial);
-                    Eq(Grid.GetRow(ui.PageStrip),1);Require(ui.PageSteps.IsVisible);
-                    void Pager()
-                    {
-                        foreach(var b in new[]{ui.PrevObjects,ui.NextObjects})
-                        {
-                            Require(b.IsVisible && b.ActualWidth>=88 && b.ActualHeight>=36 && b.BorderThickness.Left>=1 && b.Focusable);
-                            Require(b.TranslatePoint(new Point(b.ActualWidth,0),ui).X<=ui.ActualWidth);
-                            Require(b.TranslatePoint(new Point(0,0),ui).X>=0);
-                            Eq(b.Content.ToString(),b==ui.PrevObjects?"← 上一页":"下一页 →");
-                        }
-                        Require(ui.PageCaption.Text.StartsWith("第 ") && ui.PageCaption.Text.EndsWith(" 页"));
-                    }
+                Case("T05 • 键盘连续滚动、切换一屏恢复原位置、个性化往返保持范围",()=>{
+                    Size(840,545);Click(ui.ExpandAll);Layout();
+                    Require(map.Expanded!=null && ui.IsExpanded);
                     void Press(Key key)
                     {
-                        var k=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(win),Environment.TickCount,key)
+                        var e=new KeyEventArgs(Keyboard.PrimaryDevice,PresentationSource.FromVisual(win),Environment.TickCount,key)
                             {RoutedEvent=Keyboard.PreviewKeyDownEvent};
-                        ui.RaiseEvent(k);Require(k.Handled);Layout();
+                        ui.RaiseEvent(e);Require(e.Handled);Layout();
                     }
-                    Require(!ui.PrevObjects.IsEnabled && ui.NextObjects.IsEnabled);Pager();
-                    Press(Key.PageDown);Eq(ui.ObjectOffset,ui.PageSize);Pager();
-                    string second=map.PageObjects[0].Id;
-                    Press(Key.PageUp);Eq(ui.ObjectOffset,0);
-                    Click(ui.NextObjects);Layout();Eq(map.PageObjects[0].Id,second);
-                    Shot(win.Frame,"density-auto-small");
-                    var target=map.Tiles.Last();string owner=target.Node.Leaf.Id;
-                    Click(target);win.HideDrawer();Size(1360,800);Layout();
-                    Require(map.PageObjects.Any(x=>x.Id==owner));
-                    Size(840,545);Layout();Require(map.PageObjects.Any(x=>x.Id==owner));
-                    while(ui.PrevObjects.IsEnabled)Click(ui.PrevObjects);
-                    var all=new List<SpaceLeaf>();
-                    do
-                    {
-                        Pager();Eq(ui.ObjectOffset,all.Count);all.AddRange(map.PageObjects);
-                        if(!ui.NextObjects.IsEnabled)break;
-                        Click(ui.NextObjects);
-                    }while(all.Count<500);
-                    Require(map.Group.Items.Select(x=>x.Id).SequenceEqual(all.Select(x=>x.Id)));
-                    Eq(map.Group.Bytes,all.Sum(x=>x.Bytes));
-                    Eq(ui.PrevObjects.Tag,"lead");Require(!ui.NextObjects.IsEnabled);
-                    Shot(win.Frame,"density-last");
-                    for(int i=0;i<9;i++){win.Width=840+i*39;win.Height=545+i*24;Pump(18);}
-                    Size(1360,800);Layout();int settled=ui.PageSize;Pump(450);Eq(ui.PageSize,settled);
+                    Press(Key.PageDown);
+                    int original=ui.ObjectOffset;Require(original>0);
+                    Click(ui.ExpandAll);Layout();Require(ui.IsFitAll);
+                    Click(ui.ExpandAll);Layout();
+                    Require(map.Expanded.Rendered.Any(r=>r.Id==map.Group.Items[original].Id));
+                    win.Navigate(PageId.Personalization);Pump(100);win.Navigate(PageId.Home);Layout();
+                    Require(map.Expanded.Rendered.Any(r=>r.Id==map.Group.Items[original].Id));
+                    Press(Key.Home);Eq(ui.ObjectOffset,0);
+                    Press(Key.End);Eq(map.Expanded.Rendered.Last().Id,map.Group.Items.Last().Id);
+                    Press(Key.PageUp);Require(map.Expanded.VerticalOffset<map.Expanded.ScrollableHeight);
                 });
-                Case("T06 • 默认自动、旧偏好保留、字号、长文件名、少一项和边界余量",()=>{
-                    using var fresh=new Store(Dir("密度偏好"));
-                    Eq(VolumeScreen.ReadDensity(fresh),0);
-                    for(int i=1;i<=3;i++){fresh.Set("tileDensity",i.ToString());Eq(VolumeScreen.ReadDensity(fresh),i==1?1:0);Eq(fresh.Number("tileDensity",-1),(long)i);}
+                Case("T06 • 浏览阈值考虑字号、长文件名和少量余项，不覆盖旧版设置",()=>{
+                    Eq(store.Number("tileDensity",-1),99L);
                     int Read(double scale,double label,int items=0)=>DiskCanvas.ReadableCount(1000,690,true,false,label,items,scale);
                     int n=Read(1,4);Require(n>Read(1.25,4) && n>Read(1,24));
                     Eq(Read(1,4,n+1),n+1);Eq(Read(1,4,n+12),n);
                     Require(DiskCanvas.ReadableCount(3800,1990,false,false,6,300,1)<=180);
                 });
-                Case("T07 • 全展开跨屏连续滚动、回到原页、大屏一屏看全、收起与切盘",()=>{
+                Case("T07 • 跨屏滚动全部可达，一屏总览切盘保留分类，根层没有滚动条",()=>{
                     ui.SelectDrive(drive.Id);Pump();Size(1360,800);
                     Click(map.Tiles.Single(t=>t.Node.Name==Kind.App));Layout();
-                    Click(ui.NextObjects);Layout();
-                    var key=map.PageObjects[0].Id;int offset=ui.ObjectOffset;
-                    Click(ui.ExpandAll);Pump(230);
-                    Require(ui.IsExpanded && !ui.PageSteps.IsVisible && (string)ui.ExpandAll.Content=="收起");
-                    Require(map.Expanded!=null && map.Expanded.ScrollableHeight>0);
-                    var all=map.Expanded;SpinUntil(()=>!all.Reading && all.Rendered.Any());
-                    Eq(all.Total,map.Group.Items.LongLength);
-                    Require(all.Rendered.Any(x=>x.Id==key));
+                    var all=map.Expanded;Eq(all.Total,map.Group.Items.LongLength);
                     Shot(win.Frame,"density-expanded");
-                    all.ScrollToTop();Pump(170);
                     var unique=new Dictionary<string,long?>();
-                    while(true)
+                    for(int step=0;step<80;step++)
                     {
                         SpinUntil(()=>!all.Reading);foreach(var row in all.Rendered)unique[row.Id]=row.Bytes;
                         if(all.VerticalOffset>=all.ScrollableHeight-1)break;
@@ -179,14 +124,13 @@ namespace SpaceManager.Tests
                     }
                     Eq(unique.Count,map.Group.Items.Length);Eq(unique.Values.Sum(),map.Group.Bytes);
                     Require(all.Rendered.Last().Id==map.Group.Items.Last().Id);
-                    Click(ui.ExpandAll);Layout();Eq(ui.ObjectOffset,offset);Eq(map.PageObjects[0].Id,key);
-                    Require(!ui.IsExpanded && map.Expanded==null && ui.PageSteps.IsVisible);
-                    Click(ui.ExpandAll);Size(1920,1080);
-                    Require(map.Expanded==null && ui.IsExpanded && !ui.PageSteps.IsVisible);
+                    Click(ui.ExpandAll);Layout();
+                    Size(1920,1080);Require(map.Expanded==null && ui.IsFitAll);
                     Eq(map.Tiles.Count,map.Group.Items.Length);CheckMap(ui,3);
                     Shot(win.Frame,"density-expanded-wide");
-                    ui.SwitchTab(win.Data.Volumes[1].Id);Pump(250);Require(!ui.IsExpanded);
-                    Eq(VolumeScreen.ReadDensity(store),0);Size(1360,800);
+                    ui.SwitchTab(win.Data.Volumes[1].Id);Pump(250);Require(ui.IsFitAll && ui.Level==Kind.App);
+                    ui.Back();Pump(110);CheckMap(ui,3);Require(map.Overview && !ui.IsFitAll && !ui.IsExpanded);
+                    Size(1360,800);
                 });
                 Case("T03 • 系统独立且只读，汇总可进入共享和未分类，切盘保留分类并且仍能回到首页",()=>{
                     ui.SelectDrive(VolumeScreen.EveryDisk);Pump(120);

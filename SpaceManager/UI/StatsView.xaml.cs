@@ -8,11 +8,22 @@ using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Windows.Automation;
+using System.Windows.Data;
+using System.Globalization;
 using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace SpaceManager
 {
+    public sealed class UsageAmount : IValueConverter
+    {
+        public object Convert(object value, Type type, object parameter, CultureInfo culture) =>
+            value is long bytes ? Info.Bytes(bytes, 2) : "待核实";
+
+        public object ConvertBack(object value, Type type, object parameter, CultureInfo culture) => Binding.DoNothing;
+    }
+
     public partial class StatsView : UserControl,ISpaceView
     {
         private readonly MainWindow host;
@@ -23,10 +34,17 @@ namespace SpaceManager
         {
             host=main;
             InitializeComponent();
-            Scope.ItemsSource=new[]{"全部","应用","游戏"};
+            WheelMotion.Attach(Leaders);
+            host.Header(PageId.Stats,Summary);
+            host.Header(PageId.Stats,StatsActions,true);
+            Ui.AlignHeader(Leaders, LeaderHeader);
+            host.PageBar.SizeChanged += (s, e) => FitSummary();
+            Summary.IsVisibleChanged += (s, e) => FitSummary();
             Sort.ItemsSource=new[]{"按使用时长","按最近记录","按前台次数","按名称","按占用空间"};
             Sort.SelectedIndex=Scope.SelectedIndex=0;
             ready=true;
+            Summary.Select(Scope.SelectedItem as TabItem);
+            FitSummary();
         }
         public void FocusSearch(){UsageFind.Focus();UsageFind.SelectAll();}
         public void Tick(){}
@@ -35,7 +53,8 @@ namespace SpaceManager
         {
             if(!ready)return;
             int current=++generation;
-            Current.Text="正在读取当前账户的 Windows 历史…";
+            Current.Visibility = Visibility.Visible;
+            Current.Text = "正在读取 Windows 使用历史…";
             Refresh.IsEnabled=Export.IsEnabled=Leaders.IsEnabled=false;
             try{
                 await host.LoadHistory(force);
@@ -47,8 +66,25 @@ namespace SpaceManager
             finally{if(current==generation){Refresh.IsEnabled=true;Leaders.IsEnabled=true;}}
         }
         private void RefreshClick(object sender,RoutedEventArgs e)=>RefreshSystem();
-        private void SearchChanged(object sender,TextChangedEventArgs e)=>Apply(true);
-        private void FilterChanged(object sender,SelectionChangedEventArgs e)=>Apply(true);
+        private void SearchChanged(object sender, TextChangedEventArgs e)
+        {
+            if (!ready) return;
+            Hint.Visibility = Ui.Show(UsageFind.Text.Length == 0);
+            ClearSearch.Visibility = Ui.Show(UsageFind.Text.Length > 0);
+            Apply(true);
+        }
+        private void ClearFind(object sender, RoutedEventArgs e)
+        {
+            UsageFind.Clear();
+            UsageFind.Focus();
+        }
+        private void FilterChanged(object sender, SelectionChangedEventArgs e)
+        {
+            if (!ready) return;
+            if (sender == Scope) Summary.Select(Scope.SelectedItem as TabItem);
+            FitColumns();
+            Apply(true);
+        }
         internal void UpdateAmounts()=>Apply();
         private bool resetPending;
         private void Apply(bool reset=false)
@@ -58,14 +94,24 @@ namespace SpaceManager
             if(host.History.Loading)return;
             reset=resetPending;resetPending=false;
             var book=host.History;
-            var items=book.Items;
-            Current.Text="Windows 系统历史  ·  "+book.Status;
-            Current.ToolTip=book.Issue!=""?book.Issue:book.Status;
+            var items=book.Items.Where(r=>!host.Privacy.Owner(r.Id)).ToList();
+            Current.Text = book.Status;
+            Current.Help(book.Issue != "" ? book.Issue : "Windows 系统历史  ·  " + book.Status);
             Total.Text=items.Count.ToString("N0",Info.Display);
             Timed.Text=items.Count(r=>r.Source==Kind.App).ToString("N0",Info.Display);
             Mapped.Text=items.Count(r=>r.Source==Kind.Game).ToString("N0",Info.Display);
+            void Label(TabItem tab, string name, TextBlock amount)
+            {
+                var info = name + "  " + amount.Text;
+                AutomationProperties.SetName(tab, info);
+                tab.Help(info + " 项");
+            }
+            Label(AllUsage, "全部", Total);
+            Label(AppUsage, "应用", Timed);
+            Label(GameUsage, "游戏", Mapped);
+            FitSummary();
             string find=(UsageFind.Text??"").Trim();
-            Hint.Visibility=Ui.Show(find=="");
+            Hint.Visibility=Ui.Show(UsageFind.Text.Length == 0);
             var selection=items.Where(r=>(find==""||r.Name.IndexOf(find,StringComparison.CurrentCultureIgnoreCase)>=0) &&
                 (Scope.SelectedIndex switch {
                     1=>r.Source==Kind.App,2=>r.Source==Kind.Game,_=>true
@@ -80,10 +126,17 @@ namespace SpaceManager
             int rank=0;
             foreach(var row in next){row.Rank=++rank;row.Relative=row.Millis/(double)max;}
             PublishRows(next,reset);
-            Empty.Visibility=Ui.Show(visible.Length==0);
-            Empty.Text=book.Issue!=""?book.Issue:items.Count==0?
-                "暂未找到能明确匹配的应用或游戏记录。\n请在应用管理里扫描应用，或在详情中关联主程序。":"没有匹配的记录。试试其他名称或筛选条件。";
-            SpanNote.Text=visible.Length+" 项  ·  使用时长为 Windows 记录的累计前台时间，可能包含空闲。容量取在线盘已核实的合计。";
+            bool hasResults = visible.Length != 0;
+            bool failed = book.Issue != "" && items.Count == 0;
+            ResultMark.Subject = items.Count > 0 ? EmptySubject.Search : EmptySubject.Stats;
+            Empty.Visibility = Ui.Show(!hasResults);
+            Empty.Text = failed ? book.Issue : items.Count == 0 ? "暂无使用记录" : "没有匹配的记录";
+            Empty.Help(failed ? book.Issue : items.Count == 0 ? "在应用里刷新登记或在详情中关联主程序。" : "试试其他名称或筛选条件。");
+            LeaderHeader.Visibility = SpanNote.Visibility = Ui.Show(hasResults);
+            Retry.Visibility = Ui.Show(failed);
+            Current.Visibility = Ui.Show(!failed);
+            SpanNote.Text = visible.Length.ToString("N0", Info.Display) + " 项";
+            SpanNote.Help("前台时间可能包含空闲。容量取在线磁盘已核实的合计。缺少记录不代表从未使用。");
             Export.IsEnabled=visible.Length>0;
         }
 
@@ -139,16 +192,43 @@ namespace SpaceManager
                current.TranslatePoint(new Point(),scroll).Y>=0 &&
                current.TranslatePoint(new Point(),scroll).Y+current.ActualHeight<=scroll.ActualHeight)current.Focus();
         }
-        private void WindowResized(object sender,SizeChangedEventArgs e)
+        private void FitSummary()
         {
-            if(Summary==null)return;
-            bool small=ActualHeight<560;
-            Summary.Padding=small?new Thickness(14,7,14,7):new Thickness(20,14,20,14);
-            Summary.Margin=small?new Thickness(0,9,0,9):new Thickness(0,17,0,15);
-            Scope.Width=ActualWidth<721?126:149;
-            Sort.Width=ActualWidth<721?121:139;
-            Refresh.Content=ActualWidth<620?"刷新":"刷新历史";
-            Export.Content=ActualWidth<620?"导出…":"导出报告…";
+            if (!ready) return;
+            double available = Math.Max(0, host.PageBar.ActualWidth - 10);
+            double full = 3 * (64 + Math.Max(2, Total.Text.Length) * 8);
+            bool numbers = full <= available;
+            Total.Visibility = Timed.Visibility = Mapped.Visibility = Ui.Show(numbers);
+            Scope.Width = numbers ? full : Math.Min(183, Math.Max(138, available));
+        }
+        private void FitColumns()
+        {
+            if (!ready || ActualWidth < 1) return;
+            double width = ActualWidth;
+            bool recent = Sort.SelectedIndex == 1;
+            bool times = Sort.SelectedIndex == 2;
+            bool storage = Sort.SelectedIndex == 4;
+            void Set(string name, double pixels)
+            {
+                if (Resources[name] is GridLength prior && Math.Abs(prior.Value - pixels) < .1) return;
+                Resources[name] = new GridLength(pixels);
+            }
+            Set("StatsType", width >= 1040 && Scope.SelectedIndex == 0 ? 82 : 0);
+            Set("StatsTime", width >= 810 ? 114 : 102);
+            Set("StatsCount", width >= 750 || times || (!recent && !storage) ? (width >= 980 ? 100 : 80) : 0);
+            Set("StatsBytes", width >= 870 || storage ? (width >= 980 ? 127 : 109) : 0);
+            Set("StatsDate", width >= 870 || recent ? (width >= 980 ? 161 : 137) : 0);
+            double track = width >= 970 ? Math.Min(362, width * .225) : width >= 870 ? 117 :
+                width >= 730 ? 110 : recent || storage ? 0 : 74;
+            Set("StatsMeterWidth", track);
+        }
+        private void WindowResized(object sender, SizeChangedEventArgs e)
+        {
+            if (!ready) return;
+            FitSummary();
+            FitColumns();
+            Current.MaxWidth = Math.Max(158, ActualWidth * .55);
+            Sort.Width = ActualWidth < 721 ? 123 : 134;
         }
         private readonly HashSet<Border> loadedIcons=new HashSet<Border>();
         private void LogoLoaded(object sender,RoutedEventArgs e)
@@ -171,6 +251,8 @@ namespace SpaceManager
         {
             var generation=cell.Tag=new object();
             cell.Child=null;
+            cell.ToolTip=null;
+            cell.Background = Brushes.Transparent;
             if(cell.DataContext is not HistoryItem row)return;
             var monogram=string.IsNullOrEmpty(row.Name)?"?":System.Globalization.StringInfo.GetNextTextElement(row.Name).ToUpperInvariant();
             cell.Child=new TextBlock{Text=monogram,FontWeight=FontWeights.SemiBold,FontSize=14,
@@ -181,8 +263,7 @@ namespace SpaceManager
             var logo=await Icons.ForOwner(row.Id,host.Data);
             if(!cell.IsLoaded || cell.DataContext!=row || cell.Tag!=generation || Icons.Ticket(row.Id)!=ticket)return;
             cell.ToolTip=Icons.InfoFor(row.Id)?.Label;
-            if(logo==null)return;
-            cell.Child=new Image{Source=logo,Width=28,Height=28,Stretch=Stretch.Uniform};
+            if (AppSymbol.Element(logo, 25, SpaceLeaf.Initials(row.Name)) is SymbolImage mark) cell.Child=mark;
         }
         private void ShowApp(object sender,MouseButtonEventArgs e)
         {
@@ -199,25 +280,47 @@ namespace SpaceManager
             int ticket=generation;
             await host.LoadHistory();
             if(ticket!=generation || host.Current!=PageId.Stats)return;
+            if(host.Privacy.Owner(id))return;
             var record=host.History.Find(id);
             if(record!=null)Details(record);
             else host.Toast(host.GetPref(id).Excluded?"此应用的记录已在本程序中隐藏。":"Windows 未提供可明确匹配的记录。");
         }
         private void Details(HistoryItem item)
         {
-            var panel=new StackPanel();
-            Ui.Explanation(item.Name,"SectionTitle","Ink",18).AddTo(panel);
-            Ui.Text(item.Match,"Hint").Gap(6,9).AddTo(panel);
-            Ui.Section("Windows 保存的记录").AddTo(panel);
-            Ui.Text(host.History.Status,"Hint").Gap(5).AddTo(panel);
-            foreach(var row in new[]{("已核实占用",item.Occupied.HasValue?Info.Bytes(item.Occupied,2):"待核实"),("累计前台时间",item.Focus),("前台次数",item.Count),("最近记录",item.When)})
-                Ui.Pair(Ui.Text(row.Item1,"Body"),Ui.Text(row.Item2,"SectionTitle","Ink",14)).Gap(7).AddTo(panel);
-            if(item.Program!=""){Ui.Section("记录中的主程序").AddTo(panel);Ui.PathText(item.Program).AddTo(panel);}
-            Ui.Explanation("每款软件只显示一条匹配记录，有时长的记录优先，再按时间选择。累计前台时间可能包含空闲，时间戳也可能因快捷方式操作而更新。","Body","Sub",13).Gap(16).AddTo(panel);
-            var app=host.Data.Get(item.Id);
-            var actions=Ui.Row(Ui.Btn("返回",host.HideDrawer,"Quiet"));
-            if(app!=null)Ui.Btn("查看应用详情",()=>host.InspectApp(app),"Flat").Gap(0,0,9).AddTo(actions);
-            host.ShowPanel("系统历史详情",panel,actions,494);
+            var panel = new StackPanel();
+            var heading = new Grid();
+            heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(54) });
+            heading.ColumnDefinitions.Add(new ColumnDefinition());
+            var fallback = Ui.Glyph(ToolSymbol.Brand, 31, "Sub").Gap(0, 0, 0, 13).AddTo(heading);
+            var label = new StackPanel { VerticalAlignment = VerticalAlignment.Center }.AddTo(heading);
+            Grid.SetColumn(label, 1);
+            Ui.Explanation(item.Name, "SectionTitle", "Ink", item.Name.Length > 22 ? 17 : 20).AddTo(label);
+            Ui.Text(item.Source, "Hint").Gap(3).AddTo(label);
+            heading.Gap(2, 15).AddTo(panel);
+            if (!string.IsNullOrEmpty(item.Id)) host.AttachArtwork(heading, item.Id, fallback, 38);
+
+            string status = host.History.Status;
+            if (host.History.Issue != "")
+                Ui.Explanation(status, "Body", "Sub", 13).Help(host.History.Issue).Gap(0, 9).AddTo(panel);
+            var numbers = new StackPanel();
+            Ui.Fact("累计前台时间", item.Focus).Help("窗口获得焦点的累计时间，可能包含空闲。").AddTo(numbers);
+            Ui.Fact("前台次数", item.Count).Help("窗口获得焦点的次数。").Gap(5).AddTo(numbers);
+            Ui.Fact("最近记录", item.When).Help("系统记录的时间戳，不保证是最后使用时间。").Gap(5).AddTo(numbers);
+            Ui.Fact("已核实占用", item.Occupied.HasValue ? Info.Bytes(item.Occupied, 2) : "待核实").Gap(5).AddTo(numbers);
+            Ui.Card(numbers, 15).AddTo(panel);
+            var source = new StackPanel();
+            Ui.Explanation(item.Match, "Body", "Sub", 13).AddTo(source);
+            if (!string.IsNullOrEmpty(item.Program)) Ui.PathText(item.Program).Gap(5).AddTo(source);
+            Ui.Explanation("每款软件选取一条匹配记录，优先采用有时长的记录，再按时间选择。前台时间可能包含空闲，快捷方式操作也可能更新时间戳。",
+                "Hint").Gap(10).AddTo(source);
+            var title = Ui.Pair(Ui.Text("匹配与来源", "Body", "Ink", 13.5),
+                Ui.Text(host.History.Issue == "" ? status : "", "Body", "Dim", 12.5));
+            Ui.Disclosure("匹配与来源", source, title).Gap(10).AddTo(panel);
+            var app = host.Data.Get(item.Id);
+            var actions = Ui.Row(Ui.Btn("返回", host.HideDrawer, "Quiet"));
+            if (app != null) Ui.Btn("查看应用详情", () => host.InspectApp(app), "Primary").Gap(0, 0, 9).AddTo(actions);
+            actions.HorizontalAlignment = HorizontalAlignment.Right;
+            host.ShowPanel("系统历史详情", panel, actions, 494);
         }
         private void Explain(object sender,RoutedEventArgs e)
         {
@@ -227,7 +330,9 @@ namespace SpaceManager
             Section("使用时长与前台次数","使用时长按窗口在前台获得焦点的累计时间显示，可能包含空闲。前台次数指窗口获得焦点的次数，不能作为启动次数。Windows 没有提供逐日明细，无法拆分为今天、本周或本月。");
             Section("最近记录","显示系统条目的时间戳，仅供参考。部分启动方式不会留下记录，快捷方式操作也可能更新时间。没有匹配数据的应用不会因为空白被判为少用。");
             Section("范围与隐私","仅显示与本机应用或游戏有明确对应关系的记录。使用已登记的主程序、应用包、核实过的手动关联和唯一游戏目录。忽略未知、冲突、辅助组件和已隐藏的条目。同一款软件不重复累计。");
-            host.ShowPanel("统计说明",p,Ui.Btn("知道了",host.HideDrawer,"Primary"),502);
+            var dismiss = Ui.Btn("知道了", host.HideDrawer, "Primary");
+            dismiss.HorizontalAlignment = HorizontalAlignment.Right;
+            host.ShowPanel("统计说明", p, dismiss, 502);
         }
         internal static string ExportHtml(IEnumerable<HistoryItem> rows,string status=null)
         {

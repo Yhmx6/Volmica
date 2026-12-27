@@ -120,12 +120,43 @@ namespace SpaceManager.Tests
                     {
                         Require(w.OfferWelcome());Require(!Descendants<PasswordBox>(w.WelcomeLayer).Any());
                         w.WelcomeDisk.SelectedIndex=w.WelcomeDisk.Items.Count-1;Pump();
+                        Require(w.WelcomeScope.IsVisible && w.Data.Volumes.Where(v=>v.Supported).All(v=>w.WelcomeScope.Text.Contains(v.Name+" "+Desk.Label(v))));
+                        var disk=w.Data.Volumes.First(v=>v.Supported);
+                        disk.Online=false;
+                        Click(w.WelcomeSave);Pump();
+                        Require(w.WelcomeLayer.IsVisible && w.WelcomeError.IsVisible && !w.Busy);
+                        disk.Online=true;
+                        Require(w.OfferWelcome());w.WelcomeDisk.SelectedIndex=w.WelcomeDisk.Items.Count-1;Pump();
                         Require(w.WelcomeSave.Content.ToString().Contains("全部"));Click(w.WelcomeSave);Pump();
                         Require(w.Home.Surface.IsCombined && !w.OfferWelcome());Eq(db.Spending().Requests,0);
                         Eq(db.Jobs().Count,0);
                         string key="test-"+Guid.NewGuid().ToString("N");
                         var c=DeepSeek.Default();c.Enabled=true;c.Save(db,key);
                         Eq(AiSettings.Load(db).Key(db),key);Require(!db.Get("aiProfile").Contains(key));AiSettings.Forget(db);
+                    }
+                    finally{w.ForceExit();Pump();}
+                });
+                Case("WELCOME-04 • 无盘进入总览，多盘清单滚动时保留完整操作区",()=>
+                {
+                    var db=new Store(Dir("首启多盘"));
+                    var w=QAWindow(db);
+                    try
+                    {
+                        w.MinWidth=620;w.MinHeight=455;w.Width=620;w.Height=465;Pump();
+                        Require(w.OfferWelcome());Pump();
+                        Require(w.WelcomeSkip.IsVisible && !w.WelcomeDisk.IsVisible && !w.WelcomeSave.IsVisible);
+                        foreach(char letter in "CDEFGHIJKLMNO")
+                            w.Data.Volumes.Add(new Volume{Id="demo:"+letter,Root=letter+@":\",Online=true,Format="NTFS",
+                                Label="归档与项目备份 Archive and Sources "+letter,Total=4000000,Free=2000000,Available=2000000});
+                        Require(w.OfferWelcome());w.WelcomeDisk.SelectedIndex=w.WelcomeDisk.Items.Count-1;Pump();
+                        Require(w.WelcomeScope.IsVisible && w.WelcomeScope.Text.Contains("O: 归档") && w.WelcomeList.ScrollableHeight>0);
+                        var pos=w.WelcomeSkip.TranslatePoint(new Point(0,w.WelcomeSkip.ActualHeight),w.Frame);
+                        Require(pos.Y<w.Frame.ActualHeight-15);
+                        w.WelcomeList.ScrollToBottom();Pump();
+                        Require(w.WelcomeList.VerticalOffset>0 && pos==w.WelcomeSkip.TranslatePoint(new Point(0,w.WelcomeSkip.ActualHeight),w.Frame));
+                        w.WelcomeDisk.SelectedIndex=0;Pump();
+                        Require(!w.WelcomeList.IsVisible && w.WelcomeSave.IsVisible && w.WelcomeSave.IsEnabled);
+                        Click(w.WelcomeSkip);Require(!w.Busy && !w.WelcomeLayer.IsVisible);Eq(db.Jobs().Count,0);
                     }
                     finally{w.ForceExit();Pump();}
                 });

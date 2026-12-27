@@ -1,8 +1,10 @@
 using System;
 using System.Linq;
+using System.Reflection;
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Input;
+using System.Windows.Automation;
+using System.Windows.Controls.Primitives;
 using System.Windows.Media;
 
 namespace SpaceManager
@@ -10,18 +12,27 @@ namespace SpaceManager
     internal sealed class SettingsView : UserControl, ISpaceView
     {
         private readonly MainWindow host;
+        private readonly bool personalization;
         private readonly StackPanel sections;
         private readonly ScrollViewer scroll;
-        public SettingsView(MainWindow owner)
+        private readonly RadioButton[] themes = new RadioButton[3];
+        private RadioButton light, night;
+        private readonly Image[] previews = new Image[3];
+        private FinishPreview finish;
+        private TextBlock finishStatus;
+        private Button finishButton;
+        private bool syncing;
+        public SettingsView(MainWindow owner, bool personalization = false)
         {
             host = owner;
+            this.personalization = personalization;
             var screen = new DockPanel();
             Content = screen;
-            var title = Ui.Text("设置", "PageTitle").Gap(0, 17).AddTo(screen);
-            DockPanel.SetDock(title, Dock.Top);
-            sections = new StackPanel { Margin = new Thickness(0, 0, 10, 10) };
+            AutomationProperties.SetName(this,personalization ? "个性化" : "设置");
+            sections = new StackPanel { MaxWidth = 818, Margin = new Thickness(10, 6, 12, 36) };
             scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = sections };
             scroll.AddTo(screen);
+            WheelMotion.Attach(scroll);
         }
         public void FocusSearch()
         {
@@ -34,89 +45,366 @@ namespace SpaceManager
         {
             double y = scroll.VerticalOffset;
             sections.Children.Clear();
-            var display = new StackPanel();
-            Ui.Text("主页与外观", "SectionTitle").AddTo(display);
-            var theme = new CheckBox { Content="深色外观",IsChecked=Desk.Dark }.Gap(9,4).AddTo(display);
-            theme.Click += (s,e)=>{host.SetAppearance(theme.IsChecked==true);Reload();};
-            Check(display,"关闭向左吸附与回弹动效","disableMotion");
-            Ui.Text("游戏和应用优先显示本机图标。打开详情可更换，自动匹配不会联网。关闭 Windows 窗口内动画时，方块直接就位。","Body","Dim",13).Gap(5).AddTo(display);
-            Ui.Btn("核对应用和游戏图标…",()=>_=host.CheckArtwork(),"Link").Gap(6).AddTo(display);
-            Ui.Card(display,19).Gap(0,14).AddTo(sections);
-            var changes=new StackPanel();
-            Ui.Text("空间分析","SectionTitle").AddTo(changes);
-            Check(changes,"暂停保存磁盘空间变化","pauseSpaceHistory");
-            Ui.Explanation("完成扫描时，在本机索引保留容量、分类、主要对象与一级文件夹的占用摘要，以及旧安装目录核对所需的应用名称与目录身份。保留最近两次，近 48 小时按小时、更早按天精简，正常保留 45 天。暂停后既有记录仍可查看。","Hint").Gap(4).AddTo(changes);
-            Check(changes,"剩余空间不足 10% 时，在概览提醒我","lowSpaceHint");
-            Check(changes,"专业模式，显示文件身份与详细计量","expertView");
-            Ui.Card(changes,19).Gap(0,14).AddTo(sections);
-            var ai=new StackPanel();
-            var service=AiSettings.Load(host.Db);
-            Ui.Pair(Ui.Text("文件问答与模型复核  ·  "+service.ServiceName,"SectionTitle"),Ui.Badge(service.Enabled?"逐批确认":"已关闭")).AddTo(ai);
-            Ui.Text("在文件整理中选中一项后点击“问 AI”。只有主动确认才发送预览中的问题与摘要，回答不会执行文件操作。","Body","Sub",13).Gap().AddTo(ai);
-            var analyze=Ui.Btn("选择目录复核",()=>host.SelectForModel(host.Home.Surface.Selected),"Primary");
-            analyze.IsEnabled=service.Enabled && host.Data.Volumes.Any(x=>x.Generation>0 && x.Supported);
-            Ui.Row(Ui.Btn(service.IsDeepSeek?"配置 DeepSeek":"模型、密钥与预算",host.ConfigureAi),analyze.Gap(0,0,10)).Gap(12).AddTo(ai);
-            Ui.Card(ai,19).Gap(0,14).AddTo(sections);
-            var first = new StackPanel();
-            Ui.Pair(Ui.Text("Windows 使用历史","SectionTitle"),
-                Ui.Btn("查看使用统计",()=>host.Navigate(PageId.Stats),"Flat")).AddTo(first);
-            Ui.Text("只读当前 Windows 账户的应用历史。不监听窗口，不记录输入，关闭空间管理器不影响 Windows 自身的记录。","Body","Sub",13).Gap(8).AddTo(first);
-            Ui.Text("只显示能匹配的应用和游戏。使用时长为 Windows 累计前台时间，可能包含空闲，不能推算每天的使用时间。","Body","Dim",13).Gap(5).AddTo(first);
-            Ui.Line().AddTo(first);
-            Check(first,"关闭主窗口后保留在托盘（可选）","historyTrayOnClose");
-            Ui.Text("托盘仅用于快速返回，可右键退出。查看历史无需常驻。","Body","Dim",13).Gap(2).AddTo(first);
-            var excluded = host.Prefs.Values.Where(x => x.Excluded).ToList();
+            if (personalization)
+            {
+                AddAppearance();
+                scroll.ScrollToVerticalOffset(y);
+                return;
+            }
+            Heading("设置", true);
+            var general = Group(null);
+            Check(general, "启动时更新应用登记", "scanStartup");
+            Check(general, "关闭窗口后留在托盘", "historyTrayOnClose", "可从托盘右键菜单退出。查看使用历史无需常驻。");
+            Check(general, "界面动效", "disableMotion", "切换页面、展开方块与按压反馈。", invert: true);
+            Link(general,"隐私空间",host.ShowPrivateSpace,hint:"查看或移出在本程序中隐藏的项目。");
+            Check(general, "专业模式", "expertView", "显示文件身份与详细计量。");
+            Link(general, "核对应用与游戏图标", () => _ = host.CheckArtwork(), hint: "查看原图、来源和缺失项。自动匹配只使用本机图标。");
+            Link(general, "使用统计", () => host.Navigate(PageId.Stats), "Windows",
+                "只读当前账户的使用历史。累计前台时间可能包含空闲。");
+            var excluded = host.Prefs.Values.Where(x => x.Excluded && !host.Privacy.Owner(x.Id)).ToList();
             if (excluded.Count > 0)
             {
-                Ui.Section("已排除的应用").AddTo(first);
-                foreach (var p in excluded)
+                var hidden = Group("已排除的应用");
+                foreach (var item in excluded)
                 {
-                    var button = Ui.Btn("恢复显示", () => { var copy = p.Copy(); copy.Excluded = false; host.WritePref(copy); }, "Link");
-                    Ui.Pair(Ui.Text(host.Data.Get(p.Id)?.Name??"未关联的应用"),button).Gap(4).AddTo(first);
+                    string name = host.Data.Get(item.Id)?.Name ?? "未关联的应用";
+                    Link(hidden, name, () =>
+                    {
+                        var copy = item.Copy();
+                        copy.Excluded = false;
+                        host.WritePref(copy);
+                    }, "恢复显示", "恢复 " + name + " 的使用记录显示。");
                 }
             }
-            Ui.Card(first, 19).AddTo(sections);
 
-            var scan = new StackPanel();
-            Ui.Pair(Ui.Text("扫描与本机数据", "SectionTitle"), Ui.Btn("查看扫描报告", host.ScanReport, "Link")).AddTo(scan);
-            Check(scan, "启动时更新应用登记", "scanStartup");
-            Check(scan, "完整扫描时逐个读取文件属性", "serialScan");
-            Ui.Explanation("默认对较大的目录最多并行读取 3 项。勾选后从下次完整扫描开始限制为 1 项，适合希望减少 CPU 占用时使用。两种方式的计量规则相同。").Gap(2,5).AddTo(scan);
-            Check(scan, "打开详情时在本机核对工程与照片关联", "detailReferences");
-            Ui.Explanation("读取已索引的工程引用、XMP 和部分图片头。提取的线索保存在本机索引，缓存可复用 30 天。关闭后只在你进入关联画板时核对。").Gap(2,5).AddTo(scan);
-            Check(scan, "运行期间在后台静默核对变化目录", "watchIndex");
-            Ui.Row(Ui.Btn("重新核对全部磁盘",()=>_ = host.RefreshAll(),"Flat"),
-                Ui.Btn("重建文件索引",host.RebuildIndex,"Link").Gap(0,0,10)).Gap(10,6).AddTo(scan);
-            Ui.Text("启动时优先重放可读变更日志。没有连续日志时只抽查部分已知目录，仍保留待核对标记。文件操作后会单独复查。F5 核对当前盘，缺少连续变更记录时将完整核对该盘。点击首页用量可查看差额和索引状态。", "Body", "Dim", 13).Gap(4).AddTo(scan);
-            Ui.Row(Ui.Btn("用已有索引重新分类",()=>_ = host.ReclassifyIndexed(),"Link"),
-                Ui.Btn("已保存的归属更正与撤销",host.ReviewHistory,"Link").Gap(0,0,6)).Gap(8).AddTo(scan);
-            Ui.Line().AddTo(scan);
-            Ui.Text(Info.Portable ? "数据位置  ·  便携版，保存在程序旁的 Data 文件夹" : "数据位置  ·  当前用户", "Hint").AddTo(scan);
-            Ui.PathText(host.Db.DirectoryPath).Gap(4).AddTo(scan);
-            if(!string.IsNullOrEmpty(host.Db.UpgradeSource))
-            {
-                Ui.Explanation("本次启动前的主库副本已通过完整性检查。旧版只能使用升级前的独立副本。","Body","Green",13).Gap(8).AddTo(scan);
-                Ui.PathText(host.Db.UpgradeSource).Gap(3).AddTo(scan);
-            }
-            Ui.Text("本机备份包含应用、标签、合集成员、人工关联和排除记录、手动纠正、操作记录和可能保留的旧版统计，不含文件索引和模型密钥。请妥善保管备份。", "Body", "Dim", 13).Gap(6).AddTo(scan);
-            Ui.Row(Ui.Btn("打开数据文件夹", () => host.Try(() => Shell.ShowLocation(host.Db.DirectoryPath)), "Link"),
-                Ui.Btn("另存本机备份…", Backup, "Flat").Gap(0, 0, 12)).Gap(10).AddTo(scan);
-            Ui.Card(scan, 19).Gap(14).AddTo(sections);
+            var changes = Group("空间分析");
+            Check(changes, "记录空间变化", "pauseSpaceHistory",
+                "在本机保存占用摘要、应用名称和目录身份，通常保留 45 天。关闭后仍可查看已有记录。", invert: true);
+            Check(changes, "可用空间低于 10% 时提醒", "lowSpaceHint", "在总览提醒剩余空间不足的磁盘。");
+            Check(changes, "逐项读取文件属性", "serialScan",
+                "下次扫描或刷新时逐项读取，减少 CPU 占用。关闭后最多同时读取 2 项，计量规则相同。");
+            Check(changes, "打开详情时核对工程与照片关联", "detailReferences",
+                "在本机读取工程引用、XMP 和图片头，缓存 30 天。关闭后仅进入关联画板时核对。");
+            Check(changes, "后台核对目录变化", "watchIndex",
+                "优先读取变更日志。日志不完整时抽查已知目录，文件操作后单独复查。");
 
-            var help = new StackPanel();
-            Ui.Text("文件处理规则", "SectionTitle").AddTo(help);
-            Ui.Text("只处理本机固定 NTFS 卷上的普通文件和独立资料夹。链接、硬链接、占位、附加数据流、特殊属性、过长路径和自定义权限会跳过。含此类文件的整个资料夹也会保留。").Gap(8).AddTo(help);
-            Ui.Text("同盘移动保留文件身份。跨盘先复制并逐项校验内容及时间，整批目标通过后再把原件放进回收站。副本继承目标目录权限。重名、空间不足或内容变化时不会覆盖原件。", "Body").Gap(6).AddTo(help);
-            Ui.Text("Ctrl+1 主页　Ctrl+2 文件整理　Ctrl+3 使用统计　Ctrl+4 应用管理　Ctrl+5 操作记录　Ctrl+6 设置　Ctrl+7 合集\nCtrl+F 搜索　F5 刷新　Esc 返回\n文件整理中 Ctrl+L 输入路径，Alt+左右键切换目录。Ctrl+I 反选，Ctrl+Shift+C 复制路径，Alt+Enter 查看属性。Ctrl+M 移动，Delete 预览回收。", "Body", "Dim", 13).Gap(10).AddTo(help);
-            Ui.Card(help, 19).Gap(14).AddTo(sections);
-            var about = new StackPanel();
-            Ui.Pair(Ui.Text(Info.Title, "SectionTitle"), Ui.Badge("v" + Info.Version + "  ·  x64")).AddTo(about);
-            Ui.Text("Windows 10 22H2　/　.NET Framework 4.8　/　SQLite " + host.Db.SQLiteVersion, "Body", "Dim", 13).Gap(5).AddTo(about);
-            var guide = Ui.Btn("打开离线使用说明   F1", () => host.Try(Shell.OpenGuide), "Link");
-            guide.HorizontalAlignment = HorizontalAlignment.Left;
-            guide.Gap(8).AddTo(about);
-            Ui.Card(about, 19).Gap(14).AddTo(sections);
+            var model = Group("问答与复核");
+            var service = AiSettings.Load(host.Db);
+            Link(model, service.ServiceName, host.ConfigureAi, service.Enabled ? "逐批确认" : "已关闭",
+                "配置服务、密钥与预算。只发送主动确认的内容，回答不会执行文件操作。");
+            bool ready = service.Enabled && host.Data.Volumes.Any(x => x.Generation > 0 && x.Supported);
+            var review = Link(model, "选择目录复核", () => host.SelectForModel(host.Home.Surface.Selected),
+                hint: ready ? "选择候选目录并预览请求。" : service.Enabled ? "需要可用的磁盘索引。" : "请先启用模型服务。");
+            review.IsEnabled = ready;
+            ToolTipService.SetShowOnDisabled(review, true);
+
+            var scan = Group("扫描与索引");
+            Link(scan, "扫描报告", host.ScanReport);
+            Link(scan, "刷新全部磁盘", host.RequestScan, hint: "优先更新变化的文件，索引不连续时重新扫描。");
+            Link(scan, "完整重扫全部磁盘", () => host.RequestScan(true,null), hint: "重新读取所有可扫描磁盘，开始前会确认范围。");
+            if (host.Data.Volumes.Any(v => v.Supported && (v.Generation == 0 || v.IndexError != null)))
+                Link(scan, "补齐未完成的磁盘索引", () => _ = host.CompleteMissing());
+            Link(scan, "重建文件索引", host.RebuildIndex);
+            Link(scan, "用已有索引重新分类", () => _ = host.ReclassifyIndexed());
+            Link(scan, "归属更正与撤销", host.ReviewHistory);
+
+            var data = Group("本机数据");
+            Link(data, "数据位置", DataLocation, Info.Portable ? "便携版" : "当前用户", host.Db.DirectoryPath);
+            Link(data, "另存本机备份", Backup, hint: "包含应用、标签、合集、关联、纠正与操作记录。不含文件索引和模型密钥。");
+
+            var help = Group("帮助与关于");
+            Link(help, "快捷键", Shortcuts);
+            Link(help, "文件处理规则", FileRules);
+            Link(help, "离线使用说明", () => host.Try(Shell.OpenGuide), "F1");
+            var version = typeof(Info).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? Info.Version;
+            var about = Ui.Text(Info.Title + "   v" + version + "   ·   x64", "Hint", "Dim", 12.5).Help(
+                "Windows 10 22H2  /  .NET Framework 4.8  /  SQLite " + host.Db.SQLiteVersion).Gap(18).AddTo(sections);
+            about.HorizontalAlignment = HorizontalAlignment.Center;
             scroll.ScrollToVerticalOffset(y);
+        }
+        private void AddAppearance()
+        {
+            Heading("个性化", true);
+            var row = new UniformGrid { Rows = 1, Columns = themes.Length, Margin = new Thickness(-5, 0, -5, 12) }.AddTo(sections);
+            AutomationProperties.SetName(row, "主题");
+            void AddSkin(SkinKind skin, string name)
+            {
+                var tile = new StackPanel();
+                var preview = new Image { MaxHeight = 108, Stretch = Stretch.Uniform }.AddTo(tile);
+                previews[(int)skin] = preview;
+                var label = Ui.Text(name, "SectionTitle", null, 14).Gap(6).AddTo(tile);
+                label.HorizontalAlignment = HorizontalAlignment.Center;
+                var option = new RadioButton
+                {
+                    Content = tile, Style = Ui.Style("SkinOption"), Margin = new Thickness(5, 0, 5, 0),
+                    GroupName = "SkinChoice", Tag = skin
+                }.AddTo(row);
+                AutomationProperties.SetName(option, name);
+                themes[(int)skin] = option;
+                option.Checked += (s, e) => SaveChoice(() => host.SetSkin(skin));
+            }
+            AddSkin(SkinKind.Glass, "玻璃");
+            AddSkin(SkinKind.Gel, "果冻");
+            AddSkin(SkinKind.Gilt, "英式印金");
+            var display = Group(null);
+            var modes = new UniformGrid { Rows = 1, Columns = 2 };
+            RadioButton Mode(string label, bool dark)
+            {
+                var option = new RadioButton
+                {
+                    Style = Ui.Style("Segment"), Content = label, GroupName = "ModeChoice",
+                    MinWidth = 76, MinHeight = 32
+                }.AddTo(modes);
+                AutomationProperties.SetName(option, label + "模式");
+                option.Checked += (s, e) => SaveChoice(() => host.SetAppearance(dark));
+                return option;
+            }
+            light = Mode("浅色", false);
+            night = Mode("深色", true);
+            var modesBox = new Border { Style = Ui.Style("SegmentBox"), Child = modes };
+            var caption = Ui.Text("显示模式", "Hint", "Ink", 14.5);
+            caption.VerticalAlignment = VerticalAlignment.Center;
+            Ui.Pair(caption, modesBox).Gap(8, 8, 17, 12).Help("每套主题分别记住明暗选择。").AddTo(display);
+            Divider(display);
+            finishButton=Ui.Btn("壁纸设置",host.EditMapStyle,"PreferenceLink")
+                .Help("选择预设壁纸、自定义图片或纯色，也可调节玻璃效果。").AddTo(display);
+            finishButton.Padding=new Thickness(15,12,15,12);
+            var detail=new Grid();
+            detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(.88,GridUnitType.Star) });
+            detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
+            var words=new StackPanel { VerticalAlignment=VerticalAlignment.Center }.AddTo(detail);
+            Ui.Text("壁纸设置","Hint","Ink",15).AddTo(words).FontWeight=FontWeights.SemiBold;
+            finishStatus=Ui.Text("","Hint","Sub",13).Gap(6).AddTo(words);
+            finish=new FinishPreview { Height=110, Margin=new Thickness(10,0,14,0) }.AddTo(detail);
+            Grid.SetColumn(finish,1);
+            finishButton.Content=Ui.Pair(detail,Ui.Glyph(ToolSymbol.Next,15,"Dim"));
+            void FitPreview() => finish.Height=ActualHeight<410 ? 66 : ActualHeight<520 ? 90 : 116;
+            SizeChangedEventHandler adapt=(s,e)=>FitPreview();
+            detail.Loaded+=(s,e)=>{SizeChanged+=adapt;FitPreview();};
+            detail.Unloaded+=(s,e)=>SizeChanged-=adapt;
+            SyncAppearance();
+        }
+
+        internal void SyncFinish()
+        {
+            if(finish==null)return;
+            finish.Paint(host.MapStyle);
+            foreach(var option in themes)
+            {
+                var skin=(SkinKind)option.Tag;
+                bool dark=Appearance.Skin==skin?Desk.Dark:Appearance.PreferredDark(host.Db,skin);
+                previews[(int)skin].Source=SkinPreview.Draw(skin,dark,host.MapStyle);
+            }
+            finishStatus.Text=host.MapStyle.Description+(Appearance.Skin==SkinKind.Glass
+                ? "\n玻璃磨砂  "+host.MapStyle.FrostLevel+"%" : "");
+            AutomationProperties.SetName(finishButton,"壁纸设置，"+finishStatus.Text.Replace("\n","，"));
+        }
+
+        private void SaveChoice(Action apply)
+        {
+            if (syncing) return;
+            host.Try(apply);
+            SyncAppearance();
+        }
+
+        internal void SyncAppearance()
+        {
+            if (night == null || syncing) return;
+            syncing = true;
+            try
+            {
+                (Desk.Dark ? night : light).IsChecked = true;
+                themes[(int)Appearance.Skin].IsChecked = true;
+                SyncFinish();
+            }
+            finally { syncing = false; }
+        }
+
+        private void Heading(string title, bool first = false)
+        {
+            var heading = Ui.Text(title, "SectionTitle", "Ink", first ? 19 : 16);
+            heading.Gap(first ? 4 : 25, 9, 5).AddTo(sections);
+        }
+        private StackPanel Group(string title)
+        {
+            if (title != null) Heading(title);
+            var content = new StackPanel();
+            var panel = Ui.Card(content, 3).AddTo(sections);
+            panel.BorderThickness = new Thickness(0);
+            panel.SetResourceReference(Border.BackgroundProperty, "GroupSurface");
+            return content;
+        }
+        private static void Divider(StackPanel parent)
+        {
+            if (parent.Children.Count == 0) return;
+            var line = new Border { Height = 1, Margin = new Thickness(17, 0, 17, 0), IsHitTestVisible = false };
+            line.SetResourceReference(Border.BackgroundProperty, "Hairline");
+            line.AddTo(parent);
+        }
+        private static CheckBox Toggle(StackPanel parent, string caption, string hint)
+        {
+            Divider(parent);
+            var toggle = new CheckBox { Style = Ui.Style("PreferenceToggle"), Content = caption };
+            AutomationProperties.SetName(toggle, caption);
+            return toggle.Help(hint).AddTo(parent);
+        }
+        private static Button Link(StackPanel parent, string label, Action action, string value = null, string hint = null)
+        {
+            Divider(parent);
+            var button = Ui.Btn(label, action, "PreferenceLink").Help(hint);
+            var right = new StackPanel { Orientation = Orientation.Horizontal, VerticalAlignment = VerticalAlignment.Center };
+            if (!string.IsNullOrEmpty(value))
+            {
+                Ui.Text(value, "Hint", "Dim", 13.5).Gap(0, 0, 0, 9).AddTo(right);
+                AutomationProperties.SetName(button, label + "，" + value);
+            }
+            var arrow = new ToolGlyph { Symbol = ToolSymbol.Next, Width = 15, Height = 15, Opacity = .72 };
+            arrow.SetResourceReference(ToolGlyph.ForegroundProperty, "Dim");
+            arrow.AddTo(right);
+            button.Content = Ui.Pair(Ui.Text(label, "Hint", "Ink", 14.5).Gap(0, 0, 0, 14), right);
+            return button.AddTo(parent);
+        }
+        private static void SettleSwitches(DependencyObject scope)
+        {
+            for (int i = 0; i < VisualTreeHelper.GetChildrenCount(scope); i++)
+            {
+                var child = VisualTreeHelper.GetChild(scope, i);
+                if (child is SwitchTrack track) track.Settle();
+                else SettleSwitches(child);
+            }
+        }
+
+        private void DataLocation()
+        {
+            var content = new StackPanel();
+            Ui.Text(Info.Portable ? "便携版" : "当前用户", "SectionTitle").AddTo(content);
+            Ui.PathText(host.Db.DirectoryPath).Gap(8).AddTo(content);
+            if (!string.IsNullOrEmpty(host.Db.UpgradeSource))
+            {
+                Ui.Section("升级前的副本").AddTo(content);
+                Ui.PathText(host.Db.UpgradeSource).AddTo(content);
+                Ui.Explanation("副本已通过完整性检查。旧版只能使用升级前的独立副本。", "Body", "Green", 13).Gap(8).AddTo(content);
+            }
+            var open = Ui.Btn("打开数据文件夹", () => host.Try(() => Shell.ShowLocation(host.Db.DirectoryPath)), "Primary");
+            host.ShowPanel("数据位置", content, open, 522);
+        }
+        private void FileRules()
+        {
+            var body = new StackPanel();
+            Ui.Text("可处理的文件", "SectionTitle").AddTo(body);
+            Ui.Text("只处理本机固定 NTFS 卷上的普通文件和独立文件夹。遇到链接、硬链接、占位、附加数据流、特殊属性、过长路径或自定义权限时跳过。含此类文件的整个文件夹也会保留。").Gap().AddTo(body);
+            Ui.Section("移动与校验").AddTo(body);
+            Ui.Text("同盘移动保留文件身份。跨盘先复制并逐项校验内容及时间，整批目标通过后再把原件放进回收站。副本继承目标目录权限。重名、空间不足或内容变化时不会覆盖原件。").Gap(4).AddTo(body);
+            host.ShowPanel("文件处理规则", body, width: 522, key: "sheet:rules");
+        }
+        private void Shortcuts()
+        {
+            var body = new StackPanel();
+            var tabs = new UniformGrid { Columns = 3, Rows = 1 };
+            new Border { Style = Ui.Style("SegmentBox"), Child = tabs, Padding = new Thickness(2),
+                HorizontalAlignment = HorizontalAlignment.Stretch }.Gap(0, 11).AddTo(body);
+
+            var pages = new Grid().AddTo(body);
+            (StackPanel left, StackPanel right) Group(string name)
+            {
+                bool initial = tabs.Children.Count == 0;
+                var page = new UniformGrid { Columns = 2, Rows = 1, VerticalAlignment = VerticalAlignment.Top,
+                    Visibility = initial ? Visibility.Visible : Visibility.Hidden }.AddTo(pages);
+                var first = new StackPanel().Gap(0, 0, 3, 17).AddTo(page);
+                var last = new StackPanel().Gap(0, 0, 17, 3).AddTo(page);
+                var tab = new RadioButton
+                {
+                    Style = Ui.Style("Segment"), Content = name, IsChecked = initial, MinHeight = 31,
+                    Padding = new Thickness(10, 4, 10, 4)
+                }.AddTo(tabs);
+                AutomationProperties.SetName(tab, name + "快捷键");
+                tab.Checked += (sender, args) =>
+                {
+                    foreach (var section in pages.Children.OfType<UniformGrid>())
+                        section.Visibility = section == page ? Visibility.Visible : Visibility.Hidden;
+                    host.PaneScroll.ScrollToTop();
+                };
+                return (first, last);
+            }
+
+            void Row(Panel parent, string label, params string[] keys)
+            {
+                var caps = Ui.Row();
+                foreach (var key in keys)
+                {
+                    var text = Ui.Text(key, "Body", "Ink", 12.5);
+                    text.VerticalAlignment = VerticalAlignment.Center;
+                    text.HorizontalAlignment = HorizontalAlignment.Center;
+                    var cap = new Border { Child = text, MinWidth = 25, Height = 23, Padding = new Thickness(6, 0, 6, 0),
+                        VerticalAlignment = VerticalAlignment.Center, BorderThickness = new Thickness(1) };
+                    cap.SetResourceReference(Border.BackgroundProperty, "Pale");
+                    cap.SetResourceReference(Border.BorderBrushProperty, "Edge");
+                    cap.SetResourceReference(Border.CornerRadiusProperty, "TagRadius");
+                    cap.Gap(0, 0, 4).AddTo(caps);
+                }
+                string spoken = string.Join(" + ", keys);
+                var title = Ui.Text(label, "Body", "Ink", 13.5);
+                title.VerticalAlignment = VerticalAlignment.Center;
+                title.TextWrapping = TextWrapping.Wrap;
+                var row = Ui.Pair(title.Gap(0, 0, 0, 5), caps);
+                row.MinHeight = 31;
+                AutomationProperties.SetName(title, label + "，" + spoken);
+                AutomationProperties.SetAcceleratorKey(title, spoken);
+                row.AddTo(parent);
+            }
+
+            var main = Group("通用");
+            Row(main.left, "总览或返回根层", "Ctrl", "1");
+            Row(main.left, "文件", "Ctrl", "2");
+            Row(main.left, "统计", "Ctrl", "3");
+            Row(main.left, "应用", "Ctrl", "4");
+            Row(main.left, "记录", "Ctrl", "5");
+            Row(main.left, "设置", "Ctrl", "6");
+            Row(main.left, "合集", "Ctrl", "7");
+            Row(main.right, "搜索", "Ctrl", "F");
+            Row(main.right, "扫描或刷新", "F5");
+            Row(main.right, "扫描全部磁盘", "Ctrl", "Shift", "R");
+            Row(main.right, "返回", "Alt", "←");
+            Row(main.right, "关闭或取消", "Esc");
+            Row(main.right, "上下文菜单", "Shift", "F10");
+            Row(main.right, "离线说明", "F1");
+
+            var files = Group("文件");
+            Row(files.left, "输入路径", "Ctrl", "L");
+            Row(files.left, "上一级", "Alt", "↑");
+            Row(files.left, "后退", "Alt", "←");
+            Row(files.left, "前进", "Alt", "→");
+            Row(files.left, "打开", "Enter");
+            Row(files.left, "全选", "Ctrl", "A");
+            Row(files.left, "反选", "Ctrl", "I");
+            Row(files.left, "属性", "Alt", "Enter");
+            Row(files.right, "新建文件夹", "Ctrl", "Shift", "N");
+            Row(files.right, "重命名", "F2");
+            Row(files.right, "复制", "Ctrl", "C");
+            Row(files.right, "复制路径", "Ctrl", "Shift", "C");
+            Row(files.right, "粘贴副本", "Ctrl", "V");
+            Row(files.right, "移动", "Ctrl", "M");
+            Row(files.right, "预览回收", "Delete");
+            Row(files.right, "上下文菜单", "Shift", "F10");
+
+            var views = Group("视图");
+            void Caption(Panel panel, string text) => Ui.Text(text, "SectionTitle", "Ink", 14).Gap(5, 4).AddTo(panel);
+            Caption(views.left, "分类方块");
+            Row(views.left, "一屏总览", "Ctrl", "−");
+            Row(views.left, "滚动浏览", "Ctrl", "0");
+            Row(views.left, "向上滚动", "PgUp");
+            Row(views.left, "向下滚动", "PgDn");
+            Caption(views.right, "关联画板");
+            Row(views.right, "放大", "Ctrl", "+");
+            Row(views.right, "缩小", "Ctrl", "−");
+            Row(views.right, "适应窗口", "Ctrl", "0");
+            Row(views.right, "刷新画板", "F5");
+            Caption(views.left, "文件问答");
+            Row(views.left, "预览提问", "Ctrl", "Enter");
+            Caption(views.right, "空间变化");
+            Row(views.right, "首条记录", "Home");
+            Row(views.right, "末条记录", "End");
+            host.ShowPanel("快捷键", body, width: 584, key: "sheet:shortcuts");
         }
         private void Backup()
         {
@@ -142,10 +430,37 @@ namespace SpaceManager
                 host.Toast("本机备份已保存并通过完整性检查。");
             });
         }
-        private void Check(StackPanel parent, string caption, string key)
+        private void Check(StackPanel parent, string caption, string key, string hint = null, bool invert = false)
         {
-            var c = new CheckBox { IsChecked = host.Db.Flag(key,key is "watchIndex" or "detailReferences"), Content = caption }.Gap(8, 3).AddTo(parent);
-            c.Click += (s, e) => host.Db.Toggle(key, c.IsChecked == true);
+            var c = Toggle(parent, caption, hint);
+            AutomationProperties.SetAutomationId(c, key);
+            c.IsChecked = host.Db.Flag(key, key is "watchIndex" or "detailReferences") != invert;
+            bool saving=false;
+            void Persist(object sender, RoutedEventArgs e)
+            {
+                if(saving)return;
+                saving=true;
+                bool choice=c.IsChecked==true;
+                try
+                {
+                    host.Try(()=>
+                    {
+                        try
+                        {
+                            host.Db.Toggle(key, choice != invert);
+                            if (key == "disableMotion")
+                            {
+                                host.MotionPreferenceChanged();
+                                if (!choice) SettleSwitches(sections);
+                            }
+                        }
+                        catch { c.IsChecked=!choice; throw; }
+                    });
+                }
+                finally { saving=false; }
+            }
+            c.Checked += Persist;
+            c.Unchecked += Persist;
         }
     }
 }
