@@ -40,15 +40,17 @@ function Install-Fixture([string]$Source,[string]$Version){
     $stage=Join-Path $work $Version
     $null=New-Item -ItemType Directory -Path (Join-Path $stage 'dist')
     $null=New-Item -ItemType Directory -Path (Join-Path $stage 'SpaceManager\Assets')
-    Copy-Item -LiteralPath (Join-Path $Source 'dist\payload') -Destination (Join-Path $stage 'dist') -Recurse
+    $payload=if($Source -eq $src){'dist\volmica-payload'}else{'dist\payload'}
+    Copy-Item -LiteralPath (Join-Path $Source $payload) -Destination (Join-Path $stage 'dist') -Recurse
     Copy-Item -LiteralPath (Join-Path $Source 'SpaceManager\Assets\App.ico') -Destination (Join-Path $stage 'SpaceManager\Assets')
     $script=Get-Content -LiteralPath (Join-Path $Source 'Installer.nsi') -Raw -Encoding utf8
     $tag='Uninstall\YHMX.SpaceManager"'
     $script=$script.Replace($tag,('Uninstall\YHMX.SpaceManager.Test.'+$identity+'"'))
     $script=$script.Replace('InstallDir "$LOCALAPPDATA\Programs\YHMX.SpaceManager"',('InstallDir "'+$target+'"'))
     if($script.Contains($tag) -or !$script.Contains("YHMX.SpaceManager.Test.$identity") -or !$script.Contains(('InstallDir "'+$target+'"'))){throw '测试安装范围检查失败。'}
+    $script=$script.Replace('$SMPROGRAMS\Volmica.lnk',('$INSTDIR\QA-Volmica-'+$identity+'.lnk'))
     $script=$script.Replace('$SMPROGRAMS\Windows 空间管理器.lnk',('$INSTDIR\QA-'+$identity+'.lnk'))
-    if ($script.Contains('$SMPROGRAMS\Windows 空间管理器.lnk')) { throw '测试快捷方式未隔离' }
+    if ($script.Contains('$SMPROGRAMS\')) { throw '测试快捷方式未隔离' }
     Set-Content -LiteralPath (Join-Path $stage 'Installer.nsi') -Value $script -Encoding utf8
     Push-Location $stage
     try {
@@ -61,7 +63,7 @@ function Install-Fixture([string]$Source,[string]$Version){
     if($registration.InstallLocation -ne $target -or $registration.DisplayVersion -ne $Version){throw '安装登记不匹配'}
     if((Read-Registration) -ne $prior){throw '正式登记发生变化。'}
     "隔离安装 $Version 成功"
-    Confirm-Contents (Join-Path $Source 'dist\payload') $target
+    Confirm-Contents (Join-Path $Source $payload) $target
 }
 $oldVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $old 'dist\payload\SpaceManager.exe')).ProductVersion
 if($oldVersion -notmatch '^(0\.2\.1|0\.3\.0|0\.3\.1|0\.3\.2|0\.4\.0|0\.4\.1|0\.5\.0|0\.5\.1|0\.8\.5|1\.0\.0|1\.1\.0)(?:\.0)?(?:\+.*)?$'){throw '仅支持独立的旧版验证目录。'}
@@ -77,23 +79,23 @@ if($FreshOnly){
     Install-Fixture $src '1.2.0'
 }
 if((Get-Content -LiteralPath $extra -Raw).Trim() -ne $identity){throw '升级遗漏用户样本。'}
-$uninstaller=Join-Path $target '卸载空间管理器.exe'
+$uninstaller=Join-Path $target '卸载Volmica.exe'
 if((Resolve-Path -LiteralPath $target).Path -ne $target -or !(Test-Path -LiteralPath $uninstaller) -or
    (Get-ItemProperty -LiteralPath $testReg).InstallLocation -ne $target){throw '拒绝操作非测试目标'}
 $p=Start-Process -FilePath $uninstaller -ArgumentList '/S' -WindowStyle Hidden -PassThru -Wait
-if($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $testReg) -or (Test-Path -LiteralPath (Join-Path $target 'SpaceManager.exe'))){throw '隔离卸载失败'}
+if($p.ExitCode -ne 0 -or (Test-Path -LiteralPath $testReg) -or (Test-Path -LiteralPath (Join-Path $target 'Volmica.exe'))){throw '隔离卸载失败'}
 if((Read-Registration) -ne $prior -or (Get-Content -LiteralPath $extra -Raw).Trim() -ne $identity){throw '正式登记或独立样本不一致'}
 "隔离卸载通过，额外样本保留，原有安装登记未变"
 $portable=Join-Path $work 'Portable'
-$archive=Join-Path $src 'dist\SpaceManager-1.2.0-win10-x64-portable.zip'
+$archive=Join-Path $src 'dist\Volmica-1.2.0-win10-x64-portable.zip'
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$portable,[Text.Encoding]::UTF8)
 if(!(Test-Path -LiteralPath (Join-Path $portable 'portable.mode')) -or @(Get-ChildItem -LiteralPath $portable -File -Recurse).Count -ne 19){throw '便携版清单异常'}
-Confirm-Contents (Join-Path $src 'dist\payload') $portable
+Confirm-Contents (Join-Path $src 'dist\volmica-payload') $portable
 if($StartPortable) {
     if($baseVersion -ne '0.2.1'){throw '启动迁移检查需指定 v0.2.1 基线及其测试库。'}
-    if(Get-Process -Name 'SpaceManager' -ErrorAction SilentlyContinue){throw '有其他实例运行，跳过启动。'}
-    $exe=Join-Path $portable 'SpaceManager.exe'
+    if(Get-Process -Name 'Volmica','SpaceManager' -ErrorAction SilentlyContinue){throw '有其他实例运行，跳过启动。'}
+    $exe=Join-Path $portable 'Volmica.exe'
     $data=Join-Path $portable 'Data'
     $fixture=@(Get-ChildItem -Path (Join-Path $old 'dist\verification\qa-samples\*\数据库\space.db') -File -ErrorAction SilentlyContinue | Select-Object -First 1)
     if(!$fixture.Count){$fixture=@(Get-ChildItem -Path (Join-Path $old 'dist\qa-samples\*\数据库\space.db') -File -ErrorAction SilentlyContinue | Select-Object -First 1)}

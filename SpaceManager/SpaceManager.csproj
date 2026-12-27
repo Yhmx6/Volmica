@@ -1,15 +1,15 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
     <OutputType>WinExe</OutputType>
-    <AssemblyName>SpaceManager</AssemblyName>
-    <AssemblyTitle>Windows 空间管理器</AssemblyTitle>
+    <AssemblyName>Volmica</AssemblyName>
+    <AssemblyTitle>Volmica</AssemblyTitle>
     <DebugSymbols Condition="'$(Configuration)'=='Release'">false</DebugSymbols>
     <DebugType Condition="'$(Configuration)'=='Release'">none</DebugType>
     <PathMap>$(MSBuildProjectDirectory)=/_/SpaceManager</PathMap>
     <RootNamespace>SpaceManager</RootNamespace>
     <ApplicationManifest>app.manifest</ApplicationManifest>
     <ApplicationIcon Condition="Exists('Assets/App.ico')">Assets/App.ico</ApplicationIcon>
-    <Description>Windows 10 本地应用与空间管理</Description>
+    <Description>Volmica · Windows 磁盘空间管理</Description>
   </PropertyGroup>
   <ItemGroup>
     <!-- 旧的主动记录器只编入历史兼容性测试，产品只读 Windows 系统历史。 -->

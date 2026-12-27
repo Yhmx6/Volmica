@@ -8,18 +8,18 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
 $src=Split-Path -Parent $PSScriptRoot
 $dist=Join-Path $src 'dist'
-$payload=Join-Path $dist 'payload'
-$version=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $payload 'SpaceManager.exe')).ProductVersion
+$payload=Join-Path $dist 'volmica-payload'
+$version=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $payload 'Volmica.exe')).ProductVersion
 if ($version -notmatch '^\d+\.\d+\.\d+$'){throw '请先在源码根目录完成正式构建'}
 $stage=if($OutFolder){[IO.Path]::GetFullPath($OutFolder)}else{Join-Path $dist ('rebuild-'+[Guid]::NewGuid().ToString('N'))}
 if(Test-Path -LiteralPath $stage){throw '需要一个新的重建目录。'}
 New-Item -ItemType Directory -Path $stage|Out-Null
-$archive=Join-Path $stage ("Windows空间管理器-"+$version+"-源码.zip")
+$archive=Join-Path $stage ("Volmica-"+$version+"-源码.zip")
 & (Join-Path $src 'PackageSource.ps1') -Destination $archive
 $clean=Join-Path $stage 'from-source'
 $portable=Join-Path $stage 'portable'
 $installer=Join-Path $stage 'setup'
-$prefix=Join-Path $dist ("SpaceManager-"+$version+"-win10-x64-")
+$prefix=Join-Path $dist ("Volmica-"+$version+"-win10-x64-")
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$clean,[Text.Encoding]::UTF8)
 [IO.Compression.ZipFile]::ExtractToDirectory(($prefix+'portable.zip'),$portable,[Text.Encoding]::UTF8)
 & $SevenZip x -y -bd -sccUTF-8 ('-o'+$installer) ($prefix+'setup.exe') | Out-Null
@@ -29,7 +29,7 @@ if(Test-Path -LiteralPath (Join-Path $installer 'portable.mode')){throw '安装�
 $log=Join-Path $stage 'clean-build.log'
 & (Join-Path $clean 'Build.ps1') -DotNet $DotNet -PortableOnly 2>&1 | Tee-Object -FilePath $log | Where-Object {$_ -match '^PASS=|FAIL |个警告|个错误'}
 if($LASTEXITCODE){throw '交付源码重建没有完成。'}
-$rebuilt=Join-Path $clean 'dist\payload'
+$rebuilt=Join-Path $clean 'dist\volmica-payload'
 $items=Get-ChildItem -LiteralPath $payload -Recurse -File -Force
 if (@($items).Count -ne 18 -or @(Get-ChildItem -LiteralPath $rebuilt -File -Recurse -Force).Count -ne 18){throw '程序文件数量异常'}
 $checks=foreach($f in ($items|Sort-Object FullName)){
@@ -47,7 +47,7 @@ foreach($folder in @($portable,$installer,$payload,$rebuilt)){
 }
 $checks|Set-Content -LiteralPath (Join-Path $stage '程序文件SHA256.txt') -Encoding utf8
 "版本 $version，正式输出 / 便携包 / 安装包 / 源码重建的 18 个程序与许可文件 SHA-256 全部一致。"
-"主程序 "+(Get-FileHash -LiteralPath (Join-Path $payload 'SpaceManager.exe')).Hash
+"主程序 "+(Get-FileHash -LiteralPath (Join-Path $payload 'Volmica.exe')).Hash
 "源码包 "+(Get-FileHash -LiteralPath $archive).Hash
 "安装包 "+(Get-FileHash -LiteralPath ($prefix+'setup.exe')).Hash
 "便携包 "+(Get-FileHash -LiteralPath ($prefix+'portable.zip')).Hash

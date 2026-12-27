@@ -5,9 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <meta name="color-scheme" content="light">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src 'self' file:; media-src 'self' file: https://yhmx6.github.io; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
-<title>Windows 空间管理器 · 玻璃主题实拍</title>
-<meta name="description" content="84 秒中文演示。查看应用与游戏、合集、关联画板、跨盘移动、操作记录和壁纸设置。">
-<meta property="og:image" content="https://yhmx6.github.io/windows-space-manager/images/p18-apps-all.webp">
+<title>Volmica · Windows 磁盘空间管理</title>
+<meta name="description" content="Volmica（原 Windows 空间管理器）84 秒中文演示。查看应用与游戏、合集、关联画板、跨盘移动、操作记录和壁纸设置。">
+<meta property="og:image" content="https://yhmx6.github.io/Volmica/images/p18-apps-all.webp">
 <link rel="icon" href="images/mark.webp">
 <style>
 *{box-sizing:border-box}
@@ -74,8 +74,8 @@ dialog .row{margin-top:10px}dialog button{padding:7px 13px}
 </head>
 <body>
 <header><div class="wrap row">
-<div class="brand"><img src="images/mark.webp" alt="">Windows 空间管理器</div>
-<nav aria-label="项目与下载"><a href="https://github.com/Yhmx6/windows-space-manager">GitHub ↗</a><a href="性能对照.html" id="report">性能对照</a><a class="cta" href="https://github.com/Yhmx6/windows-space-manager/releases/download/v1.2.0-ui.preview.20/SpaceManager-1.2.0-ui.preview.20-win10-x64-portable.zip">下载预览 20</a></nav>
+<div class="brand"><img src="images/mark.webp" alt="">Volmica</div>
+<nav aria-label="项目与下载"><a href="https://github.com/Yhmx6/Volmica">GitHub ↗</a><a href="性能对照.html" id="report">性能对照</a><a class="cta" href="https://github.com/Yhmx6/Volmica/releases/download/v1.2.0-ui.preview.21/Volmica-1.2.0-ui.preview.21-win10-x64-portable.zip">下载 Volmica 预览 21</a></nav>
 </div></header>
 <main class="wrap">
 <div class="intro row"><div><h1>把多块硬盘放进一张空间地图</h1><p>28 个应用、17 款游戏，看看它们在三块磁盘上各占了多少空间。</p></div><span class="tag">预览 18 演示</span></div>
@@ -98,17 +98,17 @@ dialog .row{margin-top:10px}dialog button{padding:7px 13px}
 <a href="#wallpaper" data-at="72"><time>01:12</time>自定义壁纸</a>
 <a href="#short" id="shortCut">原版 34 秒</a>
 </nav></figcaption></figure>
-<p class="facts"><a href="https://yhmx6.github.io/windows-space-manager/motion.html">预览 20 · 查看 13 秒动效与切页对照</a>　以下说明对应预览 18。画面取自桌面程序的实际窗口。应用和游戏使用真实名称与图标，容量、路径和使用记录为演示数据。壁纸来自本机自选图片，不随程序提供。跨盘移动使用两份自建样本，实际写入另一卷并核对内容。回收环节用隔离目录模拟。网页不会扫描你的磁盘。</p>
+<p class="facts"><a href="https://yhmx6.github.io/Volmica/motion.html">预览 20 · 查看 13 秒动效与切页对照</a>　以下说明对应预览 18。画面取自桌面程序的实际窗口。应用和游戏使用真实名称与图标，容量、路径和使用记录为演示数据。壁纸来自本机自选图片，不随程序提供。跨盘移动使用两份自建样本，实际写入另一卷并核对内容。回收环节用隔离目录模拟。网页不会扫描你的磁盘。</p>
 </div>
 <aside id="rail" aria-label="选择演示或截图"></aside>
 </div>
-<footer class="row"><span>Windows 10 22H2 x64　·　.NET Framework 4.8　·　未签名预览版</span><nav aria-label="文档"><a href="https://github.com/Yhmx6/windows-space-manager/blob/main/Docs/使用指南.md">使用指南</a><a href="https://github.com/Yhmx6/windows-space-manager/blob/main/Docs/预览说明.md">演示说明</a><a href="https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0-ui.preview.20">版本与校验</a><a href="v1.2.0.html" id="history">正式版图册</a></nav></footer>
+<footer class="row"><span>Windows 10 22H2 x64　·　.NET Framework 4.8　·　未签名预览版</span><nav aria-label="文档"><a href="https://github.com/Yhmx6/Volmica/blob/main/Docs/使用指南.md">使用指南</a><a href="https://github.com/Yhmx6/Volmica/blob/main/Docs/预览说明.md">演示说明</a><a href="https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.21">版本与校验</a><a href="v1.2.0.html" id="history">正式版图册</a></nav></footer>
 </main>
 <dialog id="zoom" aria-label="放大截图"><img id="full" alt=""><div class="row"><button id="prev">← 上一张</button><button id="close">关闭</button><button id="next">下一张 →</button></div></dialog>
 <script>
 const $=id=>document.getElementById(id);
 const movie=$('movie'),photo=$('photo'),still=$('still'),full=$('full'),zoom=$('zoom');
-const pages='https://yhmx6.github.io/windows-space-manager/';
+const pages='https://yhmx6.github.io/Volmica/';
 const localSource=location.protocol==='file:'&&/\/Docs\/index\.html$/i.test(location.pathname);
 if(localSource){movie.src=pages+'glass-features.mp4';$('report').href=pages+'性能对照.html';$('history').href=pages+'v1.2.0.html'}
 const shots=[

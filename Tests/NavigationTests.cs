@@ -15,7 +15,7 @@ namespace SpaceManager.Tests
             Directory.CreateDirectory(Captures);
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/SpaceManager;component/Theme.xaml",UriKind.Relative)});
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml",UriKind.Relative)});
             app.DispatcherUnhandledException+=(s,e)=>{Console.Error.WriteLine("UI failure "+e.Exception);e.Handled=true;Failed++;};
             return app;
         }

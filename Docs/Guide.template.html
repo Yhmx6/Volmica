@@ -1,7 +1,7 @@
 <!doctype html>
 <html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="default-src 'none';img-src data:;style-src 'unsafe-inline';script-src 'unsafe-inline'">
-<title>Windows 空间管理器 · 玻璃预览使用说明</title>
+<title>Volmica · 使用说明</title>
 <style>
 :root{color-scheme:light dark;--bg:#f2f5fa;--panel:#fff;--ink:#13243d;--sub:#4b5f77;--rule:#dce4ef;--accent:#265abe;--light:#e9effc;--green:#147761;--glass:#eef8f5}
 @media(prefers-color-scheme:dark){:root{--bg:#11151c;--panel:#1c2330;--ink:#eff4ff;--sub:#b3bfd3;--rule:#323e51;--accent:#9dbfff;--light:#223453;--green:#76d8c6;--glass:#153834}}
@@ -9,17 +9,17 @@
 main{display:grid;grid-template-columns:205px minmax(0,1fr);gap:24px}nav{align-self:start;position:sticky;top:24px;max-height:calc(100vh - 48px);overflow:auto;padding:6px 0}nav a{display:flex;align-items:center;text-decoration:none;padding:9px 11px;color:var(--sub);font-size:14px;border-radius:9px;gap:12px}nav a b{font:600 11px Consolas,monospace;letter-spacing:.07em;color:var(--accent)}nav a:hover,nav a.active{background:var(--light);color:var(--accent)}article{min-width:0}section{scroll-margin-top:16px;background:var(--panel);border-radius:18px;border:1px solid var(--rule);padding:32px 36px;margin-bottom:20px}h1,h2,h3{margin:0 0 16px;line-height:1.42;letter-spacing:-.025em}h1{font-size:32px}h2{font-size:25px}h3{font-size:17px;margin:21px 0 8px}p{margin:8px 0 14px}ol,ul{padding-left:1.35em;margin:10px 0}li{padding-left:.2em;margin:8px 0}li::marker{color:var(--accent);font-weight:700}.intro{color:var(--sub);font-size:17px}.label{font-size:12px;letter-spacing:.14em;color:var(--accent);font-weight:700;margin-bottom:12px}.note{padding:13px 17px;background:var(--glass);color:var(--green);border-radius:10px;margin:18px 0 5px;font-size:14px}.two{display:grid;grid-template-columns:1fr 1fr;gap:16px}figure{margin:20px 0 7px;min-width:0}figure button{border:none;background:transparent;display:block;width:100%;padding:0;cursor:zoom-in}img{width:100%;height:auto;display:block;border:1px solid var(--rule);border-radius:11px}figcaption{margin-top:7px;color:var(--sub);font-size:13px;line-height:1.65}code,kbd{font-family:Consolas,"Microsoft YaHei UI",monospace;overflow-wrap:anywhere;padding:2px 5px;background:var(--light);border-radius:4px;font-size:14px}table{width:100%;border-collapse:collapse;font-size:14px}td,th{padding:11px 8px;border-bottom:1px solid var(--rule);text-align:left;vertical-align:top;overflow-wrap:anywhere}th{color:var(--sub)}td:first-child{width:28%;font-weight:600}footer{padding-top:12px;padding-bottom:36px;color:var(--sub);font-size:13px;text-align:right}dialog{position:fixed;padding:8px;background:var(--panel);max-width:96vw;max-height:96vh;border:1px solid var(--rule);border-radius:13px;color:var(--ink)}dialog::backdrop{background:#021126c9}dialog img{max-height:82vh;object-fit:contain;border:0;max-width:92vw;width:auto;margin:auto}dialog button{display:block;background:var(--light);color:var(--accent);border:0;border-radius:8px;margin:8px 0 0 auto;padding:4px 18px}
 @media(max-width:880px){header,main,footer{padding-left:18px;padding-right:18px}header{padding-top:22px;padding-bottom:16px}main{display:block}nav{display:grid;grid-template-columns:repeat(3,1fr);max-height:none;position:static;margin-bottom:13px}nav a{font-size:13px;padding:6px;gap:5px}section{padding:25px}h1{font-size:27px}}@media(max-width:570px){body{font-size:15px}header,main,footer{padding-left:11px;padding-right:11px}section{padding:19px 15px}header{flex-wrap:wrap;gap:10px}header small{font-size:12px}.two{grid-template-columns:1fr;gap:0}nav{grid-template-columns:1fr 1fr}h1{font-size:24px}h2{font-size:21px}.intro{font-size:15px}td,th{padding:8px 5px}}@media print{nav,dialog{display:none}main{display:block}body{background:white}figure{break-inside:avoid}section{border:0;padding:14px}}
 </style></head>
-<body id="top"><header><span class="logo"><i></i><i></i><i></i></span><strong>Windows 空间管理器</strong><small>玻璃预览　·　Windows x64<br>离线使用说明</small></header>
+<body id="top"><header><span class="logo"><i></i><i></i><i></i></span><strong>Volmica</strong><small>Windows x64<br>离线使用说明</small></header>
 <main><nav aria-label="使用说明目录">
 <a href="#start"><b>01</b>第一次打开</a><a href="#map"><b>02</b>读懂空间方块</a><a href="#detail"><b>03</b>查看具体占用</a><a href="#preview"><b>04</b>图标与预览</a><a href="#sets"><b>05</b>跨盘合集</a><a href="#links"><b>06</b>关联画板</a><a href="#stats"><b>07</b>使用统计</a><a href="#files"><b>08</b>复制与搬家</a><a href="#local"><b>09</b>数据与恢复</a><a href="#keys"><b>10</b>键盘操作</a>
 </nav><article>
 <section id="start"><div class="label">01　/　开始使用</div><h1>先看空间，再找文件</h1>
-<p class="note"><b>玻璃本地预览</b>　点左上角胶囊最右端的“…”打开个性化或设置。悬停在“总览”上展开文件和应用。点“←”返回上一步，点“总览”回到当前盘根层。<kbd>Ctrl + F</kbd> 搜索，<kbd>Ctrl + 6</kbd> 进入常规设置。下方配图沿用早期版本，操作以当前说明为准。</p>
+<p class="note"><b>Volmica</b>　点左上角胶囊最右端的“…”打开个性化或设置。悬停在“总览”上展开文件和应用。点“←”返回上一步，点“总览”回到当前盘根层。<kbd>Ctrl + F</kbd> 搜索，<kbd>Ctrl + 6</kbd> 进入常规设置。部分配图沿用早期版本，操作以当前说明为准。</p>
 <p class="intro">总览用方块展示磁盘占用。想把不同盘里的作品放在一起，可以先创建合集，所有文件仍保留在原来的位置。需要改变实际位置时，再单独选择复制或移动。</p>
-<ol><li>安装版为当前账户安装。便携版请完整解压到可写的本地文件夹，保留 <code>portable.mode</code>，双击 <code>SpaceManager.exe</code>。</li>
-<li>选择一块本机 NTFS 磁盘或全部在线 NTFS 磁盘，点“开始扫描”。也可以先点“稍后再说”。</li>
+<ol><li>安装版为当前账户安装。便携版请完整解压到可写的本地文件夹，保留 <code>portable.mode</code>，双击 <code>Volmica.exe</code>。</li>
+<li>选择一块本机 NTFS 磁盘或全部在线 NTFS 磁盘，点“开始扫描”。也可以先点“稍后”。</li>
 <li>扫描期间可以查看已完成的盘，也可以取消。下次打开时，先显示上次的结果。按 <kbd>F5</kbd> 核对当前范围。没有连续日志时，后台只抽查一部分已知目录，仍可能有待核对的变化。</li></ol>
-<figure><button><img alt="首次选择磁盘" src="{{first-launch}}"></button><figcaption>点击说明中的图片可放大。示例使用真实应用名称和图标，容量、位置、使用时长及操作均为模拟数据。</figcaption></figure>
+<figure><button><img alt="首次选择磁盘" src="{{volmica-welcome}}"></button><figcaption>点击说明中的图片可放大。示例使用真实应用名称和图标，容量、位置、使用时长及操作均为模拟数据。</figcaption></figure>
 <p>完整扫描和大目录刷新会分批读取文件属性，最多同时核对 2 项。希望减少 CPU 占用时，可在“设置” → “空间分析”开启“逐项读取文件属性”。两种方式都核对实际占用，硬链接只计一次。</p>
 <p class="note">面向 Windows 10 22H2 x64（19045）及兼容环境，需 .NET Framework 4.8。程序没有数字签名。同一账户一次只运行一个版本。请从系统托盘退出旧版并备份原数据目录，避免再次打开时切回旧窗口。</p></section>
 
@@ -126,7 +126,7 @@ main{display:grid;grid-template-columns:205px minmax(0,1fr);gap:24px}nav{align-s
 <tr><td>Page Up / Down</td><td>在方块和目录明细中上下滚动，Home 和 End 可到开头和末尾。</td></tr><tr><td>Alt + ←</td><td>返回上一级或上个中心</td></tr>
 <tr><td>Esc</td><td>关闭当前弹窗或画板</td></tr><tr><td>Ctrl + 0 / + / −</td><td>分类地图用 Ctrl + − 切到一屏，用 Ctrl + 0 或 Ctrl + + 恢复滚动。在关联画板中分别适应窗口、放大、缩小。</td></tr>
 <tr><td>F1</td><td>打开这份离线说明</td></tr></tbody></table></section>
-</article></main><footer>Windows 空间管理器　·　v1.2.0　　<a href="#top">回到顶部 ↑</a></footer>
+</article></main><footer>Volmica　·　Windows x64　　<a href="#top">回到顶部 ↑</a></footer>
 <dialog id="zoom"><img id="large" alt="放大后的界面"><button>关闭　Esc</button></dialog>
 <script>
 const modal=document.querySelector('dialog'),large=document.querySelector('#large');

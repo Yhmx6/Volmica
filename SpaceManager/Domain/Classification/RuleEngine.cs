@@ -30,7 +30,7 @@ namespace SpaceManager
             if(known==null && Kind.Is(parent.Name,"qa-samples") && name.StartsWith(runPrefix,StringComparison.Ordinal) &&
                Guid.TryParseExact(name.Substring(runPrefix.Length),"N",out _))
             {
-                f.Boundary=Identify(f,Kind.Project,"空间管理器 · 测试数据","internal:qa-fixtures","测试样本","专用测试目录与运行编号，内部的模拟游戏、应用不列为真实安装");
+                f.Boundary=Identify(f,Kind.Project,Info.Title+" · 测试数据","internal:qa-fixtures","测试样本","专用测试目录与运行编号，内部的模拟游戏、应用不列为真实安装");
                 return;
             }
             if(DetectPlatform(f,parent,children,known))return;
@@ -154,7 +154,7 @@ namespace SpaceManager
             if(current==null)
             {
                 if(dir.ManagerStore && IsManagerFile(file.Name))
-                    return Identify(dir,Kind.App,"Windows 空间管理器",ManagerId,"其他数据目录",
+                    return Identify(dir,Kind.App,Info.Title,ManagerId,"其他数据目录",
                         "已核实安装数据位置或便携程序、模式文件和配套数据库。只计索引和记录，不读取数据库内容。");
                 if(Exchange.Contains(ext)||Editing.Contains(ext)||Design.Contains(ext)||Solutions.Contains(ext))
                     return Identify(dir,Kind.Pending,Leaf(dir.Path),"candidate:"+dir.Key,"疑似项目","发现工程文件，配套资源不足。");

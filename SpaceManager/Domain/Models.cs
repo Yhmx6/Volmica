@@ -12,10 +12,11 @@ namespace SpaceManager
 {
     internal static class Info
     {
-        public const string Title = "Windows 空间管理器";
-        public const string Name = "SpaceManager";
+        public const string Title = "Volmica";
+        public const string LegacyTitle = "Windows 空间管理器";
         public static string Version => typeof(Info).Assembly.GetName().Version.ToString(3);
         public static bool Portable => File.Exists(Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "portable.mode"));
+        // 延续旧版安装路径，使更名前的资料库仍能在原处打开。
         public static string DefaultData => Portable ? Path.Combine(AppDomain.CurrentDomain.BaseDirectory, "Data") :
             Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "YHMX", "SpaceManager");
         public static readonly StringComparer CI = StringComparer.OrdinalIgnoreCase;

@@ -14,7 +14,7 @@ namespace SpaceManager
         {
             if(resolve()?.Valid!=true)return;
             if(menu.Items.Count>0)menu.Items.Add(new Separator());
-            var entry=new MenuItem{Header="移入隐私空间",ToolTip="仅在空间管理器内隐藏。原文件不动，可在设置中移出。"};
+            var entry=new MenuItem{Header="移入隐私空间",ToolTip="仅在 Volmica 内隐藏。原文件不动，可在设置中移出。"};
             entry.Click+=(s,e)=>Try(()=>{
                 var item=resolve();
                 if(item?.Valid!=true){Toast("此项目已变化，请重新选择。",true);return;}

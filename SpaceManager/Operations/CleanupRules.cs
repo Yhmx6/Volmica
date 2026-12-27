@@ -17,7 +17,7 @@ namespace SpaceManager
         internal readonly string Id,Name,Version,Format,Scope,Verified,Kept,Effect,Reference,Cost,Invalid;
         internal readonly CleanupLevel Level;
         internal const string CheckedOn="2026-12-24";
-        internal const string ReviewedBy="空间管理器 · 内置规则";
+        internal const string ReviewedBy=Info.Title+" · 内置规则";
         private CleanupRule(string id,string name,string version,string format,string scope,string proof,
             string kept,string effect,string source,string cost,string invalid,CleanupLevel level=CleanupLevel.Verified)
         {

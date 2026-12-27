@@ -136,7 +136,7 @@ namespace SpaceManager.Tests
             var snap=Scanner.Measure(Discovery.Discover(new Snapshot(),new Dictionary<string,Preference>(),default),false,default);
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/SpaceManager;component/Theme.xaml", UriKind.Relative) });
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml", UriKind.Relative) });
             var win=QAWindow(new Store(Dir("本机布局")));
             try
             {
@@ -215,7 +215,7 @@ namespace SpaceManager.Tests
             Directory.CreateDirectory(Captures);
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/SpaceManager;component/Theme.xaml", UriKind.Relative)});
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml", UriKind.Relative)});
             app.DispatcherUnhandledException+=(s,e)=>{ Console.Error.WriteLine("UI failure "+e.Exception);e.Handled=true;Failed++; };
             Case("M18 • 旧版夜间设置与三套主题的独立明暗记忆",ThemePreferences);
             var data=ReferenceData();

@@ -4,7 +4,7 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
 $root=(Resolve-Path -LiteralPath $PSScriptRoot).Path
 $version=([xml](Get-Content -LiteralPath (Join-Path $root 'Directory.Build.props') -Encoding utf8 -Raw)).Project.PropertyGroup.Version
-if (!$Destination) {$Destination=Join-Path $root ("dist\Windows空间管理器-"+$version+"-源码.zip")}
+if (!$Destination) {$Destination=Join-Path $root ("dist\Volmica-"+$version+"-源码.zip")}
 if(Test-Path -LiteralPath $Destination){throw "目标已存在，请换一个新路径。"}
 $folder=Split-Path -Parent ([IO.Path]::GetFullPath($Destination))
 if(!(Test-Path -LiteralPath $folder)){New-Item -ItemType Directory -Path $folder|Out-Null}

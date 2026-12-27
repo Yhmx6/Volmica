@@ -17,6 +17,23 @@ namespace SpaceManager.Tests
             Console.OutputEncoding = new UTF8Encoding(false);
             if (args.Length == 1 && args[0] == "map-data-only")
             {
+                Case("BR01 • Volmica 程序标识与旧版资料目录",()=>{
+                    var assembly=typeof(MainWindow).Assembly;
+                    var info=FileVersionInfo.GetVersionInfo(assembly.Location);
+                    Eq(Info.Title,"Volmica");Eq(assembly.GetName().Name,Info.Title);
+                    Eq(info.ProductName,Info.Title);Eq(info.FileDescription,Info.Title);
+                    Eq(Info.DefaultData,Info.Portable?Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Data"):
+                        Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"YHMX","SpaceManager"));
+                });
+                Case("BR02 • 新旧名称均按原身份匹配，不冒认同名应用",()=>{
+                    Eq(LocalClassifier.ManagerId,"product:Windows空间管理器-本机数据");
+                    foreach(string title in new[]{"Volmica","Windows 空间管理器"})
+                    {
+                        Require(ToolMarks.IsManager(LocalClassifier.ManagerId,title));
+                        Require(!ToolMarks.IsManager("local-app:"+title,title));
+                    }
+                    Require(!ToolMarks.IsManager(LocalClassifier.ManagerId,"Volmica Helper"));
+                });
                 NtfsBatchChecks();
                 ExpandedLayoutChecks();
                 OneScreenChecks();

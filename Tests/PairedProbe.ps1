@@ -21,22 +21,23 @@ $sdk=Split-Path -Parent (Resolve-Path -LiteralPath $DotNet).Path
 $compiler=Join-Path $sdk 'sdk\8.0.428\Roslyn\bincore\csc.dll'
 $nuget=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{Join-Path $env:USERPROFILE '.nuget\packages'}
 $refs=Join-Path $nuget 'microsoft.netframework.referenceassemblies.net48\1.0.3\build\.NETFramework\v4.8'
-$archive=Join-Path $src 'dist\SpaceManager-1.2.0-win10-x64-portable.zip'
+$archive=Join-Path $src 'dist\Volmica-1.2.0-win10-x64-portable.zip'
 $current=Join-Path $lab 'current'
 $previous=Join-Path $lab 'previous'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$current,[Text.Encoding]::UTF8)
 if((Test-Path -LiteralPath "$current\Data") -or !(Test-Path -LiteralPath "$current\portable.mode")){throw '便携包状态不符'}
-if((Get-FileHash -LiteralPath "$current\SpaceManager.exe").Hash -ne (Get-FileHash -LiteralPath "$src\dist\payload\SpaceManager.exe").Hash){throw '主程序不符'}
+if((Get-FileHash -LiteralPath "$current\Volmica.exe").Hash -ne (Get-FileHash -LiteralPath "$src\dist\volmica-payload\Volmica.exe").Hash){throw '主程序不符'}
 if([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Baseline 'SpaceManager.exe')).ProductVersion -ne '1.1.0'){throw '旧版必须为 v1.1.0 构建目录'}
 $null=New-Item -ItemType Directory -Path $previous
 foreach($file in Get-ChildItem -LiteralPath $current -File){
     if($file.Extension -notin '.exe','.config','.dll'){continue}
-    Copy-Item -LiteralPath (Join-Path $Baseline $file.Name) -Destination $previous
+    Copy-Item -LiteralPath (Join-Path $Baseline ($file.Name -replace '^Volmica\.exe','SpaceManager.exe')) -Destination $previous
 }
 function New-WindowCheck([string]$place){
     $exe=Join-Path $place 'SpaceManager.Evaluation.exe'
-    Copy-Item -LiteralPath (Join-Path $place 'SpaceManager.exe.config') -Destination ($exe+'.config')
-    $compilerArgs=@('-nologo','-noconfig','-nostdlib','-target:exe','-platform:x64','-langversion:12','-codepage:65001',"-out:$exe","-r:$place\SpaceManager.exe","-win32manifest:$src\SpaceManager\app.manifest")
+    $binary=if($place -eq $current){'Volmica.exe'}else{'SpaceManager.exe'}
+    Copy-Item -LiteralPath (Join-Path $place ($binary+'.config')) -Destination ($exe+'.config')
+    $compilerArgs=@('-nologo','-noconfig','-nostdlib','-target:exe','-platform:x64','-langversion:12','-codepage:65001',"-out:$exe","-r:$place\$binary","-win32manifest:$src\SpaceManager\app.manifest")
     foreach($ref in @('mscorlib','System','System.Core','System.Web.Extensions','System.Data','System.Xaml','System.Windows.Forms','WindowsBase','PresentationFramework','PresentationCore')){
         $compilerArgs+=("-r:"+(Join-Path $refs ($ref+'.dll')))
     }

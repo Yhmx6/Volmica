@@ -107,7 +107,7 @@ namespace SpaceManager.Evaluation
         {
             var app = new Application { ShutdownMode = ShutdownMode.OnExplicitShutdown };
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/SpaceManager;component/Theme.xaml", UriKind.Relative) });
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml", UriKind.Relative) });
             string folder = System.IO.Path.Combine(Environment.CurrentDirectory, "compare-" + Guid.NewGuid().ToString("N"));
             var db = new Store(folder);
             var win = new MainWindow(db, true)

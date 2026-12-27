@@ -170,7 +170,7 @@ namespace SpaceManager.Tests
             PresentationTraceSources.DataBindingSource.Listeners.Add(trace);
             var app = new Application();
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/SpaceManager;component/Theme.xaml", UriKind.Relative) });
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary { Source = new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml", UriKind.Relative) });
             app.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             app.DispatcherUnhandledException += (s, e) => { Console.Error.WriteLine("UI failure " + e.Exception); e.Handled = true; Failed++; };
             string path = Dir("UI 数据");

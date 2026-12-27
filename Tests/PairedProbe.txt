@@ -50,7 +50,7 @@ internal static class PairedProbe
                     Ntfs.Same(Info.DefaultData,Path.Combine(home,"current","Data")),"拒绝接触个人数据库");
                 var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
                 SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-                app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/SpaceManager;component/Theme.xaml",UriKind.Relative)});
+                app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml",UriKind.Relative)});
                 var timer=Stopwatch.StartNew();
                 var db=new Store(Info.DefaultData);
                 Check(db.Jobs().Count==0 && !File.Exists(Path.Combine(Info.DefaultData,"index.db")),"预期独立空库");

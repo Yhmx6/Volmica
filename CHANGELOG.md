@@ -1,3 +1,11 @@
+# Volmica · 1.2.0-ui.preview.21
+
+2026-12-27 · Windows x64 便携预发布
+
+- Windows 空间管理器更名为 **Volmica**。主程序、首次启动、设置、托盘、使用报告和离线说明采用新名称。
+- 保留原资料库位置、应用归属标识和单实例机制。识别新版与旧版便携程序的配套数据。请完整解压到新目录并保留旧版数据。
+- [下载预览 21](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.21) · [使用指南](Docs/使用指南.md)
+
 # 1.2.0-ui.preview.20 · 方块配色与流畅动效
 
 2026-12-27 · Windows x64 便携预发布，包含本机预览 19 的配色改进
@@ -5,7 +13,7 @@
 - 复用工作区控件和列表，保留筛选、选中项、滚动位置及焦点。取消过期的页面请求，文件页重新核对目录身份。
 - 导航、页面、切盘与侧栏过渡可以打断，精修按钮按压、搜索、明暗模式和壁纸切换。支持关闭动效与系统减少动画设置。
 - 玻璃方块的不透明度与色彩浓度可分别调节，两项拉满后按分类或应用图标使用实色。移除深色顶部黑色渐变。
-- [下载预览 20](https://github.com/Yhmx6/windows-space-manager/releases/tag/v1.2.0-ui.preview.20) · [切页性能、实测范围与动效样例](https://yhmx6.github.io/windows-space-manager/motion.html)
+- [下载预览 20](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0-ui.preview.20) · [切页性能、实测范围与动效样例](https://yhmx6.github.io/Volmica/motion.html)
 
 # 1.2.0-ui.preview.18 · 玻璃主题与性能预览
 
@@ -14,7 +22,7 @@
 - 玻璃主题支持本机自选背景、磨砂、透明度和高光。分类可切换滚动浏览和一屏总览，提供分盘比较、容量环与应用内隐藏。
 - 优化 NTFS 目录属性读取、新索引建立、硬链接计量、增量刷新、搜索、快照和应用列表。保留逐项读取选项。
 - 与预览 17 在同机对照。五种测试目录用时降低 22.6% 至 30.1%，大目录新增时累计 CPU 时间增加 8.3%。百万条合成记录建索引用时约 19.63 秒，未计入真实整卷遍历。
-- [观看演示](https://yhmx6.github.io/windows-space-manager/) · [性能与验证范围](Docs/扫描性能与回归验证.md) · [使用指南](Docs/使用指南.md)
+- [观看演示](https://yhmx6.github.io/Volmica/) · [性能与验证范围](Docs/扫描性能与回归验证.md) · [使用指南](Docs/使用指南.md)
 
 # 1.2.0 版本更新记录
 

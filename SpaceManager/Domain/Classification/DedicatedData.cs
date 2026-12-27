@@ -8,11 +8,12 @@ namespace SpaceManager
 {
     internal sealed partial class LocalClassifier
     {
+        // 归属键已写入索引，品牌变化时只更新显示名。
         internal const string ManagerId="product:Windows空间管理器-本机数据";
         internal const string OpenAIFamily="OpenAI.Codex_2p2nqsd0c76g0";
         private Installed desktopOpenAI,standaloneCli;
         private static readonly HashSet<string> AddedSignals=new HashSet<string>(Info.CI){
-            "portable.mode","SpaceManager.exe","index.db","space.db",
+            "portable.mode","Volmica.exe","SpaceManager.exe","index.db","space.db",
             "XXMI_Launcher.exe","XXMI Launcher Config.json","d3dx.ini","d3d11.dll"
         };
         private void IndexOpenAI()
@@ -46,7 +47,7 @@ namespace SpaceManager
             {
                 if(!Has("space.db",false) || !Has("index.db",false))return false;
                 if(code!="manager-store" && !(EvidenceBelow(parent.Id,"portable.mode") &&
-                    EvidenceBelow(parent.Id,"SpaceManager.exe")))return false;
+                    (EvidenceBelow(parent.Id,"Volmica.exe") || EvidenceBelow(parent.Id,"SpaceManager.exe"))))return false;
                 f.ManagerStore=f.Protect=true;
                 return true; // 不吞掉同一文件夹里的其他个人文件。
             }

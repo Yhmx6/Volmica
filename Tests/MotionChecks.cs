@@ -23,7 +23,7 @@ namespace SpaceManager.Tests
             if(frames)Directory.CreateDirectory(Captures);
             var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
-            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/SpaceManager;component/Theme.xaml",UriKind.Relative)});
+            app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml",UriKind.Relative)});
             var snapshot=ReferenceData();
             AttachPreviewIcons(snapshot);
             var db=new Store(Dir("动效验收"));

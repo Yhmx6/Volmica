@@ -61,7 +61,7 @@ namespace SpaceManager
             bool all=choice?.Tag as string=="*";
             bool hasOptions=WelcomeDisk.Items.Count>0;
             WelcomeDisk.Visibility=WelcomeSave.Visibility=Ui.Show(hasOptions);
-            WelcomeTitle.Text=hasOptions?"选择扫描磁盘":"暂无在线 NTFS 磁盘";
+            WelcomeTitle.Text=Info.Title+(hasOptions?" · 选择扫描磁盘":" · 暂无在线 NTFS 磁盘");
             WelcomeTitle.Margin=new Thickness(0,12,0,hasOptions?18:2);
             WelcomeSkip.Content=hasOptions?"稍后":"进入总览";
             WelcomeSkip.Style=Ui.Style(hasOptions?"Flat":"Primary");

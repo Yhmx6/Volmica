@@ -9,11 +9,11 @@ namespace SpaceManager
     internal static class ToolMarks
     {
         internal static bool IsManager(string owner,string title) =>
-            owner==LocalClassifier.ManagerId && title=="Windows 空间管理器";
+            owner==LocalClassifier.ManagerId && (title==Info.Title || title==Info.LegacyTitle);
 
         internal static BitmapSource ManagerLogo()
         {
-            var resource=Application.GetResourceStream(new Uri("pack://application:,,,/SpaceManager;component/Assets/Mark.png"));
+            var resource=Application.GetResourceStream(new Uri("pack://application:,,,/Volmica;component/Assets/Mark.png"));
             if(resource==null)return null;
             using var source=resource.Stream;
             var bitmap=BitmapFrame.Create(source,BitmapCreateOptions.None,BitmapCacheOption.OnLoad);

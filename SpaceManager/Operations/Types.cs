@@ -318,7 +318,7 @@ namespace SpaceManager
             })
             {
                 IsBackground = true,
-                Name = "SpaceManager file operations"
+                Name = "Volmica file operations"
             };
             t.SetApartmentState(ApartmentState.STA);
             t.Start();

@@ -74,11 +74,11 @@ namespace SpaceManager.Tests
                 Eq(Select().Files.Count,3);Eq(Select(false).Files.Count,0);
             });
             Case("I03 • 没有本机资源时不代绘品牌，程序自身的原图可跨线程使用",()=>{
-                foreach(var name in new[]{"pnpm","Hugging Face","Puppeteer","Windows 空间管理器"})
+                foreach(var name in new[]{"pnpm","Hugging Face","Puppeteer",Info.Title,Info.LegacyTitle})
                 {
-                    var part=new StoragePart{Kind=Kind.App,Owner=name=="Windows 空间管理器"?LocalClassifier.ManagerId:"local-app:"+name,Title=name};
+                    var part=new StoragePart{Kind=Kind.App,Owner=name is Info.Title or Info.LegacyTitle?LocalClassifier.ManagerId:"local-app:"+name,Title=name};
                     var image=Draw(part);
-                    if(name=="Windows 空间管理器")
+                    if(name is Info.Title or Info.LegacyTitle)
                         Require(image!=null && image.IsFrozen && image.Width>0 && ToolMarks.Fingerprint(image)!="",name);
                     else Require(image==null,name+" 不应使用代绘标志");
                     part.Owner="other:"+name;Require(Draw(part)==null);

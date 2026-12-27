@@ -104,7 +104,7 @@
         "resolved": "2.5.4",
         "contentHash": "9XUKPLWVmtss3VvAm4/dn/3mmQQkZAl7og4onB8qD0LwozjC9mpYgNwhY9l4I9mWpJYYdMn/ZKD+k7i3jmeWPA=="
       },
-      "spacemanager": {
+      "volmica": {
         "type": "Project",
         "dependencies": {
           "Microsoft.Data.Sqlite.Core": "[10.0.16, )",

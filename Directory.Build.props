@@ -15,7 +15,7 @@
     <FileVersion>1.2.0.0</FileVersion>
     <AssemblyVersion>1.2.0.0</AssemblyVersion>
     <Company>YHMX</Company>
-    <Product>Windows 空间管理器</Product>
+    <Product>Volmica</Product>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
     <NuGetAuditMode>all</NuGetAuditMode>

@@ -3,18 +3,18 @@ $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
 $src=Split-Path -Parent $PSScriptRoot
 if($Runs -lt 1 -or $Runs -gt 15){throw '启动轮数无效'}
-if(Get-Process -Name SpaceManager -ErrorAction SilentlyContinue){throw '已有空间管理器在运行，不向现有实例发送激活信号。'}
+if(Get-Process -Name Volmica,SpaceManager -ErrorAction SilentlyContinue){throw '已有 Volmica 或旧版程序在运行，不向现有实例发送激活信号。'}
 $folder=Join-Path $src ('dist\launch-'+[Guid]::NewGuid().ToString('N'))
 if(Test-Path -LiteralPath $folder){throw '测试目录必须全新'}
-$archive=Join-Path $src 'dist\SpaceManager-1.2.0-win10-x64-portable.zip'
+$archive=Join-Path $src 'dist\Volmica-1.2.0-win10-x64-portable.zip'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$folder,[Text.Encoding]::UTF8)
-$exe=Join-Path $folder 'SpaceManager.exe'
+$exe=Join-Path $folder 'Volmica.exe'
 if(!(Test-Path -LiteralPath (Join-Path $folder 'portable.mode')) -or
-   (Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath (Join-Path $src 'dist\payload\SpaceManager.exe')).Hash){throw '便携模式或主程序不符'}
+   (Get-FileHash -LiteralPath $exe).Hash -ne (Get-FileHash -LiteralPath (Join-Path $src 'dist\volmica-payload\Volmica.exe')).Hash){throw '便携模式或主程序不符'}
 $data=Join-Path $folder 'Data'
 if(Test-Path -LiteralPath $data){throw '便携包预置了数据'}
 foreach($n in (1..$Runs)){
-    if(Get-Process -Name SpaceManager -ErrorAction SilentlyContinue){throw '检测到其他实例，停止测试。'}
+    if(Get-Process -Name Volmica,SpaceManager -ErrorAction SilentlyContinue){throw '检测到其他实例，停止测试。'}
     $time=[Diagnostics.Stopwatch]::StartNew()
     $p=Start-Process -FilePath $exe -WorkingDirectory $folder -ArgumentList '--minimized' -WindowStyle Hidden -PassThru
     try{

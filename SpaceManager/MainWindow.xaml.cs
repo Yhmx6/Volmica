@@ -804,7 +804,7 @@ namespace SpaceManager
                 tray = new Forms.NotifyIcon { Icon = trayIcon, Text = Info.Title };
                 tray.DoubleClick += (s, e) => Dispatcher.Invoke(Reveal);
                 var menu = new Forms.ContextMenuStrip();
-                menu.Items.Add("打开空间管理器", null, (s, e) => Dispatcher.Invoke(Reveal));
+                menu.Items.Add("打开 "+Info.Title, null, (s, e) => Dispatcher.Invoke(Reveal));
                 menu.Items.Add(new Forms.ToolStripSeparator());
                 menu.Items.Add("退出程序", null, (s, e) => Dispatcher.Invoke(ForceExit));
                 tray.ContextMenuStrip = menu;

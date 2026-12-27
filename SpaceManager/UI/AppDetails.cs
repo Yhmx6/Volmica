@@ -368,7 +368,7 @@ namespace SpaceManager
             }
             DisplayHistory();
             var showUsage = new CheckBox { Content = "显示使用记录", Style = Ui.Style("PreferenceToggle"), IsChecked = !pref.Excluded }
-                .Help("仅影响空间管理器的显示，不修改 Windows 历史。");
+                .Help("仅影响 Volmica 的显示，不修改 Windows 历史。");
             System.Windows.Automation.AutomationProperties.SetName(showUsage, "显示使用记录");
             bool savingUsage = false;
             void SaveUsage(object sender, RoutedEventArgs args)

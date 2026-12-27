@@ -48,7 +48,7 @@ namespace SpaceManager
         [DllImport("user32")] private static extern bool DestroyIcon(IntPtr icon);
         static Icons()
         {
-            var thread = new Thread(Loop) { IsBackground = true, Name = "SpaceManager 本机图标" };
+            var thread = new Thread(Loop) { IsBackground = true, Name = "Volmica 本机图标" };
             thread.SetApartmentState(ApartmentState.STA);
             thread.Start();
         }

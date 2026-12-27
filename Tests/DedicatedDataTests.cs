@@ -38,6 +38,7 @@ namespace SpaceManager.Tests
             string project=B(@"开发目录\Mods","项目.dds");
             string installed=B(@"User\AppData\Local\YHMX\SpaceManager","index.db");
             B(@"User\AppData\Local\YHMX\SpaceManager","space.db");
+            string branded=B(@"新版\Data","index.db");B(@"新版\Data","space.db");B("新版","Volmica.exe");B("新版","portable.mode");
             string portable=B(@"旧版\Data","index.db");B(@"旧版\Data","space.db");B("旧版","SpaceManager.exe");
             string flag=B("旧版","portable.mode");
             string mixed=B(@"旧版\Data","说明.pdf");
@@ -75,6 +76,7 @@ namespace SpaceManager.Tests
                 Eq(Now().Measured,measured);
             });
             Case("D03 • 管理器自身数据按配套证据保护，旁边的文档与同名库不计入，归档独立",()=>{
+                Eq(Item(branded).Owner,LocalClassifier.ManagerId);Eq(Item(branded).Title,Info.Title);
                 Eq(Item(installed).Owner,LocalClassifier.ManagerId);Eq(Item(portable).Owner,LocalClassifier.ManagerId);
                 Eq(Item(fake).Category,Kind.Pending);Eq(Item(mixed).Category,Kind.Docs);
                 Eq(Item(doc).Category,Kind.Docs);Eq(Item(archive).Category,Kind.Archive);

@@ -9,7 +9,7 @@ $old=(Resolve-Path -LiteralPath $Older).Path
 $new=(Resolve-Path -LiteralPath $Current).Path
 $version=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $old 'SpaceManager.exe')).ProductVersion
 if($version -notin @('0.5.1','0.8.5','1.0.0','1.1.0')){throw '需要已核实的 0.5.1、0.8.5、1.0.0 或 1.1.0 独立程序目录'}
-$newVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $new 'SpaceManager.exe')).ProductVersion
+$newVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $new 'Volmica.exe')).ProductVersion
 if($newVersion -ne '1.2.0'){throw '需要 1.2.0 目标构建'}
 $token=[Guid]::NewGuid().ToString('N')
 $root=Join-Path (Split-Path -Parent $PSScriptRoot) ('dist\upgrade-'+$token)
@@ -26,13 +26,14 @@ function New-Probe([string]$Payload,[string]$Name){
  $null=New-Item -Path $place -ItemType Directory
  $code=Join-Path $place 'UpgradeProbe.cs'
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UpgradeProbe.txt') -Destination $code
- $copy=@('SpaceManager.exe','SpaceManager.exe.config','Microsoft.Data.Sqlite.dll','SQLitePCLRaw.core.dll','SQLitePCLRaw.provider.e_sqlite3.dll','e_sqlite3.dll','System.Buffers.dll','System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll','VirtualizingWrapPanel.dll')
+ $binary=if($Name -eq 'new'){'Volmica.exe'}else{'SpaceManager.exe'}
+ $copy=@($binary,($binary+'.config'),'Microsoft.Data.Sqlite.dll','SQLitePCLRaw.core.dll','SQLitePCLRaw.provider.e_sqlite3.dll','e_sqlite3.dll','System.Buffers.dll','System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll','VirtualizingWrapPanel.dll')
  foreach($file in $copy){
     Copy-Item -LiteralPath (Join-Path $Payload $file) -Destination $place
  }
  $exe=Join-Path $place 'SpaceManager.Evaluation.exe'
- Copy-Item -LiteralPath (Join-Path $place 'SpaceManager.exe.config') -Destination ($exe+'.config')
- $argv=@('-nologo','-noconfig','-nostdlib','-target:exe','-platform:x64','-langversion:12','-codepage:65001',"-out:$exe","-r:$place\SpaceManager.exe")
+ Copy-Item -LiteralPath (Join-Path $place ($binary+'.config')) -Destination ($exe+'.config')
+ $argv=@('-nologo','-noconfig','-nostdlib','-target:exe','-platform:x64','-langversion:12','-codepage:65001',"-out:$exe","-r:$place\$binary")
  if($version -ne '0.5.1'){$argv+='-define:SHELVES'}
  if($version -eq '1.1.0'){$argv+='-define:OLDDENSITY'}
  if($Name -eq 'new'){$argv+='-define:DENSITY'}

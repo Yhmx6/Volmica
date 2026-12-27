@@ -36,7 +36,7 @@ namespace SpaceManager.Tests
             File.Copy(typeof(MainWindow).Assembly.Location,exe);
             string client=Path.GetDirectoryName(exe);
             string logo=Path.Combine(client,"Mark.ico");
-            File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"SpaceManager.exe"),Path.Combine(client,"辅助程序.exe"));
+            File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Volmica.exe"),Path.Combine(client,"辅助程序.exe"));
             File.Copy(g.Apps[2].IconPath,logo);
             var v=Ntfs.VolumeAt(package);
             var steam=Fixture("Steam",client,v);

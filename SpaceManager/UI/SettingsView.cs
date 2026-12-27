@@ -416,8 +416,8 @@ namespace SpaceManager
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
                 Title = "保存数据库副本",
-                Filter = "空间管理器本机备份 (*.db)|*.db",
-                FileName = "空间管理器备份-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".db",
+                Filter = Info.Title+" 本机备份 (*.db)|*.db",
+                FileName = Info.Title+"-备份-" + DateTime.Now.ToString("yyyyMMdd-HHmmss", System.Globalization.CultureInfo.InvariantCulture) + ".db",
                 DefaultExt = ".db",
                 AddExtension = true,
                 OverwritePrompt = false

@@ -32,7 +32,7 @@ namespace SpaceManager
             t.Append(@"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'>
 <meta http-equiv='Content-Security-Policy' content=""default-src 'none'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'"">
 <meta name='viewport' content='width=device-width,initial-scale=1'>
-<title>本机使用报告</title><style>
+<title>Volmica · 本机使用报告</title><style>
 *{box-sizing:border-box}body{margin:0 auto;max-width:1040px;background:#f5f7f7;color:#18363b;font:15px/1.8 'Segoe UI','Microsoft YaHei',sans-serif;padding:36px 4%}
 small,p,footer{color:#526c70}h1{margin:.1em 0}h2{font-size:21px;margin:28px 0 8px}
 header{border-top:3px solid #157c6b;padding-top:16px}.row{display:grid;grid-template-columns:repeat(3,1fr);gap:12px}
@@ -41,7 +41,7 @@ header{border-top:3px solid #157c6b;padding-top:16px}.row{display:grid;grid-temp
 td,th{text-align:right;padding:10px 14px;border-bottom:1px solid #dce7e5;white-space:nowrap}td:first-child,th:first-child{text-align:left;white-space:normal;overflow-wrap:anywhere}
 th{background:#e4eeeb;font-size:13px}.partial{color:#98581d}footer{border-top:1px solid #cbdad7;padding-top:12px;margin-top:25px;font-size:13px}
 @media(max-width:600px){.row{grid-template-columns:1fr}}@media print{body{background:white;padding:0;font-size:10pt}h2,tr{break-inside:avoid}th,td{padding:6px}.wrap{overflow:visible}}
-</style></head><body><header><small>Windows 空间管理器　/　本地汇总</small><h1>本机使用报告</h1>");
+</style></head><body><header><small>Volmica　/　本地汇总</small><h1>本机使用报告</h1>");
             t.Append("<p>").Append(Info.Day(r.Start)).Append(" 至 ").Append(Info.Day(r.End));
             if (r.End == DateTime.Today)
                 t.Append("，截至导出时");
