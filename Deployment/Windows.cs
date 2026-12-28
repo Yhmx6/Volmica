@@ -58,8 +58,10 @@ namespace Volmica.Deployment
 
         private static string PathOf(int slot)
         {
-            string folder=Environment.GetFolderPath(Environment.SpecialFolder.Programs);
-            Check(folder.Length>3 && folder[1]==':' && (slot==1 || slot==2),"入口位置不可用");
+            Check(slot==1 || slot==2 || slot==Entries.Desktop,"未知入口");
+            var location=slot==Entries.Desktop?Environment.SpecialFolder.DesktopDirectory:Environment.SpecialFolder.Programs;
+            string folder=Environment.GetFolderPath(location);
+            Check(folder.Length>3 && folder[1]==':' && folder[2]=='\\' && Directory.Exists(folder),"入口位置不可用");
             Parents(folder);
             return Path.Combine(folder,slot==1?"Windows 空间管理器.lnk":"Volmica.lnk");
         }
@@ -80,7 +82,7 @@ namespace Volmica.Deployment
             string temp=Path.Combine(Path.GetDirectoryName(file),".Volmica-"+Guid.NewGuid().ToString("N")+".tmp");
             Write(temp,data);
             try{File.Move(temp,file);}
-            finally{Drop(temp,Digest(data));}
+            catch{Drop(temp,Digest(data));throw;}
         }
 
         [ComImport,Guid("00021401-0000-0000-C000-000000000046")]
@@ -157,8 +159,17 @@ namespace Volmica.Deployment
         {
             try
             {
-                if(args.Length!=3 || args[0]!="install" && args[0]!="remove" ||
+                if(args.Length!=4 || args[0]!="install" && args[0]!="remove" ||
                    args[2]!="silent" && args[2]!="normal" || !Environment.Is64BitProcess)return 4;
+                DesktopChoice desktop;
+                switch(args[3])
+                {
+                    case "auto":desktop=DesktopChoice.Auto;break;
+                    case "on":desktop=DesktopChoice.On;break;
+                    case "off":desktop=DesktopChoice.Off;break;
+                    default:return 4;
+                }
+                if(args[0]=="remove" && desktop!=DesktopChoice.Auto)return 4;
                 using var mutex=new Mutex(false,@"Local\YHMX.Volmica.Installation");
                 try{if(!mutex.WaitOne(0))return 5;}catch(AbandonedMutexException){}
                 try
@@ -166,11 +177,17 @@ namespace Volmica.Deployment
                     string source=args[0]=="install"?Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"content"):null;
                     var package=new Package(Resource("version").Trim(),ReadMap(Resource("payload")),ReadMap(Resource("legacy")));
                     var action=new Transaction(args[1],package,new WindowsEntries());
-                    return action.Run(source,args[2]=="silent");
+                    int code=action.Run(source,args[2]=="silent",desktop);
+                    if(code==0 || code==6 && action.Result!=Feedback.Normal)return (int)action.Result;
+                    return code;
                 }
                 finally{mutex.ReleaseMutex();}
             }
-            catch{return 4;}
+            catch(Exception ex)
+            {
+                var feedback=Transaction.Explain(ex);
+                return feedback==Feedback.Normal?4:(int)feedback;
+            }
         }
     }
 }

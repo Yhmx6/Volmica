@@ -57,7 +57,11 @@ namespace SpaceManager
         }
 
         internal static void PublishBackup(string file,SafeFileHandle parent,FileStream source,
-            CancellationToken token,Action<long,long> report)
+            CancellationToken token,Action<long,long> report)=>PublishNewFile(file,parent,source,token,report,CheckNewBackup);
+
+        // 备份与手动诊断导出共用同目录独占暂存、回读和不覆盖改名。各自检查目标冲突。
+        internal static void PublishNewFile(string file,SafeFileHandle parent,Stream source,
+            CancellationToken token,Action<long,long> report,Action<string> checkTarget)
         {
             string directory=Path.GetDirectoryName(file);
             var parentKey=Fact(parent,directory).TagKey;
@@ -65,7 +69,7 @@ namespace SpaceManager
             {
                 if(!SafeParents(directory,out _) || !Same(FinalName(parent),directory) ||
                    TryTag(directory)!=parentKey)throw new IOException("备份目录发生变化，已停止。");
-                CheckNewBackup(file);
+                checkTarget(file);
             }
             CheckFolder();
             token.ThrowIfCancellationRequested();

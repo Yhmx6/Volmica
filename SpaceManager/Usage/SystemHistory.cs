@@ -149,6 +149,7 @@ namespace SpaceManager
                 }
                 r.Complete(DateTime.Now);
             }catch(Exception ex) when(Discovery.Recoverable(ex)||ex is SecurityException || ex is EntryPointNotFoundException || ex is DllNotFoundException){
+                SupportSummary.Record(ex,LogArea.Usage);
                 r.Fail(ex);
             }
             return r;

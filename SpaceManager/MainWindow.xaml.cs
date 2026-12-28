@@ -225,7 +225,11 @@ namespace SpaceManager
                 else if (Current==PageId.Home && views.TryGetValue(Current, out var x))
                     ((HomeView)x).RefreshDriveNumbers();
             }
-            catch (Exception ex) { if (notify) Alert("无法更新磁盘", ex); }
+            catch (Exception ex)
+            {
+                if(notify)Alert("无法更新磁盘",ex);
+                else SupportSummary.Record(ex,LogArea.Refresh);
+            }
             finally { refreshing = false; }
         }
         internal Preference GetPref(string id) => Prefs.TryGetValue(id, out var p) ? p.Copy() : new Preference { Id = id };
@@ -255,7 +259,11 @@ namespace SpaceManager
             if(shuttingDown || History==null)return;
             var read=History.Acquire(force);
             if(History.Loading && initialized && Current==PageId.Apps)Home.UpdateHistoryStatus();
-            if(!await read || shuttingDown)return;
+            var trace=History.Loading?SupportSummary.Begin(LogArea.Usage):default;
+            bool updated;
+            try{updated=await read;trace.End();}
+            catch(Exception ex){trace.End(LogResult.Failed,ex);throw;}
+            if(!updated || shuttingDown)return;
             History.Bind(Data,Prefs);
             PublishHistory();
         }
@@ -438,13 +446,14 @@ namespace SpaceManager
             notice.Stop();
             ToastBox.Visibility = Visibility.Collapsed;
         }
-        internal void Alert(string title, Exception ex)
+        internal void Alert(string title, Exception ex)=>ShowAlert(title,ex,false);
+        private void ShowAlert(string title,Exception ex,bool recorded)
         {
             if (shuttingDown)
                 return;
             if (IsTest)
                 throw new InvalidOperationException(title, ex);
-            SupportSummary.Record(ex);
+            if(!recorded)SupportSummary.Record(ex);
             string detail = title + "。" + (title=="当前操作未完成"?SupportSummary.Latest:Info.ShortError(ex));
             if(title=="当前操作未完成" && detail==dismissedAlert &&
                 System.Diagnostics.Stopwatch.GetTimestamp()-dismissedTick < 4L*System.Diagnostics.Stopwatch.Frequency)return;
@@ -506,7 +515,8 @@ namespace SpaceManager
                 TaskbarItemInfo.ProgressState = Bar.IsIndeterminate ? System.Windows.Shell.TaskbarItemProgressState.Indeterminate : System.Windows.Shell.TaskbarItemProgressState.Normal;
             }
         }
-        internal async Task<T> Run<T>(string title, Func<CancellationToken, IProgress<ProgressInfo>, T> execute, bool sta = false, int delayMs = 0) where T : class
+        internal async Task<T> Run<T>(string title, Func<CancellationToken, IProgress<ProgressInfo>, T> execute,
+            bool sta = false, int delayMs = 0, RefreshRequest refresh=null) where T : class
         {
             if (!Idle() || shuttingDown || closeAfter)
                 return null;
@@ -539,16 +549,28 @@ namespace SpaceManager
                 last = info;
                 if (shown) ReportProgress(info);
             });
+            var trace=SupportSummary.Begin(SupportSummary.Classify(title));
             try
             {
                 await WaitForSilent();
                 ct.Token.ThrowIfCancellationRequested();
-                if (sta)
-                    return await StaThread.Run(() => execute(ct.Token, progress));
-                return await Task.Run(() => execute(ct.Token, progress));
+                var value=sta?await StaThread.Run(() => execute(ct.Token, progress)):
+                    await Task.Run(() => execute(ct.Token, progress));
+                trace.End(SupportSummary.Outcome(refresh,value));
+                return value;
             }
-            catch (OperationCanceledException) { Toast("已取消，未提交未完成的结果。"); return null; }
-            catch (Exception ex) { Alert(title + "未完成", ex); return null; }
+            catch (OperationCanceledException)
+            {
+                trace.End(LogResult.Cancelled);
+                Toast("已取消，未提交未完成的结果。");
+                return null;
+            }
+            catch (Exception ex)
+            {
+                trace.End(LogResult.Failed,ex);
+                ShowAlert(title+"未完成",ex,true);
+                return null;
+            }
             finally
             {
                 if (shown)

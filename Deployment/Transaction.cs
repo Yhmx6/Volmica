@@ -13,6 +13,7 @@ namespace Volmica.Deployment
         private readonly string root,prefix;
         private readonly Entries entries;
         private readonly Action<string> signal;
+        internal Feedback Result {get;private set;}
         internal Transaction(string folder,Package build,IEntries system,Action<string> checkpoint=null)
         {
             root=Target(folder);
@@ -51,7 +52,7 @@ namespace Volmica.Deployment
             Parents(area);
             foreach(string group in new[]{"new","old"})
             {
-                var files=group=="new"?p.After:p.Before;
+                var files=p.Changes(group=="new");
                 string dir=Path.Combine(area,group);
                 Parents(dir);
                 foreach(var pair in files)
@@ -78,7 +79,7 @@ namespace Volmica.Deployment
         private void Undo(Plan p)
         {
             string old=Path.Combine(Area(p),"old"),staged=Path.Combine(Area(p),"new");
-            foreach(string name in Order(p.After,false))
+            foreach(string name in Order(p.Changes(true),false))
             {
                 string from=Path.Combine(root,name),to=Path.Combine(staged,name);
                 if(Exists(to) || !Exists(from))continue;
@@ -86,7 +87,7 @@ namespace Volmica.Deployment
                 Move(from,to,p.After[name]);
                 signal("undo-new");
             }
-            foreach(string name in Order(p.Before,true))
+            foreach(string name in Order(p.Changes(false),true))
             {
                 string from=Path.Combine(old,name);
                 if(Exists(from))Move(from,Path.Combine(root,name),p.Before[name]);
@@ -105,7 +106,7 @@ namespace Volmica.Deployment
             string phase=phases[0],file=Journal(phase);
             Check(new FileInfo(file).Length<=2097152,"恢复记录过大");
             var p=Plan.Decode(File.ReadAllBytes(file),root);
-            Check(p.Build==Package.Combined(package.Manifest),"需要与中断前相同的安装包");
+            Check(p.Build==package.BuildId,"需要与中断前相同的安装包");
             Check(Digest(p.Encode())==Hash(file),"恢复记录已更改");
             if(phase=="active"){Undo(p);phase="restored";}
             if(phase=="done")
@@ -116,11 +117,26 @@ namespace Volmica.Deployment
             Clean(p,phase);
             return phase=="done"?(p.After.Count==0?"remove":"install"):null;
         }
-        internal void Attempt(string source,bool silent)
+        internal void Attempt(string source,bool silent,DesktopChoice desktop=DesktopChoice.Auto)
         {
             string command=source==null?"remove":"install";
-            if(Recover()==command)return;
-            var (p,marker)=package.Prepare(root,entries,source,silent);
+            Result=Feedback.Normal;
+            if(Recover()==command){Result=Feedback.Resumed;return;}
+            var (p,marker)=package.Prepare(root,entries,source,silent,desktop);
+            var incoming=p.Changes(true);
+            var outgoing=p.Changes(false);
+            if(incoming.Count==0 && outgoing.Count==0 && p.Links.Count==0 && Same(p.Prior,p.Next))
+            {
+                Verify(root,p.After,p.Before);
+                entries.Verify(p);
+                Result=entries.Result;
+                return;
+            }
+            if(source!=null)
+            {
+                long needed=incoming.Keys.Sum(n=>n==Marker?marker.Length:new FileInfo(Path.Combine(source,n)).Length);
+                CheckSpace(new DriveInfo(Path.GetPathRoot(root)).AvailableFreeSpace,needed);
+            }
             string area=Area(p),old=Path.Combine(area,"old"),stage=Path.Combine(area,"new");
             Check(!Exists(area),"暂存位置已存在");
             Directory.CreateDirectory(Path.GetDirectoryName(root));
@@ -134,7 +150,7 @@ namespace Volmica.Deployment
             Directory.CreateDirectory(Path.Combine(old,"ThirdParty"));
             Parents(stage);
             Parents(old);
-            foreach(var pair in p.After)
+            foreach(var pair in incoming)
             {
                 string file=Path.Combine(stage,pair.Key);
                 if(pair.Key==Marker)Write(file,marker);
@@ -154,18 +170,18 @@ namespace Volmica.Deployment
                 Check(Hash(file)==pair.Value,"暂存内容与清单不符");
                 signal("staged");
             }
-            Verify(stage,p.After,new Dictionary<string,string>());
+            Verify(stage,incoming,new Dictionary<string,string>());
             Check(Same(entries.Read(),p.Prior),"切换前登记发生变化");
             Verify(root,p.Before,p.After);
             Phase("prepare","active");
             if(source!=null)Directory.CreateDirectory(Path.Combine(root,"ThirdParty"));
-            // 先撤下可执行文件，备齐旧文件后才投放新版，主程序最后就位。
-            foreach(string name in Order(p.Before,false))
+            // 需要替换程序时先撤下可执行文件，备齐旧文件后才投放新版，主程序最后就位。
+            foreach(string name in Order(outgoing,false))
             {
                 Move(Path.Combine(root,name),Path.Combine(old,name),p.Before[name]);
                 signal("retired-"+name);
             }
-            foreach(string name in Order(p.After,true))
+            foreach(string name in Order(incoming,true))
             {
                 Move(Path.Combine(stage,name),Path.Combine(root,name),p.After[name]);
                 signal("published-"+name);
@@ -176,18 +192,55 @@ namespace Volmica.Deployment
             entries.Verify(p);
             Phase("active","done");
             Clean(p,"done");
+            Result=entries.Result;
         }
-        internal int Run(string source,bool silent)
+        internal static void CheckSpace(long available,long needed)=>
+            Require(available>=needed,Feedback.Space,"暂存空间不足");
+
+        internal static Feedback Explain(Exception error)
         {
-            try{Attempt(source,silent);return 0;}
-            catch
+            if(error is Blocked blocked)return blocked.Reason;
+            if(error is UnauthorizedAccessException || error is System.Security.SecurityException)return Feedback.Access;
+            if(error is PathTooLongException || error is ArgumentException || error is NotSupportedException)return Feedback.Folder;
+            if(error is InvalidDataException || error is KeyNotFoundException)return Feedback.Changed;
+            int code=error is System.ComponentModel.Win32Exception native?native.NativeErrorCode:error.HResult&65535;
+            switch(code)
+            {
+                case 5:return Feedback.Access;
+                case 32:case 33:return Feedback.InUse;
+                case 39:case 112:return Feedback.Space;
+                default:return Feedback.Normal;
+            }
+        }
+
+        internal int Run(string source,bool silent,DesktopChoice desktop=DesktopChoice.Auto)
+        {
+            Feedback skipped=Feedback.Normal;
+            while(true)
             {
                 try
                 {
-                    string completed=Recover();
-                    return completed==(source==null?"remove":"install")?0:6;
+                    Attempt(source,silent,desktop);
+                    if(skipped!=Feedback.Normal && Result==Feedback.Normal)Result=skipped;
+                    return 0;
                 }
-                catch{return 8;} // 未知状态，原安装程序仍是恢复入口。
+                catch(Exception ex)
+                {
+                    try
+                    {
+                        if(Recover()==(source==null?"remove":"install")){Result=Feedback.Resumed;return 0;}
+                    }
+                    catch{return 8;} // 恢复未完成，不能开始另一轮。
+                    // 仅在可选的新图标没有写入且已完全回退时，允许不创建图标再试一次。
+                    if(ex is SkipDesktop optional && source!=null && skipped==Feedback.Normal)
+                    {
+                        skipped=optional.Reason;
+                        desktop=DesktopChoice.Keep;
+                        continue;
+                    }
+                    Result=Explain(ex);
+                    return 6;
+                }
             }
         }
     }

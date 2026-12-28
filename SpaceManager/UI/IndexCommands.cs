@@ -306,6 +306,7 @@ namespace SpaceManager
                     }
                     catch (Exception ex)
                     {
+                        SupportSummary.Record(ex,request.Manual?(request.Full?LogArea.Scan:LogArea.Refresh):LogArea.BackgroundIndex);
                         feed.Requeue(folders);
                         feed.Lost();
                         string why = Info.ShortError(ex);

@@ -1,6 +1,8 @@
 using System;
 using System.Linq;
 using System.Reflection;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Automation;
@@ -114,7 +116,7 @@ namespace SpaceManager
             Link(data, "另存本机备份", Backup, hint: "包含应用、标签、合集、关联、纠正与操作记录。不含文件索引和模型密钥。");
 
             var help = Group("帮助与关于");
-            Link(help, "诊断摘要", Diagnostics, "仅本机", "只显示版本、最近一次记录的错误类别和处理步骤，不自动发送。");
+            Link(help, "诊断日志", Diagnostics, "预览与导出", "查看本次运行的任务、耗时和错误码。仅在确认后保存到本机。");
             Link(help, "快捷键", Shortcuts);
             Link(help, "文件处理规则", FileRules);
             Link(help, "离线使用说明", () => host.Try(Shell.OpenGuide), "F1");
@@ -281,13 +283,92 @@ namespace SpaceManager
             }
         }
 
+        internal Func<string> DiagnosticDestinationForTest {get;set;}
         private void Diagnostics()
         {
             var panel=new StackPanel();
-            Ui.Text(SupportSummary.Latest,"Body").Gap(4).AddTo(panel);
-            Ui.Explanation("摘要仅在本次运行中保留。不含私人路径、问答、密钥或资料库。需要反馈时，请只提供这段摘要和必要的复现步骤。","Body","Dim",13).Gap(14).AddTo(panel);
-            host.ShowPanel("诊断摘要",panel,width:480,key:"sheet:diagnostics");
+            var summary=Ui.Explanation("","Body","Ink",14).Gap(4).AddTo(panel);
+            Ui.Explanation("仅保留本次运行最近 200 条事件。日志包含版本、任务、时间和错误码，不含文件名、路径、问答、密钥或资料库。不会自动上传。",
+                "Body","Dim",13).Gap(12).AddTo(panel);
+            Ui.Section("导出预览").AddTo(panel);
+            var detail=Ui.Explanation("","Body","Sub",12.5).AddTo(panel);
+            AutomationProperties.SetAutomationId(detail,"diagnosticPreview");
+
+            var footer=new StackPanel();
+            var feedback=Ui.Explanation("","Hint","Sub",12.5).Gap(0,0,0,8).AddTo(footer);
+            AutomationProperties.SetLiveSetting(feedback,AutomationLiveSetting.Polite);
+            var refresh=Ui.Btn("刷新",null);
+            var clear=Ui.Btn("清空记录",null);
+            var export=Ui.Btn("导出日志…",null,"Primary");
+            AutomationProperties.SetAutomationId(export,"exportDiagnostics");
+            Ui.Pair(Ui.Row(refresh,clear),export).AddTo(footer);
+            SupportSummary.Report report=null;
+            bool confirming=false;
+            CancellationTokenSource writing=null;
+            panel.Unloaded+=(s,e)=>writing?.Cancel();
+            void ResetClear()
+            {
+                confirming=false;
+                clear.Content="清空记录";
+                AutomationProperties.SetName(clear,"清空记录");
+            }
+            void Preview()
+            {
+                ResetClear();
+                report=new SupportSummary.Report();
+                summary.Text=report.Summary;
+                detail.Text=report.Details;
+                feedback.Text="将保存上述摘要和预览为 UTF-8 文本。新事件需刷新后查看。";
+                clear.IsEnabled=report.Count>0;
+                host.PaneScroll.ScrollToTop();
+            }
+            refresh.Click+=(s,e)=>Preview();
+            clear.Click+=(s,e)=>
+            {
+                if(!confirming)
+                {
+                    clear.Content="确认清空";
+                    AutomationProperties.SetName(clear,"确认清空");
+                    confirming=true;
+                    feedback.Text="再次点击将清空本次记录，已导出的文件不受影响。";
+                    return;
+                }
+                SupportSummary.Clear();
+                Preview();
+                feedback.Text="本次诊断记录已清空。";
+            };
+            export.Click+=async(s,e)=>
+            {
+                if(writing!=null)return;
+                ResetClear();
+                using var cancel=writing=new CancellationTokenSource();
+                export.IsEnabled=clear.IsEnabled=refresh.IsEnabled=false;
+                try
+                {
+                    string file=host.IsTest?DiagnosticDestinationForTest?.Invoke():DiagnosticExport.Choose(host);
+                    if(file==null){feedback.Text="已取消，未保存文件。";return;}
+                    var snapshot=report;
+                    var policy=new FilePolicy(host.Data,host.Db.DirectoryPath);
+                    feedback.Text="正在保存并核对日志…";
+                    await Task.Run(()=>DiagnosticExport.Write(snapshot,file,policy,cancel.Token));
+                    feedback.Text="诊断日志已保存并核对。分享前请先检查内容。";
+                }
+                catch(Exception ex)
+                {
+                    if(!(ex is OperationCanceledException))SupportSummary.Record(ex,LogArea.Export);
+                    feedback.Text=DiagnosticExport.Explain(ex);
+                }
+                finally
+                {
+                    writing=null;
+                    export.IsEnabled=refresh.IsEnabled=true;
+                    clear.IsEnabled=report.Count>0;
+                }
+            };
+            Preview();
+            host.ShowPanel("诊断日志",panel,footer,578,"sheet:diagnostics");
         }
+
         private void DataLocation()
         {
             var content = new StackPanel();

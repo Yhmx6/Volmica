@@ -166,16 +166,20 @@ namespace SpaceManager
                 send.IsEnabled=back.IsEnabled=false;send.Content="正在回答…";
                 var stop=Ui.Btn("取消请求",()=>{CancelQuestion();goBack();},"Link").Gap(12).AddTo(panel);
                 PaneScroll.ScrollToBottom();
+                var trace=SupportSummary.Begin(LogArea.Model);
                 try
                 {
                     var provider=IsTest?QuestionProviderForTest:new ChatCompletions();
                     string result=await Task.Run(()=>question.Send(Db,provider,true,token),token);
-                    if(shuttingDown || asking!=cancel || token.IsCancellationRequested)return;
+                    if(shuttingDown || asking!=cancel || token.IsCancellationRequested){trace.End(LogResult.Cancelled);return;}
                     asking=null;
                     QuestionView(question.File,"","问："+question.Question+"\n答："+result);
+                    trace.End();
                 }
                 catch(Exception ex)
                 {
+                    if(shuttingDown || token.IsCancellationRequested || ex is OperationCanceledException)trace.End(LogResult.Cancelled);
+                    else trace.End(LogResult.Failed,ex);
                     if(shuttingDown || asking!=cancel || token.IsCancellationRequested)return;
                     status.Text=Info.ShortError(ex)+" 返回编辑后可重新预览。";
                     send.Content="未完成";back.IsEnabled=true;stop.Visibility=Visibility.Collapsed;PaneScroll.ScrollToBottom();

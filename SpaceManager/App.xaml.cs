@@ -37,6 +37,7 @@ namespace SpaceManager
                 return;
             }
             activation = new EventWaitHandle(false, EventResetMode.AutoReset, id + ".activate");
+            var trace=SupportSummary.Begin(LogArea.App);
             try
             {
                 var store = new Store(Info.DefaultData);
@@ -54,10 +55,27 @@ namespace SpaceManager
                         Dispatcher.BeginInvoke(new Action(main.Reveal));
                 }, null, Timeout.Infinite, false);
                 main.Show();
+                trace.End();
             }
             catch (Exception ex)
             {
-                MessageBox.Show("没有成功启动。请先保留原数据目录。\n\n" + SupportSummary.Describe(ex), Info.Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                trace.End(LogResult.Failed,ex);
+                try
+                {
+                    var report=new SupportSummary.Report();
+                    if(MessageBox.Show("没有成功启动。请先保留原数据目录。\n\n"+report.Text+
+                        "\n要将以上诊断日志保存到本机吗？不会自动发送。",Info.Title,MessageBoxButton.YesNo,
+                        MessageBoxImage.Error,MessageBoxResult.No)==MessageBoxResult.Yes)
+                    {
+                        string path=DiagnosticExport.Choose(null);
+                        if(path!=null)DiagnosticExport.Write(report,path,new FilePolicy(new Snapshot(),Info.DefaultData));
+                    }
+                }
+                catch(Exception saveError)
+                {
+                    MessageBox.Show(SupportSummary.Describe(ex)+"\n\n"+DiagnosticExport.Explain(saveError),
+                        Info.Title,MessageBoxButton.OK,MessageBoxImage.Error);
+                }
                 Shutdown(1);
             }
         }

@@ -393,6 +393,7 @@ namespace SpaceManager
                             store.SaveStep(job, item);
                             if (job.Type==WorkType.Cache || item.Step == ItemStep.Check && !Ntfs.TryFlags(item.Source, out _))
                                 throw;
+                            SupportSummary.Record(e,LogArea.Transfer);
                         }
                     }
                 }
@@ -400,6 +401,7 @@ namespace SpaceManager
             catch (Exception e)
             {
                 cancelled = e is OperationCanceledException;
+                if(!cancelled)SupportSummary.Record(e,LogArea.Transfer);
                 error = cancelled ? "已取消" : Info.ShortError(e);
                 foreach (var item in entries)
                     MarkInterrupted(item, error);

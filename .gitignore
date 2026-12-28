@@ -16,6 +16,7 @@ browser-lab/
 compare-*/
 junction-*/
 *.log
+Volmica-诊断日志-*.txt
 /使用说明.html
 *.sqlite*
 *.db.*

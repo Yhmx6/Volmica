@@ -23,6 +23,14 @@ function Add-ProjectInput {
                 $child.Extension -notin '.cs','.csproj','.xaml','.md','.props','.ps1','.manifest','.nsi','.ico','.png','.webp','.svg','.txt','.config'){
                 throw "非法源文件类型 $($child.Name)"
             }
+            if($child.Extension -eq '.txt'){
+                $textFile=[IO.Path]::GetRelativePath($root,$child.FullName).Replace('\','/')
+                if($textFile -notin @('LICENSE.txt','Deployment/Baselines.txt','Deployment/LegacyPayloads.txt',
+                    'Tests/PairedProbe.txt','Tests/UpgradeProbe.txt','ThirdParty/Apache-2.0.txt','ThirdParty/MIT-dotnet.txt',
+                    'ThirdParty/NSIS.txt','ThirdParty/SQLite.txt','ThirdParty/VirtualizingWrapPanel-MIT.txt','ThirdParty/关于第三方组件.txt')){
+                    throw '发现未列入清单的文本文件，请将日志等私人文件放在源码目录之外。'
+                }
+            }
             if($child.Extension -eq '.py' -and $child.DirectoryName -ne (Join-Path $root 'Tests\Isolated')){throw '只允许隔离测试脚本'}
             if($child.Extension -eq '.webp' -and $child.DirectoryName -ne (Join-Path $root 'Docs\images')){throw '预览图只限 Docs/images'}
             if($child.Extension -eq '.svg'  -and $child.Name -notin 'pnpm.svg','huggingface.svg','puppeteer.svg'){throw '未列入清单的标志'}

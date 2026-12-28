@@ -173,6 +173,10 @@ internal static partial class Screens
         win.Width=480;win.Height=520;
         win.Navigate(PageId.Settings);Pump(280);
         var view=(SettingsView)win.ContentArea.Content;
+        SupportSummary.Clear();
+        var work=win.Run("private-title-canary",(token,progress)=>"not-exported");
+        Until(()=>work.IsCompleted,"synthetic task completed");
+        Assert(work.GetAwaiter().GetResult()=="not-exported","sample task");
         SupportSummary.Record(new IOException(@"X:\fixture\private-question-canary.db"));
         typeof(SettingsView).GetMethod("Diagnostics",priv).Invoke(view,null);
         Until(()=>win.Shade.IsVisible && win.Drawer.IsArrangeValid,"support sheet");
@@ -181,7 +185,54 @@ internal static partial class Screens
         var summary=body.Children.OfType<TextBlock>().First();
         Assert(summary.Text.Contains("V05") && summary.Text.Contains("未签名") && !summary.Text.Contains("canary"),"fixed fields only");
         Assert(win.Drawer.ActualWidth<=win.ActualWidth && summary.ActualWidth>100 && summary.TextWrapping==TextWrapping.Wrap,"readable on small window");
-        Console.WriteLine("SUPPORT diagnostics at width="+win.ActualWidth+" sheet="+win.Drawer.ActualWidth+" sanitized, unsigned, V05");
+        var footer=(StackPanel)win.PaneFoot.Child;
+        var status=footer.Children.OfType<TextBlock>().Single();
+        var detail=body.Children.OfType<TextBlock>().Last();
+        var actions=footer.Children.OfType<Grid>().Single();
+        var export=actions.Children.OfType<Button>().Single();
+        var buttons=actions.Children.OfType<StackPanel>().Single().Children.OfType<Button>().ToArray();
+        void Click(Button button)
+        {
+            Check();
+            Assert(button.IsVisible && button.IsEnabled && button.ActualWidth>10,"button usable");
+            button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+            Pump(45);
+            Check();
+        }
+        Assert((string)export.Content=="导出日志…" && export.ActualWidth+buttons.Sum(x=>x.ActualWidth)<=footer.ActualWidth+1,"footer fits");
+        Assert(detail.Text.Contains("其他任务") && !detail.Text.Contains("canary") && detail.TextWrapping==TextWrapping.Wrap,"private title excluded");
+        string folder=home+"-diagnostics";
+        Assert(!Directory.Exists(folder) && Ntfs.SafeParents(home,out _),"new log folder");
+        Directory.CreateDirectory(folder);
+        string path=Path.Combine(folder,"样本.txt");
+        string before=summary.Text.Replace("\n","\r\n")+"\r\n\r\n"+detail.Text+"\r\n";
+        Click(export);
+        Assert(status.Text.Contains("取消") && !File.Exists(path),"cancel leaves no log");
+        view.DiagnosticDestinationForTest=()=>path;
+        SupportSummary.Record(new TimeoutException("never-export-canary"));
+        Click(export);
+        Until(()=>export.IsEnabled,"export finished");
+        Assert(status.Text.Contains("已保存") && File.ReadAllText(path)==before && !before.Contains("V07"),"export matches preview exactly");
+        Click(buttons[0]);
+        Assert(summary.Text.Contains("V07") && detail.Text.Contains("V07"),"preview refresh");
+        Click(export);
+        Until(()=>export.IsEnabled,"duplicate blocked");
+        Assert(status.Text.Contains("同名") && File.ReadAllText(path)==before && !status.Text.Contains(path),"duplicate preserved");
+        Click(buttons[1]);
+        Assert((string)buttons[1].Content=="确认清空" && buttons.Sum(x=>x.ActualWidth)+export.ActualWidth<=footer.ActualWidth+1,"confirm clear fits");
+        Click(buttons[1]);
+        Assert(summary.Text.Contains("V00") && detail.Text.Contains("尚无事件") && !buttons[1].IsEnabled && File.ReadAllText(path)==before,"memory cleared only");
+        win.Height=455;
+        for(int n=0;n<120;n++)SupportSummary.Begin(LogArea.Measure).End();
+        Click(buttons[0]);
+        Assert(detail.Text.Contains("已略去较早的 40 条") && win.PaneScroll.ScrollableHeight>0,"full trace is scrollable");
+        Assert(footer.IsVisible && footer.ActualHeight>35 && footer.ActualHeight<win.Drawer.ActualHeight &&
+            export.IsVisible && export.IsEnabled && export.ActualHeight>20,"actions remain accessible");
+        string full=Path.Combine(folder,"full.log");
+        view.DiagnosticDestinationForTest=()=>full;
+        Click(export);Until(()=>export.IsEnabled,"bounded log saved");
+        Assert(File.ReadAllText(full).Contains("200 条") && !File.ReadAllText(full).Contains("canary"),"bounded export");
+        Console.WriteLine("SUPPORT diagnostics at width="+win.ActualWidth+" sheet="+win.Drawer.ActualWidth+" sanitized, unsigned, V05, cancel, UTF8, refresh, conflict, clear, full=200");
         win.Dismiss.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));Pump(100);
         Assert(!win.Shade.IsVisible,"sheet dismissed");
         Check();

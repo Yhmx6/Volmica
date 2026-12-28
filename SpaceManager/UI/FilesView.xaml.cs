@@ -629,6 +629,7 @@ namespace SpaceManager
             {
                 if (loading == cts)
                 {
+                    SupportSummary.Record(e,LogArea.Browse);
                     reading = false;
                     Listing.IsEnabled = true;
                     Address.Text = current;

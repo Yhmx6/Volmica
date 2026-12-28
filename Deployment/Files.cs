@@ -10,12 +10,25 @@ using Microsoft.Win32.SafeHandles;
 
 namespace Volmica.Deployment
 {
+    // 帮助程序向向导返回具体结果。向导仍对外使用原有静默退出码。
+    internal enum Feedback
+    {
+        Normal=0, DesktopReady=10, DesktopConflict=11, DesktopUnavailable=12, DesktopRemoved=13, Resumed=14,
+        Folder=20, Changed=21, Space=22, Access=23, InUse=24, Payload=25, DesktopBusy=26, Version=27
+    }
+    internal class Blocked : IOException
+    {
+        internal readonly Feedback Reason;
+        internal Blocked(Feedback reason,string message):base(message){Reason=reason;}
+    }
+
     // 产品目录中只允许改动清单内的普通文件。绝不递归清理目录。
     internal static class Files
     {
         internal static readonly StringComparer CI=StringComparer.OrdinalIgnoreCase;
         internal const string App="Volmica.exe",OldApp="SpaceManager.exe",Remove="卸载Volmica.exe",
-            OldRemove="卸载空间管理器.exe",Marker="SpaceManager.install.ini",Product="YHMX.Volmica.2",Legacy="YHMX.SpaceManager";
+            OldRemove="卸载空间管理器.exe",Marker="SpaceManager.install.ini",Product="YHMX.Volmica.3",
+            PreviousProduct="YHMX.Volmica.2",Legacy="YHMX.SpaceManager";
         internal static readonly string[] Shared={
             "Microsoft.Data.Sqlite.dll","SQLitePCLRaw.core.dll","SQLitePCLRaw.provider.e_sqlite3.dll",
             "e_sqlite3.dll","System.Buffers.dll","System.Memory.dll","System.Numerics.Vectors.dll",
@@ -27,6 +40,10 @@ namespace Volmica.Deployment
         internal static readonly string[] Previous=Shared.Concat(new[]{OldApp,OldApp+".config"}).ToArray();
         internal static readonly HashSet<string> Allowed=new HashSet<string>(Payload.Concat(Previous).Concat(new[]{Remove,OldRemove,Marker}),StringComparer.Ordinal);
         internal static void Check(bool ok,string reason){if(!ok)throw new InvalidDataException(reason);}
+        internal static void Require(bool ok,Feedback reason,string message)
+        {
+            if(!ok)throw new Blocked(reason,message);
+        }
         internal static bool Exists(string path)
         {
             try{
@@ -44,13 +61,14 @@ namespace Volmica.Deployment
         }
         internal static string Target(string path)
         {
-            Check(!string.IsNullOrWhiteSpace(path) && path.Length>=4 && path.Length<=175 &&
+            Require(!string.IsNullOrWhiteSpace(path) && path.Length>=4 && path.Length<=175 &&
                 path[1]==':' && path[2]=='\\' && path.IndexOf(':',2)<0 && !path.Contains("\"") &&
                 CI.Equals(Path.GetFullPath(path),path) &&
-                path.Substring(3).Split('\\').All(x=>x.Length>0 && !x.EndsWith(".") && !x.EndsWith(" ")),"需要独立的本机目录");
+                path.Substring(3).Split('\\').All(x=>x.Length>0 && !x.EndsWith(".") && !x.EndsWith(" ")),Feedback.Folder,"需要独立的本机目录");
             var disk=new DriveInfo(Path.GetPathRoot(path));
-            Check(disk.DriveType==DriveType.Fixed && CI.Equals(disk.DriveFormat,"NTFS"),"需要本机 NTFS 固定卷");
-            Parents(path);
+            Require(disk.DriveType==DriveType.Fixed && CI.Equals(disk.DriveFormat,"NTFS"),Feedback.Folder,"需要本机 NTFS 固定卷");
+            try{Parents(path);}
+            catch(InvalidDataException){throw new Blocked(Feedback.Folder,"安装路径包含不安全的目录或文件");}
             return path;
         }
 

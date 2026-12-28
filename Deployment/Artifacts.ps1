@@ -65,7 +65,7 @@ function Resolve-Baseline([string]$Root,[string]$Expected,[string]$Architecture)
     [pscustomobject]@{Root=$folder;Exe=$exe;Version=$Expected}
 }
 function Resolve-Candidate([string]$Artifacts,[string]$Expected,[string]$Architecture,[switch]$PayloadOnly) {
-    if($Expected -cnotmatch '^\d+\.\d+\.\d+(?:-ui\.preview\.[1-9]\d*)?$' -or $Architecture -cne 'win-x64'){throw '不支持的版本或架构'}
+    if($Expected -cnotmatch '^\d+\.\d+\.\d+(?:-(?:ui\.preview|rc)\.[1-9]\d*)?$' -or $Architecture -cne 'win-x64'){throw '不支持的版本或架构'}
     $dir=(Resolve-Path -LiteralPath $Artifacts).Path
     $payload=if($PayloadOnly){$dir}else{Join-Path $dir 'volmica-payload'}
     Assert-FileList $payload (Get-CommonFiles)

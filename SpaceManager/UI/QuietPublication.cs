@@ -26,18 +26,22 @@ namespace SpaceManager
             Func<CancellationToken, IProgress<ProgressInfo>, Snapshot> work)
         {
             if (request.Manual)
-                return await Run(request.Full ? "扫描全部磁盘" : "刷新磁盘", work, delayMs: request.Full ? 0 : 500);
+                return await Run(request.Full ? "扫描全部磁盘" : "刷新磁盘", work, delayMs: request.Full ? 0 : 500,refresh:request);
             if (shuttingDown || closeAfter) return null;
             if (silentIndex != null) throw new InvalidOperationException("目录核对已在进行。");
             using var cancel = silentIndex = new CancellationTokenSource();
             var done = silentDone = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+            var trace=SupportSummary.Begin(LogArea.BackgroundIndex);
             try
             {
-                return await Task.Run(() => work(cancel.Token, NoProgress.Instance));
+                var result=await Task.Run(() => work(cancel.Token, NoProgress.Instance));
+                trace.End(SupportSummary.Outcome(request,result));
+                return result;
             }
-            catch (OperationCanceledException) { return null; }
+            catch (OperationCanceledException) {trace.End(LogResult.Cancelled);return null;}
             catch (Exception ex) when (Discovery.Recoverable(ex) || ex is Microsoft.Data.Sqlite.SqliteException || ex is InvalidOperationException)
             {
+                trace.End(LogResult.Failed,ex);
                 SetCheckNote(request.Volume, "部分位置待核对", Info.ShortError(ex));
                 return null;
             }
