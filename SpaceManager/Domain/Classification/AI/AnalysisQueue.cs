@@ -86,11 +86,17 @@ namespace SpaceManager
             sample.Features=PrivacyFilter.Summarize(sample,new[]{"ProxyMedia","CacheClip"},new Dictionary<string,long>{{"mov",142},{"mxf",78}});
             return sample;
         }
+        internal bool Visible(IEnumerable<ReviewTarget> targets)
+        {
+            string stamp=PrivacyFilter.Hash(store.Get(PrivateSpace.Setting));
+            return targets.All(t=>t.VisibilityStamp==stamp);
+        }
         internal ReviewPlan Preview(AiSettings options,IReadOnlyCollection<ReviewTarget> selected,bool test=false)
         {
             if(selected.Count is <1 or >20)throw new InvalidOperationException("请选择 1 至 20 个目录。");
             options.Endpoint();
             if(test && (selected.Count!=1 || selected.First().Key!="" && selected.First().Key!=null))throw new InvalidDataException();
+            if(!test && !Visible(selected))throw new InvalidOperationException("隐私清单已变化，请重新选择目录。");
             var plan=new ReviewPlan{Test=test,ServiceId=options.ProviderId,Limits=PrivacyFilter.Hash(Info.Json(options))};
             var outbound=new List<SafeItem>();
             var identical=new Dictionary<string,string>();
@@ -126,7 +132,7 @@ namespace SpaceManager
         }
         internal bool Fresh(ReviewTarget t)
         {
-            if(!index.Exists || store.RuleRevision(t.Volume)!=t.RuleRevision || string.IsNullOrEmpty(t.Path))return false;
+            if(!index.Exists || !Visible(new[]{t}) || store.RuleRevision(t.Volume)!=t.RuleRevision || string.IsNullOrEmpty(t.Path))return false;
             try
             {
                 using var db=index.Read();
@@ -145,8 +151,11 @@ namespace SpaceManager
                 throw new InvalidOperationException("未授权、预览已使用或设置已变更，请重新预览。");
             plan.Used=true;
             var packet=plan.Packet;
-            if(!plan.Test && plan.Items.Any(x=>!Fresh(x.Target)))throw new InvalidOperationException("本批位置或归属已变化，请更新索引后重新预览。");
-            if(packet==null)return;
+            void CheckBatch()
+            {
+                if(!plan.Test && plan.Items.Any(x=>!Fresh(x.Target)))throw new InvalidOperationException("位置、归属或隐私清单已变化，请重新预览。");
+            }
+            if(packet==null){CheckBatch();return;}
             settings.Validate(settings.HasKey(store));
             string key=settings.Key(store);
             settings.Validate(key!="");
@@ -156,6 +165,7 @@ namespace SpaceManager
             {
                 token.ThrowIfCancellationRequested();
                 if(PrivacyFilter.Hash(Info.Json(AiSettings.Load(store)))!=plan.Limits)throw new InvalidOperationException("设置发生变化，发送已停止。");
+                CheckBatch();
                 string day=store.Reserve(settings,packet.InputUpper,packet.OutputUpper);
                 plan.Calls++;
                 using var timeoutCts=CancellationTokenSource.CreateLinkedTokenSource(token);

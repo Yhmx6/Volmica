@@ -51,11 +51,11 @@ namespace SpaceManager.Tests
                         ms = second * 1000;
                         for(int j=0;j<100;j++) feed.Queue(Path.Combine(hot,"A.tmp"));
                         var paths=feed.Take(false);
-                        if (second == 3) Eq(paths.Single(),quiet); else Eq(paths.Length,0);
+                        if (second == (ChangeFeed.QuietMs+999)/1000) Eq(paths.Single(),quiet); else Eq(paths.Length,0);
                     }
                     ms=30000; Eq(feed.Take(false).Single(),hot);
-                    feed.Queue(Path.Combine(hot,"A.tmp")); ms=32999; Eq(feed.Take(false).Length,0);
-                    ms=33000;Eq(feed.Take(false).Single(),hot);
+                    feed.Queue(Path.Combine(hot,"A.tmp")); ms+=ChangeFeed.QuietMs-1; Eq(feed.Take(false).Length,0);
+                    ms++;Eq(feed.Take(false).Single(),hot);
                     feed.Requeue(new[]{hot}); ms+=3500;Eq(feed.Take(false).Length,0);
                     Eq(feed.Take(true).Single(),hot);
                     var stamp=feed.Epoch;
@@ -68,9 +68,10 @@ namespace SpaceManager.Tests
                     long ms=0;int sent=0;
                     using var feed = new ChangeFeed(disk, db.DirectoryPath, root, () => ms);
                     var received=new HashSet<string>(Info.CI);
-                    for(int i=0;i<68;i++)
+                    // 60 个目录分散在六秒内，不能为每一个通知都派发一轮核对。
+                    for(int i=0;i<80;i++)
                     {
-                        ms=i*1000;
+                        ms=i*100;
                         if(i<60)feed.Queue(Path.Combine(root,"写入"+i,"a.txt"));
                         var paths=feed.TakeForPublication();
                         if(paths.Length>0)sent++;

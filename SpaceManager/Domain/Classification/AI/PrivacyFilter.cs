@@ -21,6 +21,8 @@ namespace SpaceManager
     internal sealed class ReviewTarget
     {
         internal string Volume,Key,Path,Kind,Owner,Reason;
+        // 仅本机比较。摘要、缓存键和请求均不包含隐私清单。
+        internal string VisibilityStamp;
         internal long Generation,Revision,RuleRevision,Bytes,Files,Changed;
         internal SafeFeatures Features;
         internal Dictionary<string,string> Candidates=new Dictionary<string,string>();
@@ -112,6 +114,21 @@ namespace SpaceManager
             using var cancel=db.CancelOn(token);
             long g=Active(db,disk);
             long revision=store.RuleRevision(vol);
+            string raw=store.Get(PrivateSpace.Setting);
+            var privacy=PrivateSpace.Read(raw,snapshot);
+            if(privacy.Damaged)throw new IOException("隐私清单暂不可读，已暂停模型复核。");
+            string stamp=PrivacyFilter.Hash(raw);
+            // 目录聚合会包含隐藏文件的大小和类型。按索引中的实际身份逐级排除祖先，不能按旧路径猜测。
+            var blocked=new HashSet<long>();
+            foreach(var hidden in privacy.Items.Where(x=>x.Volume==vol && x.Key!=""))
+            {
+                token.ThrowIfCancellationRequested();
+                db.Read(@"WITH RECURSIVE parents(n) AS (
+ SELECT p FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' AND k=$1
+ UNION SELECT e.p FROM parents a JOIN entry e ON e.g=$0 AND e.n=a.n WHERE e.n>1)
+ SELECT n FROM parents",r=>blocked.Add(r.GetInt64(0)),g,hidden.Key);
+            }
+            if(privacy.Active)db.Db.CreateFunction<string,bool>("private_owner",id=>privacy.Owner(id,vol));
             var list=new List<(long Id,ReviewTarget Item)>();
             // 隐私过滤发生在 LIMIT 之后，不能用返回的条数判断目录是否已经读完。
             bool hasMore=false;
@@ -147,7 +164,7 @@ picked AS MATERIALIZED (
 SELECT p.n,e.dir,e.k,p.used,sum(r.files),
  CASE WHEN count(DISTINCT d.kind)=1 THEN min(d.kind) ELSE '待确认' END,
  CASE WHEN count(DISTINCT d.owner)=1 THEN min(d.owner) ELSE '' END,
- max(d.kind='共享占用'),e.changed,p.pool
+ max(d.kind='共享占用'),e.changed,p.pool"+(privacy.Active?",max(private_owner(d.owner))":"")+@"
  FROM picked p CROSS JOIN entry e ON e.g=$0 AND e.n=p.n
  CROSS JOIN roll r ON r.g=e.g AND r.n=e.n CROSS JOIN decision d ON d.t=r.t
  GROUP BY p.n ORDER BY p.pool,p.unsure DESC,p.used DESC,p.n",r=>
@@ -156,12 +173,14 @@ SELECT p.n,e.dir,e.k,p.used,sum(r.files),
                 int pool=r.GetInt32(9);
                 if(++visits[pool]>(pool==0?first:known)){hasMore=true;return;}
                 if(protectedSet.Contains(r.GetString(2)) || LocalClassifier.IsPrivateData(r.GetString(1)))return;
-                var t=new ReviewTarget{Volume=vol,Generation=g,Revision=disk.Revision,RuleRevision=revision,Path=r.GetString(1),
+                if(privacy.Active && (r.GetInt32(10)!=0 || blocked.Contains(r.GetInt64(0)) ||
+                    privacy.Path(vol,r.GetString(1),r.GetString(2))))return;
+                var t=new ReviewTarget{Volume=vol,Generation=g,Revision=disk.Revision,RuleRevision=revision,Path=r.GetString(1),VisibilityStamp=stamp,
                     Key=r.GetString(2),Bytes=r.GetInt64(3),Files=r.GetInt64(4),Kind=r.GetString(5),Owner=r.GetString(6),
                     Conflict=r.GetInt32(7)==1,Changed=r.GetInt64(8)};
                 list.Add((r.GetInt64(0),t));
             },args.ToArray());
-            var products=snapshot.Apps.Where(x=>!x.Offline)
+            var products=snapshot.Apps.Where(x=>!x.Offline && !privacy.Owner(x.Id,vol))
                 .Select(app=>(app.Id,Code:ProductCatalog.Registered(app)??PrivacyFilter.Product(app.Name)))
                 .Where(x=>x.Code!=null).ToArray();
             foreach(var pair in list)
@@ -208,6 +227,7 @@ SELECT p.n,e.dir,e.k,p.used,sum(r.files),
                 item.Reason=item.Conflict?"共享争议":item.Kind==Kind.Pending?"归属待核对":"抽查已识别对象";
                 item.Features=PrivacyFilter.Summarize(item,marks,ext);
             }
+            if(raw!=store.Get(PrivateSpace.Setting))throw new IOException("隐私清单已更新，请重新选择目录。");
             remaining?.Invoke(hasMore);
             return list.Select(x=>x.Item).ToArray();
         }

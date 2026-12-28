@@ -34,11 +34,14 @@ namespace SpaceManager.Tests
                 }
                 Require(!DesktopWindows.TryFrame(IntPtr.Zero, true, true));
             });
-            Case("OS02 • Win10 窗口尺寸不变，Win11 可用紧凑布局", () =>
+            Case("OS02 • Win10 支持 480 窄窗，保留现代窗框既有尺寸", () =>
             {
-                Eq(DesktopWindows.Minimum(new Size(1920, 1040), false), new Size(840, 545));
+                Eq(DesktopWindows.Minimum(new Size(1920, 1040), false), new Size(480, 455));
                 Eq(DesktopWindows.Minimum(new Size(1366, 720), true), new Size(620, 455));
-                Eq(DesktopWindows.Minimum(new Size(820, 460), false), new Size(806, 446));
+                Eq(DesktopWindows.Minimum(new Size(820, 460), false), new Size(480, 446));
+                foreach(int width in new[]{479,480,500,619,620,1099,1100})
+                    Eq(DesktopWindows.Minimum(new Size(width, 700), false), new Size(480,455));
+                Eq(DesktopWindows.Minimum(new Size(1024, 400), false), new Size(480,410));
                 Eq(DesktopWindows.Minimum(new Size(820, 460), true), new Size(620, 446));
             });
             Case("OS03 • 副屏上的负坐标按有符号值拆解", () =>

@@ -203,13 +203,11 @@ namespace SpaceManager.Tests
                     var page=(JobsView)win.ContentArea.Content;
                     Require(page.Empty.IsVisible && !page.Reset.IsVisible && win.IsTest);
                     var now=new DateTime(2026,12,24,16,40,0,DateTimeKind.Local);
-                    var batch=Enumerable.Range(0,500).Select(i=>new JobHeader{Id="demo:"+i,
-                        Label="素材 "+i+".mov",Stamp=now.AddMinutes(-i*29).ToUniversalTime().Ticks,
-                        Action="复制",Status=i==2?"已核对":i==7?"中断待核对":i==10?"已恢复":"已完成",
-                        Finished=i!=7,Summary="1 个项目 · 1 个文件 · 12 MiB"}).ToList();
-                    var flags=System.Reflection.BindingFlags.Instance|System.Reflection.BindingFlags.NonPublic;
-                    typeof(JobsView).GetField("records",flags).SetValue(page,batch);
-                    typeof(JobsView).GetMethod("Fill",flags).Invoke(page,null);Pump(185);
+                    var batch=Enumerable.Range(0,500).Select(i=>new WorkPlan{Id="demo:"+i,Type=WorkType.Copy,
+                        Items={new PlanItem{Source=@"X:\素材 "+i+".mov"}},Started=now.AddMinutes(-i*29).ToUniversalTime().Ticks,
+                        State=i==2?"已核对":i==7?"中断待核对":i==10?"已恢复":"已完成",Finished=i!=7}).ToList();
+                    foreach(var job in batch)db.SaveJob(job);
+                    page.Reload();SpinUntil(()=>page.UpToDate);Pump(185);
                     var list=page.Rows;
                     Eq(list.Items.Count,500);
                     var generated=Descendants<ListBoxItem>(list).Count();
@@ -225,8 +223,10 @@ namespace SpaceManager.Tests
                     page.Status.SelectedIndex=2;Pump(100);Eq(list.Items.Count,498);
                     page.Find.Text="素材 10.";Pump(90);Eq(list.Items.Count,1);
                     page.Find.Text="没有这条记录";Pump(85);Require(page.Reset.IsVisible && !list.IsVisible);
-                    Click(page.Reset);Eq(list.Items.Count,500);Eq(page.Find.Text,"");Eq(page.Status.SelectedIndex,0);
-                    page.Reload();Pump(140);Eq(db.Jobs().Count,0);
+                    Click(page.Reset);SpinUntil(()=>page.UpToDate);Eq(list.Items.Count,500);Eq(page.Find.Text,"");Eq(page.Status.SelectedIndex,0);
+                    db.MarkReviewed("demo:7");
+                    foreach(var job in batch)db.ForgetJob(job.Id);
+                    page.Reload();SpinUntil(()=>page.UpToDate);Eq(db.Jobs().Count,0);
                 });
                 Case("S07 • 只读任务详情、主题列表、折叠读数与键盘重开",()=>
                 {

@@ -11,7 +11,7 @@ namespace SpaceManager
     // 原始路径和身份只用于本机核对。网络消息只接受经过白名单筛选的 Summary 及用户逐次确认的文本。
     internal sealed class FileBrief
     {
-        internal readonly string PathName,Key,Name,Summary,Explanation,Role,Owner,Category;
+        internal readonly string PathName,Key,Name,Summary,Explanation,Role,Owner,OwnerId,Category,Volume;
         internal readonly bool Folder,AllowName;
         internal readonly long Changed;
         private static readonly HashSet<string> extensions=new HashSet<string>(
@@ -19,10 +19,10 @@ namespace SpaceManager
         private static readonly HashSet<string> roles=new HashSet<string>(
             "工程文件 代理媒体 原始素材 渲染缓存 工程备份 导出成品 项目依赖 构建结果 源码 贴图 应用本体 游戏本体 应用数据 游戏数据 存档 安装包 缓存 受保护 链接或占位 隐藏 开发工程 建模工程 剪辑工程 设计工程".Split(' '),Info.CI);
 
-        internal FileBrief(string path,bool folder,long? size,string kind,string role,string key,string owner="",long changed=0)
+        internal FileBrief(string path,bool folder,long? size,string kind,string role,string key,string owner="",long changed=0,string ownerId="",string volume="")
         {
             PathName=path;Key=key;Name=Path.GetFileName(path.TrimEnd('\\'));Folder=folder;Changed=changed;
-            Role=role??"";Category=kind??"";Owner=owner??"";
+            Role=role??"";Category=kind??"";Owner=owner??"";OwnerId=ownerId;Volume=volume;
             string ext=folder?"":Path.GetExtension(Name).ToLowerInvariant();
             var safeExt=extensions.Contains(ext)?ext:"未识别";
             var safeKind=Kind.Selectable.Concat(new[]{Kind.System,Kind.Shared}).Contains(kind)?Kind.Display(kind):"未确定";
@@ -85,11 +85,16 @@ namespace SpaceManager
             };
         }
         internal static bool Sensitive(string value)=>Regex.IsMatch(value??"", @"(?i)(?:[a-z]:[\\/]|\\\\|https?://|file:/|/users/|/home/|[\p{L}\d._+-]+@[\p{L}\d.-]+\.[a-z]{2,}|(?:sk-|bearer\s+|api[_ -]?key\s*[:=]|password\s*[:=])\S+|[\x00-\x08\x0b-\x1f\u202a-\u202e\u2066-\u2069])");
-        internal bool Current()
+        internal bool Visible(PrivateSpace privacy,string volume)=>!privacy.Damaged && !privacy.Owner(OwnerId,volume) && !privacy.Path(volume,PathName,Key);
+        internal bool Current(Store db)
         {
             try
             {
                 if(string.IsNullOrWhiteSpace(Key) || !Ntfs.SafeParents(PathName,out _))return false;
+                string volume=Ntfs.VolumeAt(PathName).Id;
+                if(Volume!="" && volume!=Volume)return false;
+                string raw=db.Get(PrivateSpace.Setting);
+                if(!string.IsNullOrWhiteSpace(raw) && raw!="[]" && !Visible(PrivateSpace.Read(raw,db.ReadSnapshot()),volume))return false;
                 var fact=Ntfs.Fact(PathName);
                 return fact.TagKey==Key && fact.Folder==Folder && (Changed==0 || Changed==fact.Changed);
             }
@@ -135,7 +140,7 @@ namespace SpaceManager
             if(!approved || Interlocked.Exchange(ref used,1)!=0 || DateTime.UtcNow-created>TimeSpan.FromMinutes(5))
                 throw new InvalidOperationException("未确认或预览已失效，请重新预览。");
             var cfg=AiSettings.Load(db);
-            if(Limits!=PrivacyFilter.Hash(Info.Json(cfg)) || !File.Current())throw new InvalidOperationException("文件或模型设置已变化，未发送。请重新查看。");
+            if(Limits!=PrivacyFilter.Hash(Info.Json(cfg)) || !File.Current(db))throw new InvalidOperationException("文件、隐私清单或模型设置已变化，未发送。请重新查看。");
             cfg.Validate(cfg.HasKey(db));
             var key=cfg.Key(db);cfg.Validate(key!="");
             ct.ThrowIfCancellationRequested();
@@ -161,7 +166,7 @@ namespace SpaceManager
             ct.ThrowIfCancellationRequested();
             if(answer.Length>6400 || answer.Any(c=>char.IsControl(c) && c!='\n' && c!='\r' && c!='\t'))
                 throw new InvalidDataException("回复内容异常，已停止显示。");
-            if(Limits!=PrivacyFilter.Hash(Info.Json(AiSettings.Load(db)))||!File.Current())throw new IOException("文件或设置已变化，已丢弃过期回复。");
+            if(Limits!=PrivacyFilter.Hash(Info.Json(AiSettings.Load(db)))||!File.Current(db))throw new IOException("文件、隐私清单或设置已变化，已丢弃过期回复。");
             if(ContainsRemovalAdvice(answer))
                 return "这次回复超出了用途说明范围。请核对实际位置、来源和工程引用，原件保持不变。";
             return answer.Trim();

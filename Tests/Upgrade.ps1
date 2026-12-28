@@ -1,16 +1,24 @@
 param(
- [Parameter(Mandatory=$true)][string]$DotNet,
- [Parameter(Mandatory=$true)][string]$Older,
- [Parameter(Mandatory=$true)][string]$Current
+ [Parameter(Mandatory)][string]$DotNet,
+ [Parameter(Mandatory)][string]$Older,
+ [Parameter(Mandatory)][string]$BaselineVersion,
+ [Parameter(Mandatory)][string]$Current,
+ [Parameter(Mandatory)][string]$ExpectedVersion,
+ [Parameter(Mandatory)][string]$ExpectedRuntime,
+ [string]$Architecture='win-x64'
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
-$old=(Resolve-Path -LiteralPath $Older).Path
-$new=(Resolve-Path -LiteralPath $Current).Path
-$version=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $old 'SpaceManager.exe')).ProductVersion
-if($version -notin @('0.5.1','0.8.5','1.0.0','1.1.0')){throw '需要已核实的 0.5.1、0.8.5、1.0.0 或 1.1.0 独立程序目录'}
-$newVersion=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $new 'Volmica.exe')).ProductVersion
-if($newVersion -ne '1.2.0'){throw '需要 1.2.0 目标构建'}
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
+. (Join-Path $PSScriptRoot '..\Deployment\Artifacts.ps1')
+$baseline=Resolve-Baseline $Older $BaselineVersion $Architecture
+$old=$baseline.Root
+$version=$baseline.Version
+$new=(Resolve-Candidate $Current $ExpectedVersion $Architecture -PayloadOnly).Payload
+$newVersion=$ExpectedVersion
+if([version]($newVersion.Split('-')[0]) -le [version]($version.Split('-')[0]) -or
+   (Get-RuntimeDigest $new 'Volmica.exe') -cne $ExpectedRuntime){throw '拒绝降级、同版本或非预期构建'}
+$sameFormat=$version -notin '0.5.1','0.8.5'
 $token=[Guid]::NewGuid().ToString('N')
 $root=Join-Path (Split-Path -Parent $PSScriptRoot) ('dist\upgrade-'+$token)
 if(Test-Path -LiteralPath $root){throw '升级夹具目录不可复用'}
@@ -26,17 +34,18 @@ function New-Probe([string]$Payload,[string]$Name){
  $null=New-Item -Path $place -ItemType Directory
  $code=Join-Path $place 'UpgradeProbe.cs'
  Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'UpgradeProbe.txt') -Destination $code
- $binary=if($Name -eq 'new'){'Volmica.exe'}else{'SpaceManager.exe'}
+ $binary=if($Name -eq 'new'){'Volmica.exe'}else{$baseline.Exe}
  $copy=@($binary,($binary+'.config'),'Microsoft.Data.Sqlite.dll','SQLitePCLRaw.core.dll','SQLitePCLRaw.provider.e_sqlite3.dll','e_sqlite3.dll','System.Buffers.dll','System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll','VirtualizingWrapPanel.dll')
  foreach($file in $copy){
     Copy-Item -LiteralPath (Join-Path $Payload $file) -Destination $place
  }
+ if((Get-RuntimeDigest $place $binary) -cne (Get-RuntimeDigest $Payload $binary)){throw '测试副本不符'}
  $exe=Join-Path $place 'SpaceManager.Evaluation.exe'
  Copy-Item -LiteralPath (Join-Path $place ($binary+'.config')) -Destination ($exe+'.config')
  $argv=@('-nologo','-noconfig','-nostdlib','-target:exe','-platform:x64','-langversion:12','-codepage:65001',"-out:$exe","-r:$place\$binary")
  if($version -ne '0.5.1'){$argv+='-define:SHELVES'}
- if($version -eq '1.1.0'){$argv+='-define:OLDDENSITY'}
- if($Name -eq 'new'){$argv+='-define:DENSITY'}
+ if($sameFormat){$argv+='-define:OLDDENSITY'}
+ if($Name -eq 'new'){$argv+='-define:CANDIDATE'}
  foreach($ref in @('mscorlib','System','System.Core','System.Web.Extensions','System.Data','WindowsBase','PresentationFramework','PresentationCore')){
     $argv+=("-r:"+ (Join-Path $refs ($ref+'.dll')))
  }
@@ -52,7 +61,7 @@ try{
  New-Probe $old 'old'
  New-Probe $new 'new'
  Invoke-Probe 'old' 'seed'
- if($version -in @('1.0.0','1.1.0')){
+ if($sameFormat){
     $source=Join-Path $root 'Data'
     $restore=Join-Path $root 'Restored'
     $null=New-Item -ItemType Directory -Path $restore
@@ -64,10 +73,10 @@ try{
  Invoke-Probe 'new' 'upgrade'
  Invoke-Probe 'new' 'reopen'
  $backups=@(Get-ChildItem -LiteralPath (Join-Path $root 'Data') -File -Filter 'before-v4-*.db')
- if($version -in @('1.0.0','1.1.0')){
+ if($sameFormat){
     if($backups.Count -ne 0){throw '同格式升级不应做库格式迁移'}
     Invoke-Probe 'old' 'rollback'
-    "旧版 $version → $newVersion。主库沿用格式 4，核实密度、旧标签、合集与关联，旧程序回读独立原库通过。"
+    "旧版 $version → $newVersion。主库沿用格式 4，核实原偏好、旧标签、合集与关联，旧程序回读独立原库通过。"
     return
  }
  if($backups.Count -ne 1){throw '升级前必须仅备份一次'}

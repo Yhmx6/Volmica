@@ -42,6 +42,7 @@ namespace SpaceManager
         internal bool VerifyFinalPaths;
         internal bool Sequential;
         internal bool BatchMetadata;
+        internal Func<string,IEnumerable<DiskItem>> Enumerate {get;set;}=Ntfs.Enumerate;
         private NtfsBatch metadata;
         private readonly string rootKey;
         internal TreeReader(Volume disk,string root,string data,CancellationToken token,long lastId=0)
@@ -141,7 +142,21 @@ namespace SpaceManager
         internal IEnumerable<ScanPath> Children(ScanPath folder,int previousCount=0)
         {
             var batch=previousCount>=1024 && Parallelism>1 ? (refreshBatch??=new Batch(Token,Parallelism)) : null;
-            return Children(folder,batch,Token);
+            // 增量已知上次规模，只为一层有界的大目录尝试相对父句柄批读。
+            // 上限、权限或身份核对不满足时，仍走逐项读取。递归展开不借用父目录句柄。
+            if(batch==null || previousCount>=NtfsBatch.RefreshLimit || !Disk.Supported || metadata!=null)
+                return Children(folder,batch,Token);
+            return RefreshChildren(folder,batch);
+        }
+        private IEnumerable<ScanPath> RefreshChildren(ScanPath folder,Batch batch)
+        {
+            using var local=new NtfsBatch{Refresh=true};
+            metadata=local;
+            try
+            {
+                foreach(var row in Children(folder,batch,Token))yield return row;
+            }
+            finally{metadata=null;}
         }
         private IEnumerable<ScanPath> Children(ScanPath folder,Batch batch,CancellationToken stop)
         {
@@ -152,7 +167,7 @@ namespace SpaceManager
             if(metadata==null || VerifyFinalPaths || !metadata.TryRead(folder.Directory,folder.Key,stop,out items))
             {
                 if(Ntfs.TryTag(folder.Directory)!=folder.Key)throw new IOException("目录边界已变化。");
-                items=Ntfs.Enumerate(folder.Directory);
+                items=Enumerate(folder.Directory);
             }
             int count=0;
             foreach(var item in items)

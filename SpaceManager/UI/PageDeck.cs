@@ -25,6 +25,7 @@ namespace SpaceManager
     {
         private bool checkingPage;
         private DispatcherOperation pendingPage;
+        private bool categoryPending;
         private readonly HashSet<PageId> fresh=new HashSet<PageId>();
         private readonly Dictionary<PageId,WeakReference<FrameworkElement>> lastFocus=new Dictionary<PageId,WeakReference<FrameworkElement>>();
         private int visit;
@@ -42,23 +43,48 @@ namespace SpaceManager
             if(pendingPage==null)return;
             pendingPage.Abort();
             pendingPage=null;
+            if(categoryPending)
+            {
+                categoryPending=false;
+                Home.Surface.Reveal.Stop();
+                PageLocation.Text="";
+            }
             PagePending.Visibility=Visibility.Collapsed;
         }
-        // 仅交互式首次打开先给导航一帧。代码定位、启动及无动画模式仍可立即操作目标页。
+        // 先显示目的地，再构建首次使用的控件。即使关闭动画也先允许 WPF 绘制选中态。
+        // 快速改选会撤回旧请求，定位参数和目标页一起生效。
         internal void RequestPage(PageId id,Action prepare=null)
         {
             void ShowTarget(){prepare?.Invoke();Navigate(id);}
             CancelPendingPage();
-            if(Current==id || views.ContainsKey(id) || !MotionEnabled){ShowTarget();return;}
+            if(Current==id || fresh.Contains(id)){ShowTarget();return;}
             CheckPage(id);
-            PagePending.Visibility=Visibility.Visible;
             if(nav[(int)id].IsVisible)PageSelection.Select(nav[(int)id]);
-            pendingPage=Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>
+            AfterSelection(nav[(int)id].Content as string??"",ShowTarget);
+        }
+        internal void FirstCategory(string label,Action render)
+        {
+            CancelPendingPage();
+            CheckPage(PageId.Home);
+            categoryPending=true;
+            AfterSelection(label,()=>
+            {
+                categoryPending=false;
+                PageLocation.Text="";
+                if(Current==PageId.Home)render();
+            });
+        }
+        private void AfterSelection(string label,Action show)
+        {
+            PageLocation.Text=label;
+            System.Windows.Automation.AutomationProperties.SetName(PagePending,"正在打开"+PageLocation.Text);
+            PagePending.Visibility=Visibility.Visible;
+            pendingPage=Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>
             {
                 pendingPage=null;
                 PagePending.Visibility=Visibility.Collapsed;
                 if(shuttingDown)return;
-                ShowTarget();
+                show();
             }));
         }
         private void LeavePage(PageId page)

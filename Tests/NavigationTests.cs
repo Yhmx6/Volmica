@@ -75,7 +75,7 @@ namespace SpaceManager.Tests
                 });
                 Case("REF-01 • 移除当前目录中的测试文件后更新列表和多选",()=>
                 {
-                    win.OpenFiles(child,true,d.Id);SpinUntil(()=>win.Files.Listing.Items.Count==48);
+                    win.OpenFiles(child,true,d.Id);SpinUntil(()=>win.Current==PageId.Files && win.Files.Listing.Items.Count==48);
                     win.Files.Listing.SelectedIndex=0;
                     var name=((FileRow)win.Files.Listing.SelectedItem).Path;
                     Require(Ntfs.Under(name,Root));File.Delete(name);

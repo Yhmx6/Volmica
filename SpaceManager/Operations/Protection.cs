@@ -135,6 +135,11 @@ namespace SpaceManager
                     if(Ntfs.IsDrivePath(path) && Info.CI.Equals(Ntfs.Root(path),disk.Root))system.Add(path);
             protectedRoots.AddRange(system);
         }
+        internal static bool OrdinaryName(string name)=>
+            !string.IsNullOrWhiteSpace(name) && name.Trim()==name && !name.EndsWith(".",StringComparison.Ordinal) &&
+            name.IndexOfAny(Path.GetInvalidFileNameChars())<0 && !name.StartsWith(".WSM-",StringComparison.OrdinalIgnoreCase) &&
+            !System.Text.RegularExpressions.Regex.IsMatch(name,@"(?i)^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)") &&
+            !System.Text.RegularExpressions.Regex.IsMatch(name,@"[\u202a-\u202e\u2066-\u2069]");
         public static string CleanInput(string value)
         {
             var safe = Ntfs.Normalize(value);

@@ -30,6 +30,9 @@
     <Resource Include="Assets/App.ico" Condition="Exists('Assets/App.ico')" />
     <Resource Include="Assets/Mark.png" />
     <EmbeddedResource Include="Assets/Gilt.png" LogicalName="SpaceManager.Gilt.png" />
+    <EmbeddedResource Include="Assets/Paper*.png">
+      <LogicalName>SpaceManager.%(Filename)%(Extension)</LogicalName>
+    </EmbeddedResource>
     <Content Include="../使用说明.html" Link="使用说明.html" CopyToOutputDirectory="PreserveNewest" />
     <InternalsVisibleTo Include="SpaceManager.Tests" />
     <InternalsVisibleTo Include="SpaceManager.Evaluation" />

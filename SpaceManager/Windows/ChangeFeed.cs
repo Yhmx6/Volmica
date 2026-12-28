@@ -15,12 +15,14 @@ namespace SpaceManager
         private readonly string ignore;
         internal readonly string Root,Volume;
         private FileSystemWatcher watcher;
-        internal const int QuietMs = 3000, MaxWaitMs = 30000;
-        internal const int BatchIntervalMs = 6000;
+        // 连续写入保留 30 秒上限。安静后留出枚举、事务和显示时间。
+        internal const int QuietMs = 400, MaxWaitMs = 30000;
+        internal const int BatchIntervalMs = 900;
         private long nextBatch;
         private readonly Func<long> clock;
-        private readonly Dictionary<string, (long First, long Last)> pending =
-            new Dictionary<string, (long, long)>(Info.CI);
+        private long sequence;
+        private readonly Dictionary<string, (long First, long Last, long Version)> pending =
+            new Dictionary<string, (long, long, long)>(Info.CI);
         private long lost, retryAt;
         private int failures;
         internal int Count { get { lock (gate) return pending.Count; } }
@@ -71,9 +73,9 @@ namespace SpaceManager
                     if(disposed)return;
                     long now = clock();
                     if (pending.TryGetValue(parent, out var times))
-                        pending[parent] = (times.First, now);
+                        pending[parent] = (times.First, now, ++sequence);
                     else if (pending.Count < MaxFolders)
-                        pending.Add(parent, (now, now));
+                        pending.Add(parent, (now, now, ++sequence));
                     else if (continuous) Lost();
                     else { lost++; }
                 }
@@ -92,9 +94,21 @@ namespace SpaceManager
                 {
                     if (!Ntfs.Inside(folder, Root) || Ntfs.Inside(folder, ignore) || pending.ContainsKey(folder)) continue;
                     if (pending.Count >= MaxFolders) { Lost(); break; }
-                    pending.Add(folder, (now, now));
+                    pending.Add(folder, (now, now, ++sequence));
                 }
             }
+        }
+        // 全量扫描借阅当前事件。相同毫秒内同一目录也可能再次写入，不能靠时间戳确认。
+        internal Dictionary<string,long> Capture()
+        {
+            lock(gate) return pending.ToDictionary(x=>x.Key,x=>x.Value.Version,Info.CI);
+        }
+        internal void Confirm(Dictionary<string,long> batch)
+        {
+            lock(gate)
+                foreach(var item in batch)
+                    if(pending.TryGetValue(item.Key,out var current) && current.Version==item.Value)
+                        pending.Remove(item.Key);
         }
         internal void Completed()
         {
@@ -102,7 +116,7 @@ namespace SpaceManager
         }
         // 不同目录错峰写入时，将同一卷上已安静的目录一起交给索引。
         // 用户刷新、操作完成和 30 秒内仍在写入的热点目录不受额外间隔影响。
-        internal string[] TakeForPublication()
+        internal string[] TakeForPublication(bool consume=true)
         {
             lock(gate)
             {
@@ -110,12 +124,12 @@ namespace SpaceManager
                 long now=clock();
                 if(now<nextBatch && !pending.Values.Any(x=>now-x.First>=MaxWaitMs))
                     return Array.Empty<string>();
-                var ready=Take(false);
+                var ready=Take(false,consume);
                 if(ready.Length>0)nextBatch=now+BatchIntervalMs;
                 return ready;
             }
         }
-        internal string[] Take(bool immediate)
+        internal string[] Take(bool immediate,bool consume=true)
         {
             lock (gate)
             {
@@ -124,7 +138,7 @@ namespace SpaceManager
                 if (!immediate && now < retryAt) return Array.Empty<string>();
                 var due = pending.Where(x => immediate || now - x.Value.Last >= QuietMs ||
                     now - x.Value.First >= MaxWaitMs).Select(x => x.Key).ToArray();
-                foreach (var dir in due) pending.Remove(dir);
+                if(consume)foreach (var dir in due) pending.Remove(dir);
                 return due;
             }
         }

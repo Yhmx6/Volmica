@@ -114,6 +114,7 @@ namespace SpaceManager
             Link(data, "另存本机备份", Backup, hint: "包含应用、标签、合集、关联、纠正与操作记录。不含文件索引和模型密钥。");
 
             var help = Group("帮助与关于");
+            Link(help, "诊断摘要", Diagnostics, "仅本机", "只显示版本、最近一次记录的错误类别和处理步骤，不自动发送。");
             Link(help, "快捷键", Shortcuts);
             Link(help, "文件处理规则", FileRules);
             Link(help, "离线使用说明", () => host.Try(Shell.OpenGuide), "F1");
@@ -280,6 +281,13 @@ namespace SpaceManager
             }
         }
 
+        private void Diagnostics()
+        {
+            var panel=new StackPanel();
+            Ui.Text(SupportSummary.Latest,"Body").Gap(4).AddTo(panel);
+            Ui.Explanation("摘要仅在本次运行中保留。不含私人路径、问答、密钥或资料库。需要反馈时，请只提供这段摘要和必要的复现步骤。","Body","Dim",13).Gap(14).AddTo(panel);
+            host.ShowPanel("诊断摘要",panel,width:480,key:"sheet:diagnostics");
+        }
         private void DataLocation()
         {
             var content = new StackPanel();
@@ -412,11 +420,11 @@ namespace SpaceManager
             Row(views.right, "末条记录", "End");
             host.ShowPanel("快捷键", body, width: 584, key: "sheet:shortcuts");
         }
-        private void Backup()
+        private async void Backup()
         {
             if (!host.Idle())
                 return;
-            if (!Ui.Confirm(host, "备份本机数据", "备份包含私人路径、标签及旧版记录，不包含应用和资料文件本身。请选择只有自己可访问的位置。备份不加密，不包含 Windows 系统历史。", "选择保存位置"))
+            if (!Ui.Confirm(host, "备份本机数据", "备份包含私人路径、标签和旧版记录，未加密。请选择只有自己可访问的新位置。备份不含原文件、Windows 系统历史或模型授权。主库和目标盘各需一份副本的空间，可在后台备份时取消。", "选择保存位置"))
                 return;
             var dialog = new Microsoft.Win32.SaveFileDialog
             {
@@ -429,12 +437,7 @@ namespace SpaceManager
             };
             if (dialog.ShowDialog(host) != true)
                 return;
-            host.Try(() =>
-            {
-                new FilePolicy(host.Data, host.Db.DirectoryPath).Guard(System.IO.Path.GetDirectoryName(dialog.FileName), true);
-                host.Db.BackupTo(dialog.FileName);
-                host.Toast("本机备份已保存并通过完整性检查。");
-            });
+            await host.BackupProfile(dialog.FileName);
         }
         private void Check(StackPanel parent, string caption, string key, string hint = null, bool invert = false)
         {

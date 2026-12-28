@@ -89,6 +89,7 @@ namespace SpaceManager
         }
         internal void UpdateAmounts()=>Apply();
         private bool resetPending;
+        private string displayedStatus="";
         private void Apply(bool reset=false)
         {
             if(!ready)return;
@@ -97,24 +98,26 @@ namespace SpaceManager
             reset=resetPending;resetPending=false;
             var book=host.History;
             var items=book.Items.Where(r=>!host.Privacy.Owner(r.Id)).ToList();
-            Current.Text = book.Status;
+            Current.Text = displayedStatus = book.Status;
             Current.Help(book.Issue != "" ? book.Issue : "Windows 系统历史  ·  " + book.Status);
-            Total.Text=items.Count.ToString("N0",Info.Display);
-            Timed.Text=items.Count(r=>r.Source==Kind.App).ToString("N0",Info.Display);
-            Mapped.Text=items.Count(r=>r.Source==Kind.Game).ToString("N0",Info.Display);
+            bool unavailable=book.Issue!="" && !book.ReadAt.HasValue;
+            string CountLabel(int count)=>unavailable?"—":count.ToString("N0",Info.Display);
+            Total.Text=CountLabel(items.Count);
+            Timed.Text=CountLabel(items.Count(r=>r.Source==Kind.App));
+            Mapped.Text=CountLabel(items.Count(r=>r.Source==Kind.Game));
             void Label(TabItem tab, string name, TextBlock amount)
             {
-                var info = name + "  " + amount.Text;
+                var info = name + (unavailable?"  数量未知":"  "+amount.Text);
                 AutomationProperties.SetName(tab, info);
-                tab.Help(info + " 项");
+                tab.Help(unavailable?book.Issue:info+" 项");
             }
             Label(AllUsage, "全部", Total);
             Label(AppUsage, "应用", Timed);
             Label(GameUsage, "游戏", Mapped);
             FitSummary();
-            string find=(UsageFind.Text??"").Trim();
+            string find=SearchText.Key((UsageFind.Text??"").Trim());
             Hint.Visibility=Ui.Show(UsageFind.Text.Length == 0);
-            var selection=items.Where(r=>(find==""||r.Name.IndexOf(find,StringComparison.CurrentCultureIgnoreCase)>=0) &&
+            var selection=items.Where(r=>(find==""||SearchText.Contains(r.Name,find)) &&
                 (Scope.SelectedIndex switch {
                     1=>r.Source==Kind.App,2=>r.Source==Kind.Game,_=>true
                 }));
@@ -132,7 +135,7 @@ namespace SpaceManager
             bool failed = book.Issue != "" && items.Count == 0;
             ResultMark.Subject = items.Count > 0 ? EmptySubject.Search : EmptySubject.Stats;
             Empty.Visibility = Ui.Show(!hasResults);
-            Empty.Text = failed ? book.Issue : items.Count == 0 ? "暂无使用记录" : "没有匹配的记录";
+            Empty.Text = items.Count == 0 ? book.EmptyMessage : "没有匹配的记录";
             Empty.Help(failed ? book.Issue : items.Count == 0 ? "在应用里刷新登记或在详情中关联主程序。" : "试试其他名称或筛选条件。");
             LeaderHeader.Visibility = SpanNote.Visibility = Ui.Show(hasResults);
             Retry.Visibility = Ui.Show(failed);
@@ -222,7 +225,7 @@ namespace SpaceManager
             Set("StatsDate", width >= 870 || recent ? (width >= 980 ? 161 : 137) : 0);
             double track = width >= 970 ? Math.Min(362, width * .225) : width >= 870 ? 117 :
                 width >= 730 ? 110 : recent || storage ? 0 : 74;
-            Set("StatsMeterWidth", track);
+            Set("StatsMeterWidth", width < 605 ? 0 : track);
         }
         private void WindowResized(object sender, SizeChangedEventArgs e)
         {
@@ -350,7 +353,7 @@ namespace SpaceManager
         private void SaveReport(object sender,RoutedEventArgs e)
         {
             if(host.History.Loading || visible.Length==0 || !host.Idle())return;
-            string text=ExportHtml(visible,host.History.Status);
+            string text=ExportHtml(visible,displayedStatus);
             if(!Ui.Confirm(host,"导出 Windows 使用历史","导出当前筛选的 "+visible.Length+" 条记录，含名称、类别、已核实占用、使用时长、前台次数和最近记录，不含路径。请妥善保管。","选择保存位置"))return;
             var dlg=new SaveFileDialog{Title="另存离线报告",Filter="HTML 报告|*.html",DefaultExt=".html",FileName="Windows 使用历史-"+Info.Day(DateTime.Today)+".html",OverwritePrompt=false};
             if(dlg.ShowDialog(host)!=true)return;

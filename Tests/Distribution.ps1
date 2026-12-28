@@ -1,55 +1,52 @@
 param(
-    [Parameter(Mandatory=$true)][string]$DotNet,
-    [Parameter(Mandatory=$true)][string]$SevenZip,
-    [string]$OutFolder=''
+    [Parameter(Mandatory)][string]$DotNet,
+    [Parameter(Mandatory)][string]$SevenZip,
+    [Parameter(Mandatory)][string]$MakeNSIS,
+    [Parameter(Mandatory)][string]$Artifacts,
+    [Parameter(Mandatory)][string]$ExpectedVersion,
+    [Parameter(Mandatory)][string]$OfflineSource,
+    [string]$Architecture='win-x64',
+    [string]$OutFolder
 )
-# 普通用户运行，仅解开正式安装文件，不运行安装程序。所有重建写入全新独立目录。
+# PowerShell 7。在新目录从白名单源码离线重建，不启动产品或安装器。
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
+[Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $src=Split-Path -Parent $PSScriptRoot
-$dist=Join-Path $src 'dist'
-$payload=Join-Path $dist 'volmica-payload'
-$version=[Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $payload 'Volmica.exe')).ProductVersion
-if ($version -notmatch '^\d+\.\d+\.\d+$'){throw '请先在源码根目录完成正式构建'}
-$stage=if($OutFolder){[IO.Path]::GetFullPath($OutFolder)}else{Join-Path $dist ('rebuild-'+[Guid]::NewGuid().ToString('N'))}
-if(Test-Path -LiteralPath $stage){throw '需要一个新的重建目录。'}
+. "$src\Deployment\Artifacts.ps1"
+$c=Resolve-Candidate $Artifacts $ExpectedVersion $Architecture
+Assert-Portable $c
+$stage=if($OutFolder){[IO.Path]::GetFullPath($OutFolder)}else{Join-Path $src ('dist\rebuild-'+[Guid]::NewGuid().ToString('N'))}
+if(Test-Path -LiteralPath $stage){throw '重建需要全新目录'}
 New-Item -ItemType Directory -Path $stage|Out-Null
-$archive=Join-Path $stage ("Volmica-"+$version+"-源码.zip")
-& (Join-Path $src 'PackageSource.ps1') -Destination $archive
+Assert-OrdinaryPath $stage
+$installer=Expand-CheckedInstaller $c $SevenZip (Join-Path $stage 'setup')
+$archive=Join-Path $stage "Volmica-$ExpectedVersion-源码.zip"
+& "$src\PackageSource.ps1" -Destination $archive
 $clean=Join-Path $stage 'from-source'
-$portable=Join-Path $stage 'portable'
-$installer=Join-Path $stage 'setup'
-$prefix=Join-Path $dist ("Volmica-"+$version+"-win10-x64-")
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$clean,[Text.Encoding]::UTF8)
-[IO.Compression.ZipFile]::ExtractToDirectory(($prefix+'portable.zip'),$portable,[Text.Encoding]::UTF8)
-& $SevenZip x -y -bd -sccUTF-8 ('-o'+$installer) ($prefix+'setup.exe') | Out-Null
-if($LASTEXITCODE -ne 0){throw '无法提取安装程序'}
-if(!(Test-Path -LiteralPath (Join-Path $portable 'portable.mode')) -or @(Get-ChildItem $portable -File -Recurse -Force).Count -ne 20){throw '便携标记或清单异常'}
-if(Test-Path -LiteralPath (Join-Path $installer 'portable.mode')){throw '安装程序含便携标记'}
-$log=Join-Path $stage 'clean-build.log'
-& (Join-Path $clean 'Build.ps1') -DotNet $DotNet -PortableOnly 2>&1 | Tee-Object -FilePath $log | Where-Object {$_ -match '^PASS=|FAIL |个警告|个错误'}
-if($LASTEXITCODE){throw '交付源码重建没有完成。'}
-$rebuilt=Join-Path $clean 'dist\volmica-payload'
-$items=Get-ChildItem -LiteralPath $payload -Recurse -File -Force
-if (@($items).Count -ne 19 -or @(Get-ChildItem -LiteralPath $rebuilt -File -Recurse -Force).Count -ne 19){throw '程序文件数量异常'}
-if((Get-FileHash -LiteralPath (Join-Path $payload 'LICENSE.txt')).Hash -ne (Get-FileHash -LiteralPath (Join-Path $src 'LICENSE.txt')).Hash){throw '项目许可证与源码不符'}
-$checks=foreach($f in ($items|Sort-Object FullName)){
-    $rel=[IO.Path]::GetRelativePath($payload,$f.FullName)
-    $sha=(Get-FileHash -LiteralPath $f.FullName -Algorithm SHA256).Hash
-    foreach($location in @($portable,$installer,$rebuilt)){
-        if ((Get-FileHash -LiteralPath (Join-Path $location $rel)).Hash -ne $sha){throw "四方校验失败 $rel"}
+$opts=@{}
+if($ExpectedVersion.Contains('-ui.preview.')){$opts.PreviewVersion=$ExpectedVersion}
+& "$clean\Build.ps1" -DotNet $DotNet -MakeNSIS $MakeNSIS -OfflineSource $OfflineSource -Architecture $Architecture -SkipTests @opts 2>&1 |
+    Tee-Object -FilePath (Join-Path $stage 'clean-build.log') | Where-Object {$_ -match '警告|错误|Warning|Error'}
+if($LASTEXITCODE){throw '归档重建失败'}
+$rebuilt=Resolve-Candidate "$clean\dist\$ExpectedVersion" $ExpectedVersion $Architecture
+Assert-Portable $rebuilt
+$reinstaller=Expand-CheckedInstaller $rebuilt $SevenZip (Join-Path $stage 'rebuilt-setup')
+$checks=foreach($name in Get-CommonFiles){
+    $sha=(Get-FileHash -LiteralPath (Join-Path $c.Payload $name)).Hash
+    foreach($folder in @($installer,$rebuilt.Payload,$reinstaller)){
+        if((Get-FileHash -LiteralPath (Join-Path $folder $name)).Hash -ne $sha){throw "重建不符 $name"}
     }
-    "$sha  $($rel.Replace('\','/'))"
+    "$sha  $($name.Replace('\','/'))"
 }
-foreach($folder in @($portable,$installer,$payload,$rebuilt)){
-    $unexpected=@(Get-ChildItem -LiteralPath $folder -Recurse -Force | Where-Object {
-        $_.FullName -match '\\Data(?:\\|$)|\.(?:db|cred|sqlite|log|pdb|json|ps1|cs|lnk)$' -or $_.Attributes -band [IO.FileAttributes]::ReparsePoint})
-    if($unexpected.Count){throw '发现数据、调试文件或链接'}
+$engine='engine\Volmica.Setup.exe'
+if((Get-FileHash -LiteralPath (Join-Path $c.Root $engine)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $rebuilt.Root $engine)).Hash){throw '重建的安装辅助程序不符'}
+foreach($name in @('LICENSE.txt','使用说明.html')+@(Get-NoticeFiles | ForEach-Object {"ThirdParty\$_"})){
+    if((Get-FileHash -LiteralPath (Join-Path $src $name)).Hash -ne (Get-FileHash -LiteralPath (Join-Path $c.Payload $name)).Hash){throw "源码随附文本不符 $name"}
 }
 $checks|Set-Content -LiteralPath (Join-Path $stage '程序文件SHA256.txt') -Encoding utf8
-"版本 $version，正式输出 / 便携包 / 安装包 / 源码重建的 19 个程序与许可文件 SHA-256 全部一致。"
-"主程序 "+(Get-FileHash -LiteralPath (Join-Path $payload 'Volmica.exe')).Hash
-"源码包 "+(Get-FileHash -LiteralPath $archive).Hash
-"安装包 "+(Get-FileHash -LiteralPath ($prefix+'setup.exe')).Hash
-"便携包 "+(Get-FileHash -LiteralPath ($prefix+'portable.zip')).Hash
-"校验目录 $stage"
+"版本 $ExpectedVersion $Architecture，两次构建、两份 ZIP 与两份 NSIS 共用文件逐项一致，共 $($checks.Count) 项。辅助程序一致。"
+foreach($file in @($archive,$c.Setup,$c.Archive,(Join-Path $c.Payload Volmica.exe),(Join-Path $c.Root $engine))){
+    (Get-FileHash -LiteralPath $file).Hash+'  '+(Split-Path $file -Leaf)
+}

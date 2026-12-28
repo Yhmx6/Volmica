@@ -55,6 +55,7 @@ namespace SpaceManager
                     await GoAsync(path,false,folderDepth,id,key);
                     host.DirectoryRefreshed(id,path);
                 }
+                if(item.MappingPending){host.Toast(item.Note,true);return;}
                 host.Toast("已"+(rename?"更名为 ":"创建 ")+name+"。可在操作记录查看。");
             }
             catch(Exception ex){host.Toast(Info.ShortError(ex),true);}

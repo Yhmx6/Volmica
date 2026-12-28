@@ -152,6 +152,7 @@ namespace SpaceManager.Tests
             try
             {
                 w.Width=1376;w.Height=830;w.OpenFiles(folder,true,volume.Id);
+                SpinUntil(()=>w.Current==PageId.Files);
                 var f=w.Files;
                 SpinUntil(()=>f.Listing.Items.Count==134 && f.Listing.IsVisible);Pump(220);
                 var l=f.Listing;

@@ -20,7 +20,6 @@ namespace SpaceManager
     }
     internal sealed partial class FileIndex
     {
-        private readonly SemaphoreSlim searches=new SemaphoreSlim(1);
         private static long Active(IndexSql db,Volume volume)
         {
             if(volume==null || volume.IndexError!=null)throw new IOException("该卷需要重新核对，请按 F5。");
@@ -213,76 +212,5 @@ WHERE r.g=$0 AND r.n=$1 GROUP BY d.kind",r=>
             return item;
         }
 
-        internal AnalysisPage Search(NavFrame f,Snapshot snapshot,Dictionary<string,Preference> prefs,CancellationToken token,PrivateSpace privacy=null)
-        {
-            var output=new AnalysisPage {Note="查找应用、游戏、项目、文件夹及文件。每项标注所在磁盘。"};
-            string query=f.Query.Trim();
-            if(query.Length==0)return output;
-            searches.Wait(token);
-            try
-            {
-                bool Matches(string name)=>name?.IndexOf(query,StringComparison.OrdinalIgnoreCase)>=0;
-                var hits=new List<AnalysisRow>();
-                foreach(var a in snapshot.Apps)
-                {
-                    if(privacy?.Owner(a.Id)==true)continue;
-                    if(!Matches(a.Name) && !Matches(a.Publisher) && !(prefs.TryGetValue(a.Id,out var pref) && Matches(pref.Tags))) continue;
-                    hits.Add(new AnalysisRow{Volume=f.Volume,Name=a.Name,Category=Kind.App,Role=a.Kind+" · 应用",Owner=a.Id,Mode="app",Bytes=a.SizeOn(),Reason=a.Publisher});
-                }
-                foreach(var disk in snapshot.Volumes.Where(v=>v.Generation>0))
-                foreach(var group in disk.Breakdown.Where(x=>Matches(x.Title) && privacy?.Hidden(x,disk.Id)!=true && !snapshot.Apps.Any(a=>a.Id==x.Owner)))
-                    hits.Add(new AnalysisRow{Volume=disk.Id,Name=group.Title,Mode="places",Directory=true,Owner=group.Owner,Category=group.Kind,
-                        Role=disk.Name+" · "+group.Kind,Path=group.Path,Bytes=group.Bytes,Reason=group.Reason});
-                var sorted=f.ByName?hits.OrderBy(x=>x.Name,Info.CI):hits.OrderByDescending(x=>x.Bytes);
-                int offset=f.Page*f.Size;
-                output.Items.AddRange(sorted.Skip(offset).Take(f.Size));
-                output.Total=hits.Count;
-                token.ThrowIfCancellationRequested();
-                using var db=Read();
-                using var cancel=db.CancelOn(token);
-                string pattern="%"+query.Replace(@"\",@"\\").Replace("%",@"\%").Replace("_",@"\_")+"%";
-                // 先限定命中集，再取当前页。取消后不会将旧条件的结果交给新页面。
-                string filter=@" FROM head h CROSS JOIN entry e ON e.g=h.g
-WHERE e.name LIKE $0 ESCAPE '\' AND e.n>1 AND e.skip IS NULL AND e.k<>''";
-                if(privacy?.Active==true)
-                {
-                    RegisterVisibility(db,privacy);
-                    filter+=VisibleEntry("h.vol");
-                }
-                // 多取一行即可识别末页。精确名称和无结果搜索只需走一次名称匹配。
-                long rows=-1;
-                int take=f.Size-output.Items.Count;
-                int skip=Math.Max(0,offset-hits.Count);
-                if(take>0)
-                {
-                    int seen=0;
-                    var order=f.ByName?" ORDER BY e.name COLLATE NOCASE,e.g,e.n":" ORDER BY e.bytes DESC,e.g,e.n";
-                    var sql=@"WITH matches AS MATERIALIZED (SELECT h.vol,e.g,e.n"+filter+order+@" LIMIT $1 OFFSET $2)
-SELECT hit.vol,e.name,e.k,e.folder,ifnull(e.dir,p.dir),coalesce(e.bytes,(SELECT sum(bytes) FROM roll WHERE g=e.g AND n=e.n),0),
- e.logical,d.kind,d.owner,d.role,d.why,d.related,e.bill FROM matches hit CROSS JOIN entry e ON e.g=hit.g AND e.n=hit.n
- LEFT JOIN entry p ON p.g=e.g AND p.n=e.p LEFT JOIN decision d ON d.t=CASE WHEN e.bill=0 THEN e.tag ELSE e.bill END"+order;
-                    db.Read(sql,r=>
-                    {
-                        token.ThrowIfCancellationRequested();
-                        if(++seen>take)return;
-                        var disk=snapshot.Drive(r.GetString(0));if(disk==null)return;
-                        bool dir=r.GetInt32(3)!=0;string name=r.GetString(1);
-                        string Column(int i)=>r.IsDBNull(i)?"":r.GetString(i);
-                        var file=dir?r.GetString(4):Ntfs.Combine(r.GetString(4),name);
-                        output.Items.Add(new AnalysisRow{Volume=disk.Id,Name=name,Directory=dir,Key=r.GetString(2),Path=file,
-                            Bytes=r.GetInt64(5),Logical=r.IsDBNull(6)?null:(long?)r.GetInt64(6),Category=Column(7),Owner=Column(8),
-                            Role=disk.Name+" · "+(!disk.Online?"离线 · ":"")+(dir?"文件夹":r.GetInt64(12)==0?"硬链接 · 未重复计入":Column(9)),
-                            Reason=Column(10),Related=Column(11)});
-                    },pattern,(long)take+1,skip);
-                    if(seen<=take && (seen!=0 || skip==0))rows=(long)skip+seen;
-                }
-                token.ThrowIfCancellationRequested();
-                if(rows<0)rows=db.Long("SELECT count(*)"+filter,pattern);
-                output.Total=(int)Math.Min(int.MaxValue,hits.Count+rows);
-                output.Note="跨盘搜索 · "+hits.Count+" 个应用或分类对象，"+rows.ToString("N0")+" 个文件或目录。搜索结果按路径展示，不参与容量合计。";
-                return output;
-            }
-            finally{searches.Release();}
-        }
     }
 }

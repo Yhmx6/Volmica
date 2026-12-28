@@ -12,12 +12,26 @@ namespace SpaceManager
         internal readonly SqliteConnection Db;
         private SqliteTransaction tx;
         internal SqliteTransaction Transaction => tx;
+        internal bool UsedNameFallback {get;private set;}
+        internal void EnableNameSearch()=>
+            Db.CreateFunction<string,string,bool>("name_contains",(name,key)=>
+            {
+                UsedNameFallback=true;
+                return SearchText.Contains(name,key);
+            },isDeterministic:true);
         private readonly Dictionary<string,SqliteCommand> prepared=new Dictionary<string,SqliteCommand>();
         internal bool PendingLookups {get;private set;}
-        internal IndexSql(string file,bool write,bool firstScan=false)
+        // 仅供本机分段计时，按阶段打点，不记录文件名、路径和文件身份。
+        internal Action<string> Phase {get;set;}
+        private bool? hasAlias;
+        internal bool HasAlias => hasAlias??=Long("SELECT 1 FROM pragma_table_info('entry') WHERE name='search_alias'")!=0;
+        internal bool HasSearchIndex => HasAlias && Long("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='by_search_size' AND tbl_name='entry'")!=0;
+        internal IndexSql(string file,bool write,bool firstScan=false,bool searchMaintenance=false,bool searchReader=false)
         {
+            if(searchReader && (write || firstScan) || searchMaintenance && (!write || firstScan))throw new ArgumentException();
             Db=new SqliteConnection(new SqliteConnectionStringBuilder{
-                DataSource=file,Mode=write?SqliteOpenMode.ReadWriteCreate:SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=6
+                DataSource=file,Mode=searchMaintenance?SqliteOpenMode.ReadWrite:write?SqliteOpenMode.ReadWriteCreate:SqliteOpenMode.ReadOnly,
+                Pooling=false,DefaultTimeout=6
             }.ToString());
             try
             {
@@ -30,6 +44,14 @@ namespace SpaceManager
                 {
                     long version=Long("PRAGMA user_version");
                     if(version>1)throw new IOException("文件索引由更高版本创建，已保留原数据。");
+                    if(searchMaintenance)
+                    {
+                        // 只打开现有库。所有结构和数据改动都由调用方在同一事务内提交。
+                        if(version!=1 || !Info.CI.Equals(Text("PRAGMA journal_mode"),"wal"))
+                            throw new IOException("当前索引不支持就地加速，已保留原数据。");
+                        Exec("PRAGMA synchronous=FULL");
+                        return;
+                    }
                     Exec("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA wal_autocheckpoint=2048; PRAGMA journal_size_limit=16777216;");
                     if(version==0)Initialize();
                     // 空库首次导入时在记录写完后顺序建索引。旧库不删除任何索引，普通写入也能补齐中断的首扫。
@@ -41,17 +63,51 @@ namespace SpaceManager
                     Exec(FileIndex.ReferenceSchema);
                     Exec(SpaceHistory.Init);
                 }
-                else {Exec("PRAGMA query_only=ON;");tx=Db.BeginTransaction(deferred:true);}
+                else
+                {
+                    Exec("PRAGMA query_only=ON;");
+                    if(searchReader)TryReadMapping(file);
+                    tx=Db.BeginTransaction(deferred:true);
+                }
             }
             catch {Db.Dispose();throw;}
         }
+        // 仅大索引的独立只读搜索连接使用。通过 SQLite 读取 WAL 和主文件，仍在同一事务内核对版本、总数与页面。
+        private void TryReadMapping(string file)
+        {
+            if(!Environment.Is64BitProcess)return;
+            try
+            {
+                if(new FileInfo(file).Length<16L*1024*1024)return;
+                var disk=new DriveInfo(Path.GetPathRoot(file));
+                if(disk.DriveType==DriveType.Fixed && Info.CI.Equals(disk.DriveFormat,"NTFS"))
+                    Long("PRAGMA mmap_size=536870912"); // 每个搜索连接至多映射 512 MiB，关闭连接即释放。
+            }
+            catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or SqliteException or ArgumentException)
+            {
+                // 可选的读取优化不可用时继续使用普通页面缓存。
+            }
+        }
+
         internal void EnsureLookups()
         {
             Exec("CREATE INDEX IF NOT EXISTS by_parent ON entry(g,p,n)");
             Exec("CREATE INDEX IF NOT EXISTS by_identity ON entry(g,k) WHERE k<>''");
             Exec(ProductArtwork.CreateIndex);
             Exec(LocalClassifier.CreatePlatformIndex);
+            if(HasAlias)EnsureSearchIndex();
             PendingLookups=false;
+        }
+        internal void EnsureSearchIndex()=>Exec(@"CREATE INDEX IF NOT EXISTS by_search_size
+ ON entry(g,bytes DESC,n,name,search_alias) WHERE n>1 AND skip IS NULL AND k<>'' AND folder=0");
+
+        // 读旧库和零散通知不会发起迁移。完整扫描时只加可空列，旧代和旧程序的写入仍可读。
+        internal void PrepareSearchIndex(bool deferLookup=false)
+        {
+            if(HasAlias)return;
+            Exec("ALTER TABLE entry ADD COLUMN search_alias TEXT");
+            hasAlias=true;
+            if(!PendingLookups && !deferLookup)EnsureSearchIndex();
         }
         private void Initialize()
         {
@@ -67,7 +123,7 @@ CREATE TABLE dirty(vol TEXT NOT NULL,path TEXT NOT NULL,seq INTEGER NOT NULL,PRI
 -- 文件路径由父目录和名称拼接，避免保存百万次冗长的父路径。
 CREATE TABLE entry(g INTEGER NOT NULL,n INTEGER NOT NULL,p INTEGER NOT NULL,depth INTEGER NOT NULL,
  name TEXT NOT NULL,k TEXT NOT NULL,folder INTEGER NOT NULL,dir TEXT,bytes INTEGER,logical INTEGER,
- changed INTEGER,links INTEGER,flags INTEGER,skip TEXT,marker TEXT,tag INTEGER NOT NULL DEFAULT 0,bill INTEGER NOT NULL DEFAULT 0,
+ changed INTEGER,links INTEGER,flags INTEGER,skip TEXT,marker TEXT,tag INTEGER NOT NULL DEFAULT 0,bill INTEGER NOT NULL DEFAULT 0,search_alias TEXT,
  PRIMARY KEY(g,n)) WITHOUT ROWID;
 CREATE INDEX skipped ON entry(g,skip) WHERE skip IS NOT NULL;
 CREATE INDEX markers ON entry(g,marker) WHERE marker IS NOT NULL;
@@ -144,6 +200,7 @@ PRAGMA user_version=1;");
             insertEntry?.Dispose();assignEntry?.Dispose();insertDecision?.Dispose();
             foreach(var cmd in prepared.Values)cmd.Dispose();
             tx?.Dispose();Db.Dispose();
+            Phase?.Invoke("writer-closed");
         }
     }
 
@@ -152,6 +209,7 @@ PRAGMA user_version=1;");
         private readonly Store store;
         internal string FileName {get; private set;}
         private readonly object writer=new object();
+        internal Action<string> Phase {get;set;}
         internal FileIndex(Store store)
         {
             this.store=store;
@@ -180,7 +238,7 @@ PRAGMA user_version=1;");
         }
         internal IndexSql Read()=>new IndexSql(FileName,false);
         internal IndexSql Write()=>new IndexSql(FileName,true);
-        internal IndexSql ScanWriter(bool firstScan)=>new IndexSql(FileName,true,firstScan);
+        internal IndexSql ScanWriter(bool firstScan)=>new IndexSql(FileName,true,firstScan){Phase=Phase};
         internal bool Exists=>File.Exists(FileName);
         internal static long Head(IndexSql sql,string vol)=>sql.Long("SELECT g FROM head WHERE vol=$0",vol);
         internal void MarkDirty(string vol,IEnumerable<string> paths,long seq)

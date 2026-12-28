@@ -108,6 +108,11 @@ namespace SpaceManager
         internal bool Owner(string owner,string volume=null)=>Active && !string.IsNullOrEmpty(owner) &&
             (owners.Contains(owner) || areas.Count!=0 && areas.Contains(Id(volume,owner)));
         internal bool Entity(string volume,string key)=>HasFiles && !string.IsNullOrEmpty(key) && files.Contains(Id(volume,key));
+        internal IEnumerable<string> RootsOn(string volume)
+        {
+            string prefix=Id(volume,"");
+            return paths.Where(x=>x.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)).Select(x=>x.Substring(prefix.Length));
+        }
         internal bool Path(string volume,string path,string key=null)
         {
             if(!Active)return false;

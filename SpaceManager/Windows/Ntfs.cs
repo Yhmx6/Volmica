@@ -80,7 +80,7 @@ namespace SpaceManager
         }
     }
     /// <summary>只接受本机盘符规范路径。扫描只读属性，不跟随联接或读取云端内容。</summary>
-    internal static class Ntfs
+    internal static partial class Ntfs
     {
         public const uint Reparse = 0x400, Offline = 0x1000, Sparse = 0x200, Compressed = 0x800, Encrypted = 0x4000;
         public const uint ReadOnly = 1, Hidden = 2, SystemAttr = 4, DirectoryFlag = 16;

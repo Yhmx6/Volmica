@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Text.RegularExpressions;
 using System.ComponentModel;
 using System.Runtime.InteropServices;
 using System.Threading;
@@ -17,10 +16,7 @@ namespace SpaceManager
 
         internal static string NameTarget(string parent,string name)
         {
-            if(string.IsNullOrWhiteSpace(name)||name.Trim()!=name || name.EndsWith(".",StringComparison.Ordinal) ||
-                name.IndexOfAny(Path.GetInvalidFileNameChars())>=0 || name.StartsWith(".WSM-",StringComparison.OrdinalIgnoreCase)||
-                Regex.IsMatch(name,@"(?i)^(con|prn|aux|nul|conin\$|conout\$|com[0-9¹²³]|lpt[0-9¹²³])\s*(\.|$)") ||
-                Regex.IsMatch(name,@"[\u202a-\u202e\u2066-\u2069]"))
+            if(!FilePolicy.OrdinaryName(name))
                 throw new IOException("请使用普通名称，不含路径、系统保留名、首尾空格或结尾句点。");
             var full=FilePolicy.CleanInput(Path.Combine(parent,name));
             if(full.Length>248 || !Ntfs.Same(Path.GetDirectoryName(full),parent))throw new IOException("名称过长或目标超出当前目录。");
@@ -94,6 +90,15 @@ namespace SpaceManager
                 }
                 item.Step=ItemStep.Complete;item.Note=job.Note=rename?"已在原文件夹内更名。":"已新建空文件夹。";
                 job.State="已完成";
+                if(rename)
+                {
+                    // 句柄已关闭，再逐项确认子项身份。只有完整的清单可以跟随改名。
+                    foreach(var file in item.Files)file.NewKey=file.Key;
+                    VerifyCopy(item,target,CancellationToken.None,false);
+                    item.Relocated=true;
+                    PersistLocation(job,item);
+                    if(item.MappingPending){job.State="需核对";job.Note=item.Note;}
+                }
             }
             catch(Exception ex)
             {

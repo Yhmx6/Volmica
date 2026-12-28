@@ -91,8 +91,8 @@ namespace SpaceManager
                 ShowInTaskbar = false,
                 Width = Math.Min(single ? 676 : 855, ActualWidth - 32),
                 Height = Math.Min(single ? 445 : plan.Items.Count == 1 ? 600 : 735, ActualHeight - 12),
-                MinWidth = 598,
-                MinHeight = 445
+                MinWidth = Math.Min(598, Math.Max(448, ActualWidth - 32)),
+                MinHeight = Math.Min(445, Math.Max(398, ActualHeight - 12))
             };
             w.SetResourceReference(Control.BackgroundProperty, "DialogSurface");
             w.SetResourceReference(Control.ForegroundProperty, "Ink");
@@ -188,7 +188,15 @@ namespace SpaceManager
             if(plan.Type==WorkType.Move && plan.Items.Any(i=>i.ReviewOnly))
                 choices.Children.Insert(0,Ui.Btn("改为预览复制",()=>{choose("copy");w.DialogResult=false;},"Link").Gap(0,0,0,10));
             var note = plan.JobCount == 0 ? "保留全部原件" : "仅处理待确认的 " + plan.JobCount + " 项";
-            Ui.Pair(Ui.Text(note, "Hint", "Sub", 13), choices).AddTo(foot);
+            var noteLabel=LibraryUi.Trimmed(note,13,"Sub");
+            noteLabel.ToolTip=note;
+            if (w.MinWidth<530 && choices.Children.Count>2)
+            {
+                noteLabel.AddTo(foot);
+                choices.HorizontalAlignment=HorizontalAlignment.Right;
+                choices.AddTo(foot);
+            }
+            else Ui.Pair(noteLabel, choices).AddTo(foot);
             var frame=Ui.DialogFrame(w,true);
             frame.Padding=new Thickness(19,10,19,14);
             frame.Child=root;
@@ -207,6 +215,7 @@ namespace SpaceManager
                 Reload();
                 return;
             }
+            long version=done.Updated;
             Prefs = Db.Preferences();
             History.Bind(Data,Prefs);
             if (views.TryGetValue(PageId.Files, out var files))
@@ -236,8 +245,9 @@ namespace SpaceManager
                     }
                     else notes.Add(group.Key.TrimEnd('\\')+" 暂无在线索引，文件操作结果已保留");
                 }
-                done.IndexNote = string.Join("  ·  ", notes);
-                Db.SaveJob(done);
+                string note=string.Join("  ·  ", notes);
+                if(shuttingDown || closeAfter || !Db.TrySetIndexNote(done.Id,version,note))return;
+                done.IndexNote=note;
                 if(Current==PageId.Collections)Reload();
                 if (panelKey == "job:" + done.Id && currentIndexNote != null)
                 {

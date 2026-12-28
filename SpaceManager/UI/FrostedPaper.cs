@@ -24,8 +24,28 @@ namespace SpaceManager
             private readonly Brush[] steps=new Brush[101];
             internal Surfaces(bool dark)
             {
-                clear=Artwork(dark);
-                diffuse=Defocus(clear,44);
+                // 内嵌图由下方原算法生成，尺寸及每个 Pbgra32 像素与原图相同。
+                // 无缓存的开发构建仍可使用原路径。只加载当前明暗组合。
+                string name=dark?"PaperNight":"PaperDay";
+                clear=Load(name+"-clear")??Artwork(dark);
+                diffuse=Load(name+"-diffuse")??Defocus(clear,44);
+            }
+            private static BitmapSource Load(string name)
+            {
+                try
+                {
+                    using var stream=typeof(FrostedPaper).Assembly.GetManifestResourceStream("SpaceManager."+name+".png");
+                    if(stream==null)return null;
+                    var frame=BitmapFrame.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
+                    if(frame.PixelWidth!=Width || frame.PixelHeight!=Height)return null;
+                    var source=new FormatConvertedBitmap(frame,PixelFormats.Pbgra32,null,0);
+                    source.Freeze();
+                    return source;
+                }
+                catch(Exception ex) when(ex is System.IO.IOException or FormatException or NotSupportedException or ArgumentException)
+                {
+                    return null;
+                }
             }
             internal Brush At(int level)
             {

@@ -168,6 +168,7 @@ namespace SpaceManager.Tests
                 Case("T39b • 目录、移动预览、完整提交与自动重扫", () =>
                 {
                     win.OpenFiles(Root);
+                    SpinUntil(()=>win.Current==PageId.Files);
                     SpinUntil(() => win.Files.Listing.Items.Cast<FileRow>().Any(f => Ntfs.Same(f.Path, support)));
                     var folder = win.Files.Listing.Items.Cast<FileRow>().Single(f => Ntfs.Same(f.Path, support));
                     win.Files.Listing.SelectedItem = folder;

@@ -1,7 +1,9 @@
 param(
   [string]$DotNet="dotnet",
   [string]$MakeNSIS="makensis.exe",
-  [ValidatePattern('^1\.2\.0-ui\.preview\.[1-9][0-9]*$')][string]$PreviewVersion,
+  [ValidatePattern('^\d+\.\d+\.\d+-ui\.preview\.[1-9][0-9]*$')][string]$PreviewVersion,
+  [ValidateSet('win-x64')][string]$Architecture='win-x64',
+  [string]$OfflineSource,
   [switch]$SkipTests,
   [switch]$PortableOnly,
   [switch]$NoRestore
@@ -13,20 +15,23 @@ Push-Location -LiteralPath $PSScriptRoot
 try {
  $env:DOTNET_CLI_TELEMETRY_OPTOUT='1'
  $env:DOTNET_NOLOGO='1'
+ . (Join-Path $PSScriptRoot 'Deployment\Artifacts.ps1')
+ $version=([xml](Get-Content -LiteralPath 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+ if($PreviewVersion){
+   if(!$PreviewVersion.StartsWith("$version-ui.preview.",[StringComparison]::Ordinal)){throw '不能把本版程序打成其他版本'}
+   $version=$PreviewVersion
+ }
+ $platform=$Architecture.ToLowerInvariant()
+ $relative=Join-Path 'dist' $version
+ if(Test-Path -LiteralPath 'dist'){Assert-OrdinaryPath (Join-Path $PSScriptRoot 'dist')}
+ if(Test-Path -LiteralPath $relative){throw '版本目录已存在，请在全新源码目录重建以保留原版。'}
  & (Join-Path $PSScriptRoot 'Docs\MakeGuide.ps1')
  if(-not $NoRestore){
-   & $DotNet restore 'Tests\Tests.csproj' --configfile 'NuGet.Config' --locked-mode
+   $options=if($OfflineSource){@('--source',(Resolve-Path -LiteralPath $OfflineSource).Path,'-p:NuGetAudit=false')}else{@('--configfile','NuGet.Config')}
+   & $DotNet restore 'Tests\Tests.csproj' @options --locked-mode
    if($LASTEXITCODE -ne 0){throw 'NuGet restore failed'}
  }
  # WPF 增量构建可能沿用上一轮的 GeneratedInternalTypeHelper，发布时强制两遍标记编译。
- $version='1.2.0'
- $platform='win10-x64'
- $relative='dist'
- if($PreviewVersion){
-   $version=$PreviewVersion
-   $platform='win-x64'
-   $relative=Join-Path 'dist' $version
- }
  & $DotNet build 'Tests\Tests.csproj' --no-restore --no-incremental -c Release --nologo -v minimal "-p:Version=$version" -p:UseSharedCompilation=false
  if($LASTEXITCODE -ne 0){throw 'Release build failed'}
  $bin=Join-Path $PSScriptRoot 'SpaceManager\bin\x64\Release\net48'
@@ -43,19 +48,17 @@ try {
    Push-Location -LiteralPath $out
    try{
      $tests=Join-Path $PSScriptRoot 'Tests\bin\x64\Release\net48\SpaceManager.Tests.exe'
-     if($PreviewVersion){
-       & $tests map-data-only
-     }else{
-       & $tests base catalog usage recorder tree index refresh ownership ai-mock deepseek products libraries capacity verified-data cleanup-safety system-history
+     foreach($suite in @('map-data-only','reliability-only','compatibility-only','performance-only','recovery-only','index','index-speed')){
+       & $tests $suite
+       if($LASTEXITCODE -ne 0){throw "Tests failed: $suite"}
      }
-     if($LASTEXITCODE -ne 0){throw 'Tests failed'}
    }finally{Pop-Location}
  }
  $program=[IO.File]::ReadAllBytes((Join-Path $bin 'Volmica.exe'))
  if((Get-Item -LiteralPath (Join-Path $bin 'Volmica.exe')).VersionInfo.ProductVersion -ne $version){throw 'Unexpected product version'}
  if([Text.Encoding]::UTF8.GetString($program).Contains('Volmica.pdb')){throw 'Release contains a debug path'}
- $files=@('Volmica.exe','Volmica.exe.config','Microsoft.Data.Sqlite.dll','SQLitePCLRaw.core.dll','SQLitePCLRaw.provider.e_sqlite3.dll','e_sqlite3.dll','System.Buffers.dll','System.Memory.dll','System.Numerics.Vectors.dll','System.Runtime.CompilerServices.Unsafe.dll','VirtualizingWrapPanel.dll')
- $notices=@('关于第三方组件.txt','Apache-2.0.txt','MIT-dotnet.txt','NSIS.txt','SQLite.txt','VirtualizingWrapPanel-MIT.txt')
+ $files=Get-ReleaseFiles
+ $notices=Get-NoticeFiles
  foreach($folder in @($payload,$stage)){
    foreach($name in $files){Copy-Item -LiteralPath (Join-Path $bin $name) -Destination $folder -Force}
    Copy-Item -LiteralPath (Join-Path $PSScriptRoot '使用说明.html') -Destination $folder -Force
@@ -70,10 +73,12 @@ try {
  Set-Content -LiteralPath (Join-Path $stage 'portable.mode') -Encoding ASCII -Value "Volmica Portable $version"
  $archive=Join-Path $out "Volmica-$version-$platform-portable.zip"
  Add-Type -AssemblyName System.IO.Compression.FileSystem
- if(Test-Path -LiteralPath $archive){Remove-Item -LiteralPath $archive -Force}
+ Assert-FileList $payload (Get-CommonFiles)
+ Assert-FileList $stage (@(Get-CommonFiles)+@('portable.mode'))
  [System.IO.Compression.ZipFile]::CreateFromDirectory($stage,$archive,[System.IO.Compression.CompressionLevel]::Optimal,$false,[Text.Encoding]::UTF8)
  if(-not $PortableOnly){
-    & $MakeNSIS '/INPUTCHARSET' 'UTF8' '/OUTPUTCHARSET' 'UTF8' '/V3' "/DVERSION=$version" "/DPAYLOAD=$relative\volmica-payload" "/DOUTPUT_EXE=$relative\Volmica-$version-$platform-setup.exe" 'Installer.nsi'
+    & "$PSScriptRoot\Deployment\Compile.ps1" -DotNet $DotNet -Payload $payload -Version $version -Out $out
+    & $MakeNSIS "/DENGINE=$relative\engine\Volmica.Setup.exe" '/INPUTCHARSET' 'UTF8' '/OUTPUTCHARSET' 'UTF8' '/V3' "/DVERSION=$version" "/DPAYLOAD=$relative\volmica-payload" "/DOUTPUT_EXE=$relative\Volmica-$version-$platform-setup.exe" 'Installer.nsi'
     if($LASTEXITCODE -ne 0){throw 'NSIS failed'}
  }
  Get-ChildItem -LiteralPath $out -File | Select-Object Name,Length

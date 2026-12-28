@@ -37,7 +37,7 @@
      <ColumnDefinition Width="{DynamicResource DurationColumn}"/><ColumnDefinition Width="{DynamicResource StorageColumn}"/>
     </Grid.ColumnDefinitions>
     <ContentControl Content="{Binding}" ContentTemplate="{StaticResource AppIcon}" Focusable="False" HorizontalAlignment="Left" VerticalAlignment="Center"/>
-    <TextBlock x:Name="RowName" Grid.Column="1" Text="{Binding Name}" Margin="0,0,16,0" FontWeight="SemiBold" FontSize="14.5"/>
+    <TextBlock x:Name="RowName" TextTrimming="CharacterEllipsis" ToolTip="{Binding Name}" Grid.Column="1" Text="{Binding Name}" Margin="0,0,16,0" FontWeight="SemiBold" FontSize="14.5"/>
     <StackPanel Grid.Column="2" VerticalAlignment="Center" ToolTip="{Binding DriveSummary}" ClipToBounds="True" Margin="0,0,4,0">
      <TextBlock x:Name="RowDrive" Text="{Binding DriveLabel}" FontSize="13" Foreground="{DynamicResource Sub}"/>
      <ItemsControl ItemsSource="{Binding Parts}" Margin="0,5,0,0" Visibility="{Binding HasBar}">

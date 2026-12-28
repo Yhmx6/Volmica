@@ -46,8 +46,7 @@ namespace SpaceManager
                 silentIndex = null;
                 silentDone = null;
                 done.TrySetResult(true);
-                if (closeAfter && !Busy)
-                    _ = Dispatcher.BeginInvoke(new Action(Close), DispatcherPriority.Background);
+                FinishExit();
             }
         }
 

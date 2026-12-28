@@ -9,10 +9,10 @@ namespace SpaceManager
 {
     internal sealed partial class FileIndex
     {
-        internal static void CheckStorage(string directory)
+        internal static void CheckStorage(string directory)=>RequireSpace(Ntfs.VolumeAt(directory).Available);
+        internal static void RequireSpace(long available)
         {
-            var volume=Ntfs.VolumeAt(directory);
-            if(volume.Available<64L*1024*1024)
+            if(available<64L*1024*1024)
                 throw new IOException("本机索引所在盘剩余空间不足 64 MiB，暂停更新并保留上次已发布结果。");
         }
         internal static string InputStamp(Snapshot source,string id,Dictionary<string,Preference> prefs,long revision)
@@ -33,12 +33,58 @@ namespace SpaceManager
         }
         internal bool UpToDate(Snapshot data,Volume disk,Dictionary<string,Preference> prefs)=>
             disk.RulesVersion==InputStamp(data,disk.Id,prefs,store.RuleRevision(disk.Id));
+        // 先保留监听事件，再写入不可见的代。分类可能分批提交，只有 head 发布才可确认。
+        private sealed class ScanEvents : IDisposable
+        {
+            private readonly FileIndex index;
+            private readonly ChangeFeed feed;
+            private Dictionary<string,long> batch;
+            private bool committed;
+            internal ScanEvents(FileIndex index,ChangeFeed feed)
+            {
+                this.index=index;
+                this.feed=feed;
+            }
+            internal IEnumerable<string> Capture(IndexSql sql,long now)
+            {
+                batch=feed.Capture();
+                if(batch.Count!=0)
+                {
+                    sql.Begin();
+                    foreach(string path in batch.Keys)
+                        sql.Exec("INSERT OR REPLACE INTO dirty(vol,path,seq) VALUES($0,$1,$2)",feed.Volume,path,now);
+                    sql.Commit();
+                }
+                return batch.Keys;
+            }
+            internal void Published()
+            {
+                committed=true;
+                if(batch!=null)feed.Confirm(batch);
+            }
+            public void Dispose()
+            {
+                if(committed)return;
+                // 扫描准备期也可能取消，或在分类期间又收到新事件。写库失败仍保留内存队列。
+                try
+                {
+                    var remaining=feed.Capture();
+                    if(remaining.Count!=0)index.MarkDirty(feed.Volume,remaining.Keys,DateTime.UtcNow.Ticks);
+                }
+                catch(Exception e) when(Discovery.Recoverable(e) || e is Microsoft.Data.Sqlite.SqliteException)
+                {
+                    feed.Lost();
+                }
+            }
+        }
         // 每次只发布一个卷。大扫描写入不可见的代，增量在一个事务中更新路径、硬链接、汇总和水位。
         internal Snapshot Update(Snapshot source,string vol,Dictionary<string,Preference> prefs,CancellationToken token,
             IProgress<ProgressInfo> progress=null,bool full=false,IEnumerable<string> changed=null,string testRoot=null,bool metadataOnly=false, ChangeFeed feed=null, bool allowRebuild=true, PackageCatalog registered=null, ClassificationAreas areas=null, (long Id,long Next)? replayed=null)
         {
             lock(writer)
             {
+                if(feed!=null && !Info.CI.Equals(feed.Volume,vol))throw new IOException("监听磁盘与扫描目标不符。");
+                using var events=feed==null || metadataOnly?null:new ScanEvents(this,feed);
                 token.ThrowIfCancellationRequested();
                 var timer=Stopwatch.StartNew();
                 var result=source.Copy();
@@ -83,6 +129,7 @@ namespace SpaceManager
                     tree.BatchMetadata=testRoot==null && !tree.Sequential && !target.Removable && target.Supported && Ntfs.Same(tree.Root,target.Root);
                     target.ScanWorkers=tree.Parallelism;
                     DropOld(sql,vol,token);
+                    sql.PrepareSearchIndex();
                     sql.Exec("INSERT INTO scan(vol,root,full) VALUES($0,$1,$2)",vol,root,now);
                     g=sql.Long("SELECT last_insert_rowid()");
                     tree.Populate(sql,g,progress);
@@ -97,15 +144,12 @@ namespace SpaceManager
                     CheckStorage(store.DirectoryPath);
                 }
                 token.ThrowIfCancellationRequested();
+                var during=full?events?.Capture(sql,now):null;
                 sql.Begin();BeginWork(sql);
                 VolumeChanges.Begin(sql,full);
                 var pending=new List<string>(changed??Array.Empty<string>());
                 var deferred=new List<string>();
-                if(full && feed!=null)
-                {
-                    var during=feed.Take(true);
-                    if(during.Length>0)deferred=ReplayDuringScan(sql,g,tree,during);
-                }
+                if(during!=null && during.Any())deferred=ReplayDuringScan(sql,g,tree,during);
                 if(!full && !metadataOnly)
                 {
                     sql.Read("SELECT path FROM dirty WHERE vol=$0",r=>pending.Add(r.GetString(0)),vol);
@@ -116,6 +160,7 @@ namespace SpaceManager
                 }
                 if (!metadataOnly && registered != null)
                     MergeRegistered(sql,g,tree,registered,progress);
+                sql.Phase?.Invoke("enumerated");
                 if(rulesOnly)
                 {
                     var paths=new List<(long Id,long Parent,bool Folder)>();
@@ -161,6 +206,7 @@ namespace SpaceManager
                         if(r.VolId==vol && !r.Historical && !r.RequiresReview)r.Scanned=target.SweepTime;
                 }
                 else Account(sql,g,result,target,reclassify);
+                sql.Phase?.Invoke("accounted");
                 if(metadataOnly && target.Measured!=source.Drive(vol).Measured)
                     throw new InvalidDataException("分类调整前后的文件占用不一致，保留上一版结果。");
                 if(target.WholeVolumeKnown && target.Measured>target.Used)
@@ -185,6 +231,8 @@ namespace SpaceManager
                 if(stamp!=InputStamp(source,vol,prefs,store.RuleRevision(vol)))throw new IOException("分类规则已更改，请重试。");
                 result.Whole=result.Volumes.Where(x=>x.Supported).All(x=>x.Generation>0);
                 result.Saved=DateTime.UtcNow.Ticks;result.DiscoveryOnly=false;result.DurationMs=timer.ElapsedMilliseconds;
+                sql.Phase?.Invoke("prepared");
+                if(full)CheckStorage(store.DirectoryPath);
                 sql.Exec("UPDATE scan SET checked=$1,stamp=$2,rev=$3,doc=$4 WHERE g=$0",g,target.SweepTime,stamp,target.Revision,SnapshotJson.Write(target));
                 sql.Exec("INSERT INTO head(vol,g) VALUES($0,$1) ON CONFLICT(vol) DO UPDATE SET g=excluded.g",vol,g);
                 if(!metadataOnly)
@@ -193,10 +241,20 @@ namespace SpaceManager
                     foreach(var path in deferred)
                         sql.Exec("INSERT OR REPLACE INTO dirty(vol,path,seq) VALUES($0,$1,$2)",vol,path,now);
                 }
+                // WAL 下两个库不能保证一起提交。只留一份与 head 同事务的最新快照，
+                // 包括首次出现的卷与应用身份。提交后不得再把结果当作「已取消」丢弃。
+                result.Warnings.Remove(RecoveryWarning);
+                string snapshot=SnapshotJson.Write(result);
+                sql.Exec("CREATE TABLE IF NOT EXISTS publication(singleton INTEGER PRIMARY KEY CHECK(singleton=1),vol TEXT,g INTEGER,rev INTEGER,doc TEXT NOT NULL)");
+                sql.Exec("INSERT OR REPLACE INTO publication VALUES(1,$0,$1,$2,$3)",vol,g,target.Revision,snapshot);
                 token.ThrowIfCancellationRequested();
                 sql.Commit();
-                // 两个数据库各自原子提交，主库缺失的指针在下次启动时按 head 恢复。
-                store.SaveSnapshot(result);
+                events?.Published();
+                try{store.SaveSnapshotJson(snapshot);}
+                catch(Exception error) when(Discovery.Recoverable(error) || error is Microsoft.Data.Sqlite.SqliteException)
+                {
+                    result.Warnings.Add(RecoveryWarning);
+                }
                 return result;
             }
         }
@@ -208,6 +266,25 @@ namespace SpaceManager
  FROM roll WHERE g=$0 AND n=1",g,v.Measured,v.Files)==1 &&
                 sql.Long("SELECT count(*) FROM entry INDEXED BY skipped WHERE g=$0 AND skip IS NOT NULL",g)==v.Skipped;
         }
+        internal const string RecoveryWarning="索引已提交，主库快照未同步。已保留恢复副本，请检查可用空间后刷新。";
+        private static void RestorePublication(IndexSql db,Snapshot data)
+        {
+            if(db.Long("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication')")==0)return;
+            // 只有主库落后且本条记录与现行代、修订同时一致，才能使用恢复副本。
+            db.Read(@"SELECT p.vol,p.g,p.rev FROM publication p JOIN head h ON p.vol=h.vol AND p.g=h.g
+                JOIN scan s ON s.g=p.g AND s.rev=p.rev WHERE p.singleton=1",row=>
+            {
+                string id=row.GetString(0);
+                long g=row.GetInt64(1),rev=row.GetInt64(2);
+                var current=data.Drive(id);
+                if(current!=null && current.Generation==g && current.Revision==rev)return;
+                var saved=Store.DecodeSnapshot(db.Text("SELECT doc FROM publication WHERE singleton=1"));
+                if(saved.Drive(id)?.Generation!=g || saved.Drive(id).Revision!=rev)throw new InvalidDataException();
+                data.Volumes=saved.Volumes;data.Apps=saved.Apps;data.Saved=saved.Saved;
+                data.Warnings=saved.Warnings;data.Whole=saved.Whole;
+                data.DurationMs=saved.DurationMs;data.DiscoveryOnly=saved.DiscoveryOnly;
+            });
+        }
         internal void Restore(Snapshot data)
         {
             try
@@ -215,6 +292,7 @@ namespace SpaceManager
                 if(Exists)
                 {
                     using var db=Read();
+                    RestorePublication(db,data);
                     foreach(var v in data.Volumes)
                     {
                         long g=Head(db,v.Id);
@@ -233,7 +311,7 @@ namespace SpaceManager
                         {
                             var saved=Info.Read<Volume>(db.Text("SELECT doc FROM scan WHERE g=$0",g));
                             if(saved.Id!=v.Id || saved.Generation!=g || saved.Revision!=rev)throw new InvalidDataException();
-                            v.Generation=g;v.Revision=rev;v.Whole=true;v.SweepTime=saved.SweepTime;
+                            v.IndexError=null;v.Generation=g;v.Revision=rev;v.Whole=true;v.SweepTime=saved.SweepTime;
                             v.Journal=saved.Journal;v.Cursor=saved.Cursor;
                             v.Packages=saved.Packages?.Copy();v.Changes=saved.Changes?.Copy();v.Footprint=saved.Footprint?.Copy();v.LastMeasuredUsed=saved.LastMeasuredUsed;v.LastMeasuredReserve=saved.LastMeasuredReserve;
                             v.DeferredFolders=saved.DeferredFolders;

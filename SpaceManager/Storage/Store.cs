@@ -50,9 +50,11 @@ namespace SpaceManager
             _ = Native.Value;
             DirectoryPath = Path.GetFullPath(directory);
             Directory.CreateDirectory(DirectoryPath);
+            var mainFile=Path.Combine(DirectoryPath,"space.db");
+            bool existed=File.Exists(mainFile);
             var con = new SqliteConnectionStringBuilder
             {
-                DataSource = Path.Combine(DirectoryPath, "space.db"),
+                DataSource = mainFile,
                 Mode = SqliteOpenMode.ReadWriteCreate,
                 Pooling = false,
                 DefaultTimeout = 5
@@ -61,18 +63,21 @@ namespace SpaceManager
             try
             {
                 db.Open();
+                db.CreateFunction<string,string,bool>("job_contains",
+                    (text,term)=>text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0,isDeterministic:true);
                 SQLiteVersion = (string)Scalar("SELECT sqlite_version()");
                 var version=Convert.ToInt64(Scalar("PRAGMA user_version"), System.Globalization.CultureInfo.InvariantCulture);
                 Execute("PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;");
                 if (version > 4)
-                    throw new InvalidOperationException("数据由较新版本创建。请使用新版程序打开，原数据已保留。");
-                if(version==0 && Convert.ToInt64(Scalar("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))>0)
-                    throw new InvalidDataException("同名数据文件缺少版本标识，未写入。请先核对数据目录。");
+                    throw new NewerProfileException();
+                if(version<0 || version==0 && (existed || Convert.ToInt64(Scalar("SELECT count(*) FROM sqlite_master WHERE name NOT LIKE 'sqlite_%'"))>0))
+                    throw new InvalidDataException("同名数据文件缺少有效版本标识，未写入。请先核对数据目录。");
+                if(version!=0)ValidateProfile(version);
                 if(version is 1 or 2 or 3)
                 {
                     // 不重写旧快照。只有可独立打开的迁移备份完成后才能更新版本。
                     string prior=Path.Combine(DirectoryPath,"before-v4-"+DateTime.UtcNow.ToString("yyyyMMddHHmmssfff")+"-"+Guid.NewGuid().ToString("N").Substring(0,6)+".db");
-                    BackupTo(prior,true);
+                    new VerifiedBackup(default,null,beforeUpgrade:true).Save(DirectoryPath,prior);
                     UpgradeSource=prior;
                 }
                 Execute("PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
@@ -92,6 +97,30 @@ CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
 PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
             }
             catch { db.Dispose(); throw; }
+        }
+
+        // user_version 也可能来自其他应用。先只读核对主表，再生成迁移副本或启用 WAL。
+        private void ValidateProfile(long version)
+        {
+            var fields=new Dictionary<string,string>{
+                {"meta","k,v"},{"preferences","app,doc"},{"filetags","entity,path,tag"},
+                {"jobs","id,stamp,state,doc"}
+            };
+            if(version>=3)fields.Add("review_log","seq,vol,entity,doc");
+            if(version>=4)
+            {
+                fields.Add("collections","id,name,folded,created,modified");
+                fields.Add("members","shelf,vol,entity,path,folder,kind,added");
+                fields.Add("link_choices","a,b,doc");
+            }
+            Query(@"SELECT t.name,group_concat(c.name,',' ORDER BY c.cid)
+                FROM sqlite_schema AS t JOIN pragma_table_info(t.name) AS c
+                WHERE t.type='table' AND t.name IN ('meta','preferences','filetags','jobs','review_log','collections','members','link_choices')
+                GROUP BY t.name",row=>{
+                    string table=row.GetString(0);
+                    if(fields.TryGetValue(table,out string expected) && row.GetString(1)==expected)fields.Remove(table);
+                });
+            if(fields.Count!=0)throw new InvalidDataException("缺少对应版本的资料表，未写入。请使用相符的独立副本。");
         }
 
         private SqliteCommand Command(string sql, SqliteTransaction tx, params object[] args)
@@ -157,7 +186,7 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         public void Toggle(string key, bool value) => Set(key, value ? "1" : "0");
         public long Number(string key, long fallback = 0) => long.TryParse(Get(key), out var v) ? v : fallback;
 
-        private static Snapshot DecodeSnapshot(string doc)
+        internal static Snapshot DecodeSnapshot(string doc)
         {
             var snap = SnapshotJson.Read(doc);
             if (snap == null || snap.Apps == null || snap.Volumes == null || snap.Warnings == null ||
@@ -194,7 +223,10 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         public void SaveSnapshot(Snapshot now, CancellationToken token = default)
         {
             token.ThrowIfCancellationRequested();
-            var json = SnapshotJson.Write(now);
+            SaveSnapshotJson(SnapshotJson.Write(now),token);
+        }
+        internal void SaveSnapshotJson(string json,CancellationToken token=default)
+        {
             token.ThrowIfCancellationRequested();
             lock (gate)
             {
@@ -275,100 +307,47 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         }
         public string Integrity() => Convert.ToString(Scalar("PRAGMA quick_check"), System.Globalization.CultureInfo.InvariantCulture);
         internal string UpgradeSource {get;private set;}="";
-        public void BackupTo(string file)=>BackupTo(file,false);
-        private void BackupTo(string file,bool beforeUpgrade)
+        public void BackupTo(string file)=>BackupTo(file,default,null);
+        internal void BackupTo(string file,CancellationToken token,IProgress<ProgressInfo> progress)
         {
-            string dest = FilePolicy.CleanInput(file);
-            if (!dest.EndsWith(".db", StringComparison.OrdinalIgnoreCase))
-                throw new IOException("请选择 .db 文件");
-            if (!Ntfs.SafeParents(dest, out var why, false))
-                throw new IOException(why);
-            if (!Ntfs.VolumeAt(dest).CanChange)
-                throw new IOException("请将备份存入本机 NTFS 固定卷");
-            // CreateNew 拒绝覆盖任何用户文件。保持句柄直至校验结束，期间不能替换目标文件。
-            using var reservation = new FileStream(dest, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.ReadWrite);
-            var cfg = new SqliteConnectionStringBuilder { DataSource = dest, Mode = SqliteOpenMode.ReadWrite, Pooling = false };
-            using var target = new SqliteConnection(cfg.ToString());
-            target.Open();
-            lock (gate)
-            {
-                if (disposed)
-                    throw new ObjectDisposedException("本机数据库");
-                db.BackupDatabase(target);
-            }
-            using var cmd = target.CreateCommand();
-            // 自动升级副本保留原库状态。用户导出的可携带备份另行剔除服务授权和历史采集开关。
-            cmd.CommandText=beforeUpgrade?"PRAGMA trusted_schema=OFF;PRAGMA journal_mode=DELETE;PRAGMA synchronous=FULL;":
-                @"PRAGMA trusted_schema=OFF;PRAGMA journal_mode=DELETE;PRAGMA synchronous=FULL;PRAGMA secure_delete=ON;
-BEGIN IMMEDIATE;
-UPDATE meta SET v='0' WHERE k IN ('tracking','paused');
-UPDATE meta SET v='disabled' WHERE k='collectorState';
-DELETE FROM meta WHERE k IN ('aiProfile','credentialIdentity','credentialProvider','aiUsage');
-COMMIT;";
-            cmd.ExecuteNonQuery();
-            cmd.CommandText = "PRAGMA integrity_check";
-            if (!Info.CI.Equals(Convert.ToString(cmd.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture), "ok"))
-                throw new IOException("备份未通过数据库完整性检查");
-            if(beforeUpgrade)
-            {
-                cmd.CommandText="PRAGMA user_version";
-                if(Convert.ToInt64(cmd.ExecuteScalar())!=Convert.ToInt64(Scalar("PRAGMA user_version")))
-                    throw new IOException("备份与原库版本不一致，已停止升级。");
-                cmd.CommandText="SELECT count(*) FROM sqlite_master WHERE type='table' AND name='meta'";
-                if(Convert.ToInt64(cmd.ExecuteScalar())!=1)throw new IOException("找不到旧版主库标识，未升级。");
-            }
-            target.Close();
-            reservation.Flush(true);
+            lock(gate)
+                if(disposed)throw new ObjectDisposedException("本机数据库");
+            new VerifiedBackup(token,progress).Save(DirectoryPath,file);
         }
         public void FinishMapping(PlanItem item, string targetVolume)
         {
             // 只对本次清单内确切移动的关联根改写归属。单个文件不会自动认领整个目标父目录。
-            var known = FileTags();
-            var labels = item.Files.Where(f => known.ContainsKey(f.Key)).Select(f => (f.Key, f.NewKey, f.Original(item.Target), item.Recycled)).ToList();
+            if (!item.Submitted || item.Restored || item.Returning || !item.Included) return;
             if (!item.Recycled && !item.Relocated)
             {
-                TransferTags(labels);
+                TransferTags(item.Files.Select(f => (f.Key, f.NewKey, f.Original(item.Target), false)));
                 return;
             }
-            RebindOrganizedItems(item,targetVolume);
+            RebindOrganizedItems(item, targetVolume);
+        }
+        private void RebindFolders(PlanItem item, string targetVolume, Dictionary<string, Preference> prefs, SqliteTransaction tx)
+        {
+            if (prefs == null) return;
             var mapping = item.Files.Where(f => f.Folder).ToDictionary(f => f.Original(item.Source), f => f, Info.CI);
-            if (labels.Count == 0 && mapping.Count == 0)
-                return;
-            lock (gate)
+            foreach (var p in prefs.Values)
             {
-                var prefs = mapping.Count == 0 ? null : Preferences();
-                Transaction(tx =>
+                bool changed = false;
+                for (int i = 0; i < p.Folders.Count; i++)
                 {
-                    foreach (var pair in labels)
-                    {
-                        if (string.IsNullOrEmpty(pair.Key) || string.IsNullOrEmpty(pair.NewKey) || Info.CI.Equals(pair.Key, pair.NewKey))
-                            continue;
-                        Execute("INSERT OR REPLACE INTO filetags(entity,path,tag) SELECT $0,$1,tag FROM filetags WHERE entity=$2", tx, pair.NewKey, pair.Item3, pair.Key);
-                        Execute("DELETE FROM filetags WHERE entity=$0", tx, pair.Key);
-                    }
-                    if (prefs == null)
-                        return;
-                    foreach (var p in prefs.Values)
-                    {
-                        bool changed = false;
-                        for (int i = 0; i < p.Folders.Count; i++)
-                        {
-                            var anchor = p.Anchors.FirstOrDefault(a => Ntfs.Same(a.Path, p.Folders[i]));
-                            if (!mapping.TryGetValue(p.Folders[i], out var file))
-                                file = anchor == null ? null : mapping.Values.FirstOrDefault(f => f.Key == anchor.Entity);
-                            if (file == null || anchor != null && anchor.Entity != file.Key)
-                                continue;
-                            string dest = file.Original(item.Target);
-                            if (anchor != null)
-                                p.Anchors.Remove(anchor);
-                            p.Anchors.Add(new FolderAnchor { Path = dest, Entity = file.NewKey, Volume = targetVolume });
-                            p.Folders[i] = dest;
-                            changed = true;
-                        }
-                        if (changed)
-                            Execute("INSERT OR REPLACE INTO preferences(app,doc) VALUES($0,$1)", tx, p.Id, Info.Json(p));
-                    }
-                });
+                    var anchor = p.Anchors.FirstOrDefault(a => Ntfs.Same(a.Path, p.Folders[i]));
+                    if (!mapping.TryGetValue(p.Folders[i], out var file))
+                        file = anchor == null ? null : mapping.Values.FirstOrDefault(f => f.Key == anchor.Entity);
+                    if (file == null || anchor != null && (anchor.Entity != file.Key || !string.IsNullOrEmpty(anchor.Volume) && anchor.Volume != item.SourceVolume))
+                        continue;
+                    string dest = file.Original(item.Target);
+                    if (anchor != null)
+                        p.Anchors.Remove(anchor);
+                    p.Anchors.Add(new FolderAnchor { Path = dest, Entity = file.NewKey, Volume = targetVolume });
+                    p.Folders[i] = dest;
+                    changed = true;
+                }
+                if (changed)
+                    Execute("INSERT OR REPLACE INTO preferences(app,doc) VALUES($0,$1)", tx, p.Id, Info.Json(p));
             }
         }
         public void Dispose()

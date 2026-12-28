@@ -291,6 +291,7 @@ namespace SpaceManager
                 {
                     var disk=snap.Drive(vol);
                     snap=Index.Update(snap,vol,prefs,ct,p,testRoot:IsTest?disk.IndexRoot:null,metadataOnly:true);
+                    PublishIndexed(snap);
                     if(snap.Drive(vol).Measured!=disk.Measured)throw new IOException("计量发生变化，请重新核对。");
                 }
                 return snap;
@@ -307,8 +308,9 @@ namespace SpaceManager
         {
             if(shuttingDown)return;
             var durable=Db.ReadSnapshot();
+            Index.Restore(durable);
             if(!IsTest)durable.RefreshOnline(Ntfs.Drives());
-            Index.Restore(durable);ShowIndex(durable);
+            ShowIndex(durable);
         }
         internal async void UndoRule(ReviewRule last)
         {
@@ -322,7 +324,9 @@ namespace SpaceManager
                 foreach(string vol in changed.Select(x=>x.Volume).Distinct())
                 {
                     var v=snap.Drive(vol);
-                    if(v?.Supported==true && v.Generation>0)snap=Index.Update(snap,vol,prefs,ct,p,testRoot:IsTest?v.IndexRoot:null,metadataOnly:true);
+                    if(v?.Supported!=true || v.Generation==0)continue;
+                    snap=Index.Update(snap,vol,prefs,ct,p,testRoot:IsTest?v.IndexRoot:null,metadataOnly:true);
+                    PublishIndexed(snap);
                 }
                 return snap;
             });

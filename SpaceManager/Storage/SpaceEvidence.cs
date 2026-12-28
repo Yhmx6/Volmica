@@ -115,7 +115,7 @@ namespace SpaceManager
         private void MeasureProtectedCopies(IndexSql db,SpaceEvidence report,HashSet<string> seen,CancellationToken token)
         {
             var disk=report.Disk;
-            foreach(string id in store.UnresolvedJobIds())
+            foreach(string id in store.ProtectedJobIds())
             {
                 token.ThrowIfCancellationRequested();
                 var job=store.Job(id);
@@ -123,7 +123,7 @@ namespace SpaceManager
                 foreach(var item in job.Items.Where(x=>!string.IsNullOrEmpty(x.Stage) && Ntfs.Inside(x.Stage,disk.IndexRoot)))
                 {
                     token.ThrowIfCancellationRequested();
-                    if((job.Type==WorkType.Move ? job.DestinationVolume : item.SourceVolume)!=disk.Id)continue;
+                    if(Transfers.StageVolume(job,item)!=disk.Id)continue;
                     try
                     {
                         if(!Regex.IsMatch(Path.GetFileName(item.Stage),@"^\.WSM-[a-fA-F0-9]{32}\.part$") ||
@@ -135,7 +135,7 @@ namespace SpaceManager
                         {
                             token.ThrowIfCancellationRequested();
                             string expected=item.Returning?row.Key:row.NewKey;
-                            if(string.IsNullOrEmpty(expected))continue;
+                            if(string.IsNullOrEmpty(expected)){report.PendingCopies++;continue;}
                             string file=row.Original(holder);
                             if(!Ntfs.Inside(file,holder) || !Ntfs.SafeParents(file,out _)){report.PendingCopies++;continue;}
                             var current=CheckedFact(file);

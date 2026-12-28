@@ -170,9 +170,12 @@ namespace SpaceManager
                 {
                     if (Resources[key] is not GridLength current || current.Value != width) Resources[key] = new GridLength(width);
                 }
-                Column("DriveColumn", tight ? 109 : 158);
+                // 窄窗保留完整名称列的可用宽度，磁盘明细仍可从应用详情读取。
+                bool narrow=host.ActualWidth<620;
+                Column("DriveColumn", narrow ? 0 : tight ? 109 : 158);
+                DriveCaption.Visibility=Ui.Show(!narrow);
                 Column("DurationColumn", tight ? 112 : 144);
-                Column("StorageColumn", tight ? 113 : 140);
+                Column("StorageColumn", narrow ? 96 : tight ? 113 : 140);
             }
             SortBox.Width=tight?127:150;
             Tools.Margin=new Thickness(0,0,0,low?8:13);
@@ -289,8 +292,8 @@ namespace SpaceManager
                 }
             }
             if(Software)foreach(var row in rows)row.UpdateUsage(host.History,host.Prefs);
-            string search=FindBox.Text.Trim();
-            var filtered=rows.Where(r=>search=="" || r.FullText.IndexOf(search,StringComparison.CurrentCultureIgnoreCase)>=0);
+            string search=SearchText.Key(FindBox.Text.Trim());
+            var filtered=rows.Where(r=>search=="" || SearchText.Contains(r.FullText,search));
             return (Sorting switch
             {
                 "占用升序"=>filtered.OrderByDescending(x=>x.Bytes.HasValue).ThenBy(x=>x.Bytes).ThenBy(x=>x.Name),

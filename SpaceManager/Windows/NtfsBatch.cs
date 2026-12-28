@@ -13,6 +13,8 @@ namespace SpaceManager
         // 预读有上限，大目录及不支持批读的系统尽早回到流式枚举。
         private const int DirectoryInfo=19, RestartInfo=20, NoMoreFiles=18, NameOffset=88, MaxItems=4096;
         private const uint ListDirectory=1;
+        internal const int RefreshLimit=8192;
+        internal bool Refresh {get;set;}
         private readonly byte[] buffer=new byte[65536];
         private readonly List<DiskItem> entries=new List<DiskItem>(256);
         private volatile bool disabled;
@@ -86,7 +88,7 @@ namespace SpaceManager
                         items=entries;
                         return true;
                     }
-                    if(!Decode(buffer,path,folder.Key.Volume,entries,stop))return false;
+                    if(!Decode(buffer,path,folder.Key.Volume,entries,stop,Refresh?RefreshLimit:MaxItems))return false;
                     kind=DirectoryInfo;
                 }
             }
@@ -97,7 +99,7 @@ namespace SpaceManager
             finally { if(handle!=parent)handle?.Dispose(); }
         }
 
-        internal static bool Decode(byte[] block,string path,ulong volume,List<DiskItem> rows,CancellationToken stop)
+        internal static bool Decode(byte[] block,string path,ulong volume,List<DiskItem> rows,CancellationToken stop,int limit=MaxItems)
         {
             for(int p=0;;)
             {
@@ -113,7 +115,7 @@ namespace SpaceManager
                    name.IndexOf(':')>=0 || name.IndexOf('\uFFFD')>=0)return false;
                 if(name!="." && name!="..")
                 {
-                    if(rows.Count>=MaxItems)return false;
+                    if(rows.Count>=limit)return false;
                     uint flags=BitConverter.ToUInt32(block,p+56);
                     long length=BitConverter.ToInt64(block,p+40), modified=BitConverter.ToInt64(block,p+24);
                     var fact=new FileFact(new FileKey(volume,BitConverter.ToUInt64(block,p+72),BitConverter.ToUInt64(block,p+80)),

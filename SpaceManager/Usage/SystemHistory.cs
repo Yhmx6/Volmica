@@ -26,8 +26,38 @@ namespace SpaceManager
     {
         internal readonly List<HistoryRecord> Rows=new List<HistoryRecord>();
         internal string Issue="";
-        internal int Ignored;
+        internal int Ignored, Unsupported;
         internal DateTime? ReadAt;
+
+        internal void Accept(string name, int code, uint type, byte[] buffer, uint length, DateTime now)
+        {
+            if(code==5)throw new UnauthorizedAccessException();
+            if(code==2){Ignored++;return;} // 枚举后此项已移除
+            if(code!=0 && code!=234)throw new IOException("系统历史读取未完成。");
+            string label=WindowsHistory.ShellName(name);
+            if(code==234 || type!=3 || length!=72 || buffer?.Length!=72)
+            {
+                // 控制项、文档等本就不在统计范围，不能作为应用记录改版的证据。
+                if(!label.StartsWith("UEME_",StringComparison.OrdinalIgnoreCase) &&
+                    (label.EndsWith(".exe",StringComparison.OrdinalIgnoreCase) || WindowsHistory.IsPackageEntry(label)))
+                    Unsupported++;
+                else Ignored++;
+                return;
+            }
+            var item=WindowsHistory.Parse(label,buffer,now);
+            if(item!=null)Rows.Add(item);else Ignored++;
+        }
+        internal void Complete(DateTime time)
+        {
+            if(Unsupported>0 && Rows.Count==0){Issue="Windows 历史格式无法识别，未采用本次结果。";return;}
+            ReadAt=time;
+        }
+        internal void Fail(Exception error)
+        {
+            Rows.Clear();ReadAt=null;
+            Issue=error is UnauthorizedAccessException or SecurityException
+                ?"没有读取 Windows 应用历史的权限。":"无法读取此账户的 Windows 应用历史。系统设置和权限保持原样。";
+        }
     }
 
     internal static class WindowsHistory
@@ -60,6 +90,8 @@ namespace SpaceManager
         }
         private static bool SafeName(string text)=>!string.IsNullOrEmpty(text) && text.Length<=1024 &&
             !text.Any(c=>char.IsControl(c) || (c>='\u202a'&&c<='\u202e') || (c>='\u2066'&&c<='\u2069'));
+        internal static bool IsPackageEntry(string label)=>
+            Regex.IsMatch(label,@"\A[A-Za-z0-9.-]{2,100}_[A-Za-z0-9]{13}![A-Za-z0-9.-]{1,100}\z",RegexOptions.CultureInvariant);
         internal static HistoryRecord Parse(string label,byte[] bytes,DateTime nowUtc)
         {
             if(bytes?.Length!=72 || !SafeName(label) || label.StartsWith("UEME_",StringComparison.OrdinalIgnoreCase))return null;
@@ -81,7 +113,7 @@ namespace SpaceManager
                 r.Identity="exe:"+label;
                 r.Product="桌面程序";
             }
-            else if(Regex.IsMatch(label,@"\A[A-Za-z0-9.-]{2,100}_[A-Za-z0-9]{13}![A-Za-z0-9.-]{1,100}\z",RegexOptions.CultureInvariant))
+            else if(IsPackageEntry(label))
             {
                 r.Family=label.Split('!')[0];r.Label=r.Family.Split('_')[0];
                 r.Identity="app:"+label;r.Product="打包应用";
@@ -103,7 +135,7 @@ namespace SpaceManager
             var r=new HistoryRead();
             try{
                 using var key=Registry.CurrentUser.OpenSubKey(Key,false);
-                if(key==null){r.Issue="此账户没有可用的 Windows 应用历史。";return r;}
+                if(key==null){r.Complete(DateTime.Now);return r;}
                 var now=DateTime.UtcNow;
                 var names=key.GetValueNames();
                 if(names.Length>16000){r.Issue="系统历史超出本次读取上限，未采用部分结果。";return r;}
@@ -113,16 +145,11 @@ namespace SpaceManager
                     if(!SafeName(name)){r.Ignored++;continue;}
                     uint length=72;
                     int code=RegQueryValueExW(key.Handle,name,IntPtr.Zero,out uint type,buffer,ref length);
-                    if(code==5)throw new UnauthorizedAccessException();
-                    if(code!=0 || type!=3 || length!=72){r.Ignored++;continue;}
-                    try{
-                        var item=Parse(ShellName(name),buffer,now);
-                        if(item!=null)r.Rows.Add(item);else r.Ignored++;
-                    }catch(Exception ex) when(Discovery.Recoverable(ex)){r.Ignored++;}
+                    r.Accept(name,code,type,buffer,length,now);
                 }
-                r.ReadAt=DateTime.Now;
+                r.Complete(DateTime.Now);
             }catch(Exception ex) when(Discovery.Recoverable(ex)||ex is SecurityException || ex is EntryPointNotFoundException || ex is DllNotFoundException){
-                r.Rows.Clear();r.Issue="无法读取此账户的 Windows 应用历史。系统设置和权限保持原样。";
+                r.Fail(ex);
             }
             return r;
         }
@@ -187,8 +214,27 @@ namespace SpaceManager
         internal bool Loading=>pending!=null;
         internal string Issue {get;private set;}="";
         internal DateTime? ReadAt=>raw?.ReadAt;
-        internal string Status=>Loading?"正在读取历史…":
-            (Issue!=""?"读取失败 · ":"")+(ReadAt.HasValue?"上次更新 "+ReadAt.Value.ToString("MM-dd HH:mm:ss"):"暂无成功记录");
+        private bool unmatched;
+        internal string EmptyMessage=>Issue!="" ? Issue :
+            Items.Count!=0 ? "暂无使用记录" :
+            conflicts.Count!=0 ? "程序入口匹配冲突" : unmatched ? "历史记录未匹配到当前应用" : "暂无使用记录";
+        internal string Status
+        {
+            get
+            {
+                if(Loading)return "正在读取历史…";
+                string updated=ReadAt.HasValue?"上次更新 "+ReadAt.Value.ToString("MM-dd HH:mm:ss"):"暂无成功记录";
+                if(Issue!="")
+                {
+                    string reason=Issue.Contains("权限")?"权限不足":Issue.Contains("格式")?"格式未知":"读取失败";
+                    return reason+(ReadAt.HasValue?" · 已保留 "+ReadAt.Value.ToString("MM-dd HH:mm:ss"):"");
+                }
+                if(!Loaded)return updated;
+                if(raw.Unsupported>0)return "部分格式未知 · "+updated;
+                if(Items.Count>0)return updated;
+                return (conflicts.Count>0?"匹配冲突":unmatched?"未匹配":"无记录")+" · "+updated;
+            }
+        }
         internal HistoryBook(bool isTest){simulated=isTest;if(isTest)raw=new HistoryRead();}
         internal HistoryItem Find(string id)=>!string.IsNullOrEmpty(id)&&byApp.TryGetValue(id,out var v)?v:null;
         internal string Label(string id,bool excluded)
@@ -196,7 +242,7 @@ namespace SpaceManager
             if(excluded)return "已排除";
             if(Find(id) is HistoryItem row)return row.Focus;
             if(Loading || !Loaded)return "读取中…";
-            if(Issue!="" && !ReadAt.HasValue)return "读取失败";
+            if(Issue!="" && !ReadAt.HasValue)return Status;
             return conflicts.Contains(id??"")?"匹配冲突":"暂无记录";
         }
         internal string Description(string id,bool excluded)
@@ -260,7 +306,7 @@ namespace SpaceManager
         internal void Bind(Snapshot snap,Dictionary<string,Preference> prefs)
         {
             if(raw==null)return;
-            byApp.Clear();conflicts.Clear();Items=new List<HistoryItem>();
+            byApp.Clear();conflicts.Clear();unmatched=false;Items=new List<HistoryItem>();
             var owners=new Dictionary<string,Installed>(Info.CI);
             var manual=new Dictionary<string,Installed>(Info.CI);
             var hidden=new HashSet<string>(Info.CI);
@@ -336,6 +382,7 @@ namespace SpaceManager
                         owner=game;gameDirectory=true;
                     }
                 }
+                if(owner==null && !linked && !owners.ContainsKey(key))unmatched=true;
                 if(owner==null || owner.Offline || owner.Background || !kinds.TryGetValue(owner.Id,out var kind))continue;
                 if(prefs.TryGetValue(owner.Id,out var preference)&&preference.Excluded)continue;
                 var value=new HistoryItem{

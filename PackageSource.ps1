@@ -14,15 +14,16 @@ function Add-ProjectInput {
     foreach($child in Get-ChildItem -LiteralPath $Directory -Force){
         if ($child.PSIsContainer){
             if($child.Name -in 'dist','bin','obj','.git','.vs','.idea'){continue}
-            if($Top -and $child.Name -notin 'Docs','Tests','Evaluation','ThirdParty','SpaceManager'){throw "未知顶层目录 $($child.Name)"}
+            if($Top -and $child.Name -notin 'Docs','Tests','Evaluation','ThirdParty','SpaceManager','Deployment'){throw "未知顶层目录 $($child.Name)"}
             if($child.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "不跟随链接 $($child.Name)"}
             Add-ProjectInput $child.FullName
         }else{
             if ($child.Attributes -band [IO.FileAttributes]::ReparsePoint){throw "未知链接 $($child.Name)"}
-            if($child.Name -notin '.gitignore','.gitattributes','.editorconfig','packages.lock.json','NuGet.Config','使用说明.html','Guide.template.html','index.html','browser-lab.mjs' -and
+            if($child.Name -notin '.gitignore','.gitattributes','.editorconfig','packages.lock.json','NuGet.Config','使用说明.html','Guide.template.html','index.html','browser-lab.mjs','station.py','run.py' -and
                 $child.Extension -notin '.cs','.csproj','.xaml','.md','.props','.ps1','.manifest','.nsi','.ico','.png','.webp','.svg','.txt','.config'){
                 throw "非法源文件类型 $($child.Name)"
             }
+            if($child.Extension -eq '.py' -and $child.DirectoryName -ne (Join-Path $root 'Tests\Isolated')){throw '只允许隔离测试脚本'}
             if($child.Extension -eq '.webp' -and $child.DirectoryName -ne (Join-Path $root 'Docs\images')){throw '预览图只限 Docs/images'}
             if($child.Extension -eq '.svg'  -and $child.Name -notin 'pnpm.svg','huggingface.svg','puppeteer.svg'){throw '未列入清单的标志'}
             if($child.Extension -in '.png','.ico','.svg' -and $child.Directory.Name -ne 'Assets'){throw '图片只限程序 Assets'}

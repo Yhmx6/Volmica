@@ -107,6 +107,7 @@ namespace SpaceManager
         public string IndexRoot {get;set;}="";
         public string RulesVersion {get;set;}="";
         [ScriptIgnore,IgnoreDataMember] public bool NeedsCheck {get;set;}
+        [ScriptIgnore,IgnoreDataMember] public bool ConnectionPending {get;set;}
         [ScriptIgnore,IgnoreDataMember] public string CheckNote {get;set;} = "";
         [ScriptIgnore,IgnoreDataMember] public int ChangeCount {get;set;}
         public long LastIncremental {get;set;}
@@ -187,7 +188,7 @@ namespace SpaceManager
         {
             get; set;
         }
-        [ScriptIgnore] public bool Supported => Online && Info.CI.Equals(Format, "NTFS");
+        [ScriptIgnore] public bool Supported => Online && !ConnectionPending && Info.CI.Equals(Format, "NTFS");
         [ScriptIgnore] public bool CanChange => Supported && !Removable;
         [ScriptIgnore] public string Name => (Root ?? "?").TrimEnd('\\');
         [ScriptIgnore] public string Text => Name + "  " + (Online ? Info.Bytes(Available) + " 可用" : "已离线");
@@ -471,6 +472,7 @@ namespace SpaceManager
             foreach (var disk in Volumes)
             {
                 disk.CaptureSummary(Saved);
+                disk.ConnectionPending=false;
                 var now = actual.FirstOrDefault(d => Info.CI.Equals(d.Id, disk.Id));
                 if (now == null)
                     disk.Online = false;

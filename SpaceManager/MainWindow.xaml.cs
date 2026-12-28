@@ -40,7 +40,7 @@ namespace SpaceManager
             {
                 data=value;
                 InvalidatePages();
-                if(Privacy.Active)Privacy=new PrivateSpace(Privacy.Items,value);
+                if(Privacy.Active)Privacy=PrivateSpace.Read(Db.Get(PrivateSpace.Setting),value);
             }
         }
         internal Dictionary<string, Preference> Prefs
@@ -77,20 +77,18 @@ namespace SpaceManager
         private HwndSource source;
         private bool exiting;
         internal readonly WheelMotion Wheel;
+        private StartupVolumes startupVolumes;
 
         internal MainWindow(Store db, bool testMode = false)
         {
             Db = db;
+            IsTest=testMode;
+            FirstView.Prepare();
+            if(!testMode)startupVolumes=new StartupVolumes(Ntfs.Drives);
             Index = new FileIndex(db);
             Icons.UseProfile(db);
             Appearance.Load(db);
-            IsTest = testMode;
-            Data = db.ReadSnapshot();
-            Privacy=PrivateSpace.Read(db.Get(PrivateSpace.Setting),Data);
-            Prefs = db.Preferences();
-            if (!testMode)
-                Data.RefreshOnline(Ntfs.Drives());
-            Index.Restore(Data);
+            var cached=Task.Run(()=>new StartupState(db,Index));
             InitializeComponent();
             Wheel=new WheelMotion(this);
             WheelMotion.Attach(PaneScroll);
@@ -112,6 +110,11 @@ namespace SpaceManager
             toastTimer.Tick += (s, e) => HideToast();
             volumeTimer.Tick += async (s, e) => await RefreshVolumes();
             delayedCheck.Tick += async (s, e) => { delayedCheck.Stop(); await RefreshVolumes(); };
+            var initial=cached.GetAwaiter().GetResult();
+            Data=initial.Data;
+            Privacy=initial.Privacy;
+            Prefs=initial.Preferences;
+            if(startupVolumes?.ApplyOrDefer(Data)==true)startupVolumes=null;
         }
         protected override void OnSourceInitialized(EventArgs e)
         {
@@ -166,6 +169,20 @@ namespace SpaceManager
             if(Privacy.Damaged)Toast("隐私空间清单无法读取，隐藏可能未生效。原记录已保留。",true);
             if (!IsTest)
             {
+                if(startupVolumes!=null)
+                {
+                    IList<Volume> actual;
+                    try{actual=await startupVolumes.Reading;}
+                    catch(Exception ex) when(Discovery.Recoverable(ex))
+                    {
+                        actual=Array.Empty<Volume>();
+                        if(!shuttingDown)Toast("未能核对磁盘连接，保留上次结果。",true);
+                    }
+                    if(shuttingDown || closeAfter)return;
+                    Data.RefreshOnline(actual);
+                    startupVolumes=null;
+                    Reload();
+                }
                 volumeTimer.Start();
                 SyncFeeds();
                 changeTimer.Tick+=ChangeTick;
@@ -174,7 +191,7 @@ namespace SpaceManager
                 if(Db.UpgradeSource!="")Toast("升级前的主库已备份，可在设置查看位置。");
                 if (Data.Warnings.Any(w => w.Contains("已恢复上一份")))
                     Toast("已回退到上一次完整扫描，请查看报告并重扫。", true);
-                if (Db.Jobs().Any(j => !j.Finished || j.Status == "需核对"))
+                if (Db.HasUnresolvedJobs())
                     Toast("检测到待核对的操作。可在“操作记录”查看，不会自动处理源文件。", true);
                 if(!OfferWelcome())await ContinueStartup();
             }
@@ -183,7 +200,7 @@ namespace SpaceManager
         }
         internal async Task RefreshVolumes(bool notify = false)
         {
-            if (Busy || silentIndex != null || refreshing || shuttingDown || IsTest)
+            if (Busy || silentIndex != null || refreshing || shuttingDown || IsTest || startupVolumes!=null)
                 return;
             refreshing = true;
             try
@@ -311,8 +328,8 @@ namespace SpaceManager
         internal (string Path,bool List,string Volume,bool FromHome,string Target,string Key,string Scope,string ParentKey)? PendingFolder;
         internal void OpenFiles(string folder,bool asList=false,string volumeId=null,string target=null,string key=null,string scope=null,string parentKey=null)
         {
-            PendingFolder=(folder,asList,volumeId,Current==PageId.Home,target,key,scope,parentKey);
-            Navigate(PageId.Files);
+            bool fromHome=Current==PageId.Home;
+            RequestPage(PageId.Files,()=>PendingFolder=(folder,asList,volumeId,fromHome,target,key,scope,parentKey));
         }
         internal void StatsFor(string id)
         {
@@ -349,7 +366,7 @@ namespace SpaceManager
             SheetShadow.Visibility=Ui.Show(sheet);
             PaneScroll.Padding=sheet?new Thickness(22,12,22,14):new Thickness(22,16,22,24);
             Drawer.Width = width;
-            Drawer.MaxWidth = Math.Max(360, ActualWidth - 65);
+            Drawer.MaxWidth = DrawerLimit;
             System.Windows.Automation.AutomationProperties.SetName(Dismiss,sheet?"关闭弹窗":"关闭侧栏");
             if(sheet)sheetToken=new CancellationTokenSource();
             panelKey = key;
@@ -427,7 +444,8 @@ namespace SpaceManager
                 return;
             if (IsTest)
                 throw new InvalidOperationException(title, ex);
-            string detail = title + "。" + Info.ShortError(ex);
+            SupportSummary.Record(ex);
+            string detail = title + "。" + (title=="当前操作未完成"?SupportSummary.Latest:Info.ShortError(ex));
             if(title=="当前操作未完成" && detail==dismissedAlert &&
                 System.Diagnostics.Stopwatch.GetTimestamp()-dismissedTick < 4L*System.Diagnostics.Stopwatch.Frequency)return;
             Toast(detail, true);
@@ -442,6 +460,11 @@ namespace SpaceManager
         }
         internal bool Idle()
         {
+            if(startupVolumes!=null)
+            {
+                Toast("正在核对磁盘连接，当前显示上次结果。");
+                return false;
+            }
             if (Busy)
             {
                 Toast("有任务正在运行，请等待完成或先取消。");
@@ -485,9 +508,10 @@ namespace SpaceManager
         }
         internal async Task<T> Run<T>(string title, Func<CancellationToken, IProgress<ProgressInfo>, T> execute, bool sta = false, int delayMs = 0) where T : class
         {
-            if (!Idle() || shuttingDown)
+            if (!Idle() || shuttingDown || closeAfter)
                 return null;
             var ct = new CancellationTokenSource();
+            int jobVersion=Db.JobVersion;
             activity = ct;
             bool shown = false;
             var last = new ProgressInfo { Stage = title, Detail = "正在准备…" };
@@ -536,8 +560,9 @@ namespace SpaceManager
                 }
                 activity = null;
                 ct.Dispose();
-                if (closeAfter)
-                    _ = Dispatcher.BeginInvoke(new Action(Close), DispatcherPriority.Background);
+                FinishExit();
+                // 移动或改名已落库，不能依赖下次索引刷新成功才切换隐藏身份。
+                if(jobVersion!=Db.JobVersion)Try(RefreshMappedPrivacy);
             }
         }
         internal void SetAppearance(bool dark) => ChangeAppearance(Appearance.Skin, dark);
@@ -583,7 +608,7 @@ namespace SpaceManager
             if (initialized)
             {
                 StopTransitions();
-                Drawer.MaxWidth = Math.Max(360, ActualWidth - 65);
+                Drawer.MaxWidth = DrawerLimit;
                 Adapt();
             }
         }
@@ -610,14 +635,17 @@ namespace SpaceManager
             FilesNav.Visibility = Ui.Show(!active);
             Adapt(true);
         }
+        private bool NarrowHeader => ActualWidth < 620;
+        private double DrawerLimit => Math.Max(360, ActualWidth - (NarrowHeader ? 16 : 65));
         private void Adapt(bool moving=false)
         {
             bool compact=ActualWidth<760;
-            double navWidth=compact?41:ActualWidth>=1060?62:54;
-            double gap=compact?8:ActualWidth<1060?12:16;
+            bool wide=ActualWidth>=1100;
+            double navWidth=compact?41:wide?62:54;
+            double gap=compact?8:wide?16:12;
             Rail.Margin=new Thickness(gap,0,compact?111:149,0);
             Mini.Width=Maxi.Width=Quit.Width=compact?35:46;
-            MoreNav.Width=compact?31:ActualWidth>=1060?40:35;
+            MoreNav.Width=compact?31:wide?40:35;
             CollectionsNav.Width=StatsNav.Width=JobsNav.Width=navWidth;
             HomeNav.Width=AppsShortcut.Width=FilesNav.Width=((Grid)FilesNav.Parent).Width=navWidth;
             if(views.TryGetValue(PageId.Home,out var overview))((HomeView)overview).Surface.ResizeTabs();
@@ -625,8 +653,8 @@ namespace SpaceManager
             ProgressArea.Margin = new Thickness(gap,0,gap,compact?6:9);
             ProgressDetail.Visibility = Ui.Show(ActualWidth>=900);
             ProgressDetail.MaxWidth = Math.Min(285,ActualWidth*.23);
-            ProgressStage.MaxWidth = compact?120:174;
-            ProgressCount.MaxWidth = compact?158:232;
+            ProgressStage.MaxWidth = NarrowHeader?88:compact?120:174;
+            ProgressCount.MaxWidth = NarrowHeader?105:compact?158:232;
             ContentArea.Margin=immersive?new Thickness(0):new Thickness(gap,ActualHeight<670?6:10,gap,gap);
         }
         private void StyleNavigation()
@@ -787,7 +815,7 @@ namespace SpaceManager
         }
         private void MinimizeClick(object s, RoutedEventArgs e) => WindowState = WindowState.Minimized;
         private void MaximizeClick(object s, RoutedEventArgs e) => WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
-        private void CloseClick(object s, RoutedEventArgs e) => Close();
+        private void CloseClick(object s, RoutedEventArgs e) { if(!confirmingExit && !closeAfter && !shuttingDown)Close(); }
         private void ShellState(object s, EventArgs e)
         {
             if (Frame == null)
@@ -827,38 +855,66 @@ namespace SpaceManager
             MonitorUpdated();
             Hide();
         }
+        private bool confirmingExit,closeQueued;
         internal void ForceExit()
         {
-            skipTray = true;
-            Close();
+            if(confirmingExit || closeAfter || shuttingDown)return;
+            skipTray=true;
+            try{Close();}
+            finally{skipTray=false;}
         }
+        private void FinishExit()
+        {
+            if(!closeAfter || shuttingDown || closeQueued || Busy || Synchronizing)return;
+            closeQueued=true;
+            Dispatcher.BeginInvoke(new Action(()=>
+            {
+                closeQueued=false;
+                if(!shuttingDown && closeAfter && !Busy && !Synchronizing)Close();
+            }),DispatcherPriority.Background);
+        }
+        internal static bool ConfirmStop(CancellationTokenSource original,Func<bool> confirm,
+            Func<CancellationTokenSource> current)
+        {
+            if(!confirm())return false;
+            var remaining=current();
+            return remaining==null || ReferenceEquals(original,remaining);
+        }
+        internal Func<bool> TestConfirmExit {get;set;}
         private void WindowClosing(object sender, CancelEventArgs e)
         {
-            if (shuttingDown)
-                return;
+            if(shuttingDown)return;
+            if(confirmingExit){e.Cancel=true;return;}
             if (!skipTray && !IsTest && !closeAfter && Db.Flag("historyTrayOnClose"))
             {
                 e.Cancel = true;
                 HideToTray();
                 return;
             }
-            if (Busy)
+            if (Busy || Synchronizing)
             {
-                e.Cancel = true;
-                if (!closeAfter && Ui.Confirm(this, "仍有任务在运行", "将安全停止当前任务，保留已提交的结果和待核对的副本。", "停止后退出"))
+                e.Cancel=true;
+                if(closeAfter)return;
+                var original=activity;
+                var quiet=silentIndex;
+                if(original!=null)
                 {
-                    closeAfter = true;
-                    activity.Cancel();
-                    if (!IsVisible)
-                        Reveal();
+                    confirmingExit=true;
+                    try
+                    {
+                        // ShowDialog 的嵌套消息循环可能已经运行了旧任务的 finally。
+                        bool Ask()=>IsTest && TestConfirmExit!=null ? TestConfirmExit() :
+                            Ui.Confirm(this,"仍有任务在运行","将安全停止当前任务，保留已提交的结果和待核对的副本。","停止后退出");
+                        if(!ConfirmStop(original,Ask,()=>activity) || shuttingDown ||
+                            (silentIndex!=null && silentIndex!=quiet))return;
+                    }
+                    finally{confirmingExit=false;}
                 }
-                return;
-            }
-            if (silentIndex != null)
-            {
-                e.Cancel = true;
-                closeAfter = true;
-                silentIndex.Cancel();
+                closeAfter=true;
+                if(activity==original)activity?.Cancel();
+                if(silentIndex==quiet)silentIndex?.Cancel();
+                if(Busy && !IsVisible && !IsTest)Reveal();
+                FinishExit();
                 return;
             }
             CancelQuestion();StopSpaceTool();StopSheet();CloseBoard(false);
@@ -872,7 +928,20 @@ namespace SpaceManager
             delayedCheck.Stop();
             volumeTimer.Stop();
             changeTimer.Stop();
-            foreach(var feed in feeds.Values)feed.Dispose();
+            foreach(var feed in feeds.Values)
+            {
+                var pending=feed.Capture();
+                if(pending.Count>0)
+                {
+                    try{Index.MarkDirty(feed.Volume,pending.Keys,DateTime.UtcNow.Ticks);}
+                    catch(Exception error) when(Discovery.Recoverable(error) || error is Microsoft.Data.Sqlite.SqliteException)
+                    {
+                        // 监听连续性不能延续到下次启动。即使本次磁盘不可写，恢复时仍须重新核对。
+                        feed.Lost();
+                    }
+                }
+                feed.Dispose();
+            }
             feeds.Clear();
             toastTimer.Stop();
             if (source != null && !source.IsDisposed)

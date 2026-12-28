@@ -135,6 +135,7 @@ namespace SpaceManager.Tests
                 Case("FLOW-04 • 文件整理 F5 联动索引，重新核算排序不丢失",()=>
                 {
                     win.OpenFiles(folder,true,disk.Id);
+                    SpinUntil(()=>win.Current==PageId.Files);
                     SpinUntil(()=>win.Files.Listing.Items.Count==2);
                     MeasureHere(win.Files);SpinUntil(()=>!win.Busy && win.Files.Listing.Items.Cast<FileRow>().All(x=>x.Measured));
                     win.Files.Order.SelectedIndex=3;Pump();

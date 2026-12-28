@@ -174,10 +174,18 @@ namespace SpaceManager
         }
         internal void Cache(string key,string json)
         {
+            // 只缓存可重建的判定，不触及人工纠正和任务。与引用缓存相同，最多保留 4096 项。
+            if(Encoding.UTF8.GetByteCount(json)>16384)return;
             lock(writer)
             {
                 using var db=Write();
-                db.Exec("INSERT OR REPLACE INTO ai_cache VALUES($0,$1,$2)",key,json,DateTime.UtcNow.AddDays(30).Ticks);
+                var now=DateTime.UtcNow;
+                db.Begin();
+                db.Exec("DELETE FROM ai_cache WHERE expires<=$0",now.Ticks);
+                db.Exec("INSERT OR REPLACE INTO ai_cache VALUES($0,$1,$2)",key,json,now.AddDays(30).Ticks);
+                db.Exec(@"DELETE FROM ai_cache WHERE rowid IN (
+SELECT rowid FROM ai_cache ORDER BY expires DESC,rowid DESC LIMIT -1 OFFSET 4096)");
+                db.Commit();
             }
         }
         internal void ClearAi()

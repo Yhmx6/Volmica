@@ -47,9 +47,21 @@ namespace SpaceManager
             return order;
         }
 
+        private Button AccelerateButton(NavFrame frame,AnalysisPage page) =>
+            LibraryUi.Compact("加速搜索",async ()=>
+            {
+                if(Analysis!=frame || VisiblePage!=page || frame.Query!=Find.Text)return;
+                var message=await Host.Run("加速搜索",(token,progress)=>
+                    Host.Index.AccelerateSearch(token,progress)==0?"搜索索引已就绪。":"搜索索引已更新。");
+                if(message==null || !IsLoaded)return;
+                Host.Toast(message);
+                if(Analysis==frame && frame.Query==Find.Text)RefreshAnalysis(true);
+            }).Help("用本机已保存的名称加速旧索引搜索。需要额外空间，不重新扫描磁盘，可取消。");
+
         private void SearchHeader(DockPanel layout, NavFrame frame, AnalysisPage page)
         {
-            var controls = OrderButton(frame);
+            UIElement controls = OrderButton(frame);
+            if(page.CanAccelerate)controls=Ui.Row(AccelerateButton(frame,page),controls);
             var heading = LibraryUi.Trimmed("全部磁盘  ·  " + page.Total.ToString("N0") + " 项", 13, "Sub", true);
             heading.Help(page.Note);
             var top = Ui.Pair(heading, controls).Gap(0, 4, 9, 0);

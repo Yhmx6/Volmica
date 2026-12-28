@@ -14,3 +14,5 @@
 *.config -text
 ThirdParty/*.txt -text
 LICENSE.txt -text
+Tests/Isolated/*.py -text
+Deployment/*.txt text eol=lf

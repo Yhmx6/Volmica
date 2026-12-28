@@ -39,25 +39,35 @@ namespace SpaceManager
             Send(true);
             return n => { sum += n; Send(false); };
         }
-        private void ConfirmBeforeSend(WorkPlan job, PlanItem item, CancellationToken token, CacheBook.FeedReview review=null)
+        private static bool MovedOrRecycled(PlanItem item) => item.Relocated || item.Recycled;
+        private static bool NeedsReview(PlanItem item) => item.Step==ItemStep.Check || item.MappingPending ||
+            !string.IsNullOrEmpty(item.Stage) || item.Returning;
+
+        private static PlanItem RetrySource(WorkPlan previous,PlanItem item) =>
+            previous?.Type==WorkType.Move ? previous.Items.FirstOrDefault(i=>i.Included && !i.LocalMove &&
+                !MovedOrRecycled(i) && !i.Restored && !i.Returning && !i.MappingPending && Ntfs.Same(i.Source,item.Source)) : null;
+
+        private PlanItem ConfirmBeforeSend(WorkPlan job, PlanItem item, CancellationToken token, CacheBook.FeedReview review=null, HoldHandles locks=null)
         {
             token.ThrowIfCancellationRequested();
             if (job.Type == WorkType.Cache) CheckCacheContract(job,item,token,review);
             policy.Guard(item.Source, false, job.Type == WorkType.Cache, job.RuleId,token,review);
             ValidateSource(item, token);
             if(job.Type is WorkType.Move or WorkType.Copy)ReviewBeforeTransfer(item,job,token);
+            PlanItem related=null;
             if (!string.IsNullOrEmpty(job.PreviousMove))
             {
                 var old = store.Job(job.PreviousMove);
-                var related = old?.Items.FirstOrDefault(x => x.Included && Ntfs.Same(x.Source, item.Source));
-                if (old?.Type != WorkType.Move || related == null || !Ntfs.SafeParents(related.Target, out _) ||
+                related = RetrySource(old,item);
+                if (related == null || !Ntfs.SafeParents(related.Target, out _) ||
                    Ntfs.VolumeAt(related.Target).Id != old.DestinationVolume)
-                    throw new IOException("上次提交的目标路径已变化，保留原件");
-                VerifyCopy(related, related.Target, token, true);
+                    throw new IOException("上次移动记录或目标路径已变化，保留原件");
+                VerifyCopy(related, related.Target, token, true, locks);
                 ValidateSource(related, token, true);
             }
             if (job.Type!=WorkType.Copy && !item.LocalMove && !recycle.CanUse(Ntfs.VolumeAt(item.Source), item.Length, out var reason))
                 throw new IOException(reason);
+            return related;
         }
         private void SendToBin(WorkPlan job, PlanItem item, CancellationToken token)
         {
@@ -65,14 +75,14 @@ namespace SpaceManager
             string backup = moving ? item.Target : StageData(item);
             token.ThrowIfCancellationRequested();
             Checkpoint?.Invoke("before-recycle", item);
-            ConfirmBeforeSend(job, item, token);
-            if (moving)
-                ValidateTarget(job,item);
-            else
-                RequireStage(item);
             using (var locks = new HoldHandles())
             {
-                // 核验目的内容并保持其句柄只读，直至系统返回结果。
+                // 重试清源时保护副本与上次移动目标均须保持原身份，直至系统给出确认。
+                var priorTarget=ConfirmBeforeSend(job,item,token,locks:locks);
+                if (moving)
+                    ValidateTarget(job,item);
+                else
+                    RequireStage(item);
                 VerifyCopy(item, backup, token, true, locks, Meter(moving ? "清源前核验目标" : "核验保护副本", item));
                 ValidateSource(item, token, true, Meter("回收前复核原件", item));
                 token.ThrowIfCancellationRequested();
@@ -95,6 +105,14 @@ namespace SpaceManager
                             ValidateTarget(job,item);
                         else
                             RequireStage(item);
+                        if (priorTarget!=null)
+                        {
+                            var prior=store.Job(job.PreviousMove);
+                            var current=RetrySource(prior,item);
+                            if (current==null || !Ntfs.Same(current.Target,priorTarget.Target) ||
+                                Ntfs.VolumeAt(current.Target).Id!=prior.DestinationVolume)return false;
+                            VerifyCopy(priorTarget,priorTarget.Target,token,false);
+                        }
                         VerifyCopy(item, backup, token, false);
                         return true;
                     }
@@ -137,19 +155,25 @@ namespace SpaceManager
                 else if (item.Recycled && !string.IsNullOrEmpty(job.PreviousMove))
                 {
                     var previous = store.Job(job.PreviousMove);
-                    var related = previous?.Items.FirstOrDefault(i => Ntfs.Same(i.Source, item.Source));
+                    var related = RetrySource(previous,item);
                     if (related != null)
                     {
                         related.Recycled = true;
                         related.Submitted = true;
                         related.Step = ItemStep.Complete;
                         related.Note = "重试后已核实目标，原件已回收。";
-                        store.FinishMapping(related, previous.DestinationVolume);
-                        if (previous.Items.All(i => !i.Included || i.Recycled))
+                        PersistLocation(previous,related);
+                        var entries=previous.Items.Where(i=>i.Included).ToList();
+                        if (previous.Items.Any(NeedsReview))
                         {
-                            previous.Finished = true;
-                            previous.State = previous.Items.Any(i => i.Stage != "") ? "需核对" : "已完成";
-                            previous.Note = "已通过重新预览完成回收。";
+                            previous.State="需核对";
+                            previous.Note="重试已回收原件，仍有临时位置、恢复或位置记录待核对。";
+                        }
+                        else if (entries.All(MovedOrRecycled) && !entries.Any(i=>i.Restored))
+                        {
+                            previous.Finished=true;
+                            previous.State=previous.Skips==0?"已完成":"部分跳过";
+                            previous.Note=entries.Count+" 项完成"+(previous.Skips==0?"":"，"+previous.Skips+" 项跳过")+"。已通过重新预览完成回收。";
                         }
                         store.SaveJob(previous);
                     }
@@ -409,16 +433,16 @@ namespace SpaceManager
                 catch(Exception ex) when(Discovery.Recoverable(ex)){}
             }
             job.FreeChange = measured ? delta : (long?)null;
-            int complete = entries.Count(i => copy?i.Step==ItemStep.Complete:i.Recycled || i.Relocated);
-            bool examine = entries.Any(i => i.Step == ItemStep.Check || i.MappingPending || i.Stage != "");
+            int complete = entries.Count(i => copy?i.Step==ItemStep.Complete:MovedOrRecycled(i));
+            bool examine = entries.Any(NeedsReview);
             job.State = examine ? "需核对" : complete == entries.Count ? (job.Skips == 0 ? "已完成" : "部分跳过") :
                 cancelled ? "已取消" : complete > 0 ? "部分完成" : entries.Any(x => x.Submitted) ? "源仍保留" : "已停止";
             string note = complete + " 项完成" + (job.Skips > 0 ? "，" + job.Skips + " 项跳过" : "") +
                 (complete < entries.Count ? "，" + (entries.Count - complete) + " 项未完成" : "");
             if (error != "")
                 note += "。" + error;
-            else if (!copy && entries.Any(i => !i.Recycled && !i.Relocated))
-                note += "。" + entries.First(i => !i.Recycled && !i.Relocated).Note;
+            else if (!copy && entries.Any(i => !MovedOrRecycled(i)))
+                note += "。" + entries.First(i => !MovedOrRecycled(i)).Note;
             job.Note = note;
             job.Finished = true;
             store.SaveJob(job);
@@ -441,9 +465,11 @@ namespace SpaceManager
             }
             var retry = new List<string>();
             var retained = new List<string>();
-            foreach (var item in old.Items.Where(i => !i.Recycled && !i.Relocated && i.Included && !(i.LocalMove && i.Submitted)))
+            foreach (var item in old.Items.Where(i => !MovedOrRecycled(i) && i.Included && !(i.LocalMove && i.Submitted)))
             {
                 token.ThrowIfCancellationRequested();
+                if (item.Restored || item.Returning || item.MappingPending)
+                    throw new IOException("原件已恢复、正在恢复或位置待核对，请先核实记录。");
                 try
                 {
                     if (!Ntfs.SafeParents(item.Source, out _))
@@ -468,9 +494,9 @@ namespace SpaceManager
                 return Prepare(retry, old.Type, old.Destination, old.Conflict, token, progress);
             if (retained.Count > 0)
             {
-                if (old.Items.Count(i => !i.Recycled && !i.Relocated && i.Included) != retained.Count)
+                if (old.Items.Count(i => !MovedOrRecycled(i) && i.Included) != retained.Count)
                     throw new IOException("尚有未确认的源或目标，原件全部保留。请逐项核对。");
-                foreach (var i in old.Items.Where(i => i.Included && (i.Recycled || i.Relocated)))
+                foreach (var i in old.Items.Where(i => i.Included && MovedOrRecycled(i)))
                 {
                     if (!Ntfs.SafeParents(i.Target, out _) || Ntfs.VolumeAt(i.Target).Id != old.DestinationVolume)
                         throw new IOException("上次目标盘已变化");

@@ -27,6 +27,18 @@ namespace SpaceManager
             if(!Idle())return;
             var updated=Privacy.Update(Db,Data,item,remove);
             if(updated==Privacy)return;
+            ApplyPrivacy(updated);
+            if(remove)ShowPrivateSpace();
+            Toast(remove?"已恢复显示":"已隐藏，可在“设置”里的“隐私空间”移出。");
+        }
+        private void RefreshMappedPrivacy()
+        {
+            if(!Privacy.Active || shuttingDown || closeAfter)return;
+            var current=Db.Get(PrivateSpace.Setting);
+            if(current!=Info.Json(Privacy.Items))ApplyPrivacy(PrivateSpace.Read(current,Data));
+        }
+        private void ApplyPrivacy(PrivateSpace updated)
+        {
             Privacy=updated;
             InvalidatePages();
             // 数据及扫描结果完整保留。停止可能显示旧图像的转场，再重建当前视图。
@@ -35,8 +47,6 @@ namespace SpaceManager
                 ((HomeView)map).Surface.PrivacyChanged();
             if(views.TryGetValue(PageId.Files,out var files))((FilesView)files).PrivacyChanged();
             Reload();
-            if(remove)ShowPrivateSpace();
-            Toast(remove?"已恢复显示":"已隐藏，可在“设置”里的“隐私空间”移出。");
         }
         internal void ShowPrivateSpace()
         {
@@ -61,10 +71,9 @@ namespace SpaceManager
                 void Fill()
                 {
                     list.Children.Clear();
-                    string text=query.Text.Trim();
+                    string text=SearchText.Key(query.Text.Trim());
                     foreach(var item in Privacy.Items.Where(i=>text=="" ||
-                        i.Name.IndexOf(text,StringComparison.OrdinalIgnoreCase)>=0 ||
-                        Kind.Display(i.Category).IndexOf(text,StringComparison.OrdinalIgnoreCase)>=0))
+                        SearchText.Contains(i.Name,text) || SearchText.Contains(Kind.Display(i.Category),text)))
                     {
                         var words=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
                         var name=Ui.Text(item.Name,"Hint","Ink",14).AddTo(words);

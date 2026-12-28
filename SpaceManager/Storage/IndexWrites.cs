@@ -55,7 +55,7 @@ VALUES(?,?,?,?,?,?,?,?)";
 
         internal void InsertEntry(long generation, ScanPath row)
         {
-            var stmt = Statement(ref insertEntry, InsertSql);
+            var stmt = Statement(ref insertEntry, HasAlias ? SearchInsert : InsertSql);
             CheckWrite(raw.sqlite3_bind_int64(stmt, 1, generation));
             CheckWrite(raw.sqlite3_bind_int64(stmt, 2, row.Id));
             CheckWrite(raw.sqlite3_bind_int64(stmt, 3, row.Parent));
@@ -71,8 +71,13 @@ VALUES(?,?,?,?,?,?,?,?)";
             CheckWrite(raw.sqlite3_bind_int64(stmt, 13, row.Flags));
             TextValue(stmt, 14, row.Skip);
             TextValue(stmt, 15, row.Marker);
+            if(HasAlias)TextValue(stmt,16,SearchText.Alias(row.Name));
             WriteRow(stmt);
         }
+
+        private const string SearchInsert=@"INSERT INTO entry
+(g,n,p,depth,name,k,folder,dir,bytes,logical,changed,links,flags,skip,marker,search_alias)
+VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
 
         internal long InsertDecision(long generation, Ownership item)
         {

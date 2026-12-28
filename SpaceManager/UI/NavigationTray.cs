@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Animation;
 using System.Windows.Threading;
@@ -97,7 +98,12 @@ namespace SpaceManager
             PageLocation.Margin = new Thickness(HomeNav.Width + MoreNav.Width + 58, 0, 0, 0);
             double center=immersive?Math.Min(Math.Max(0,NavigationSlot.Width+Rail.Margin.Left-Rail.Margin.Right),
                 Math.Max(0,ActualWidth-Rail.Margin.Left-Rail.Margin.Right-NavigationSlot.Width-375)):0;
-            PageBar.Margin=new Thickness(5,0,5+center,0);
+            // 窄窗把页面工具移到标题栏下方，保留导航展开空间及三枚窗口按钮的原生命中区。
+            bool secondRow=NarrowHeader;
+            Grid.SetRow(PageBar,secondRow?1:0);
+            Grid.SetColumn(PageBar,secondRow?0:1);
+            Grid.SetColumnSpan(PageBar,secondRow?3:1);
+            PageBar.Margin=secondRow?new Thickness(0,0,Rail.Margin.Left-Rail.Margin.Right,0):new Thickness(5,0,5+center,0);
             double target=navigationOpen?full:HomeNav.Width;
             double start=NavigationTray.Width;
             double opacity=NavigationTail.Opacity;

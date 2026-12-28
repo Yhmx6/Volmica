@@ -76,17 +76,18 @@ namespace SpaceManager
                 InvalidateOne(item.Key,false);
             }
         }
-        private static void Trim()
+        private static void RetainCompleted(string key)
         {
-            // 移除旧查询，不打断正在读取的图标，也不会因超出上限清空所有位图。
-            int limit=64;
-            while((icons.Count>512 || insertionOrder.Count>768) && limit-->0 && insertionOrder.TryDequeue(out var key))
+            // 只让已完成的任务进入淘汰队列。大批请求同时入队时，最后一项完成也会收敛至上限。
+            insertionOrder.Enqueue(key);
+            while(insertionOrder.Count>512 && insertionOrder.TryDequeue(out var oldest))
             {
-                if(!icons.TryGetValue(key,out var task))continue;
-                if(!task.IsCompleted){insertionOrder.Enqueue(key);continue;}
-                icons.TryRemove(key,out _);
-                misses.TryRemove(key,out _);
-                traces.TryRemove(key,out _);
+                if(!icons.TryGetValue(oldest,out var task) || !task.IsCompleted)continue;
+                // 同一个键的失败项可能已过期重试，不能移除刚启动的新任务。
+                var pair=new KeyValuePair<string,Task<ImageSource>>(oldest,task);
+                if(!((ICollection<KeyValuePair<string,Task<ImageSource>>>)icons).Remove(pair))continue;
+                misses.TryRemove(oldest,out _);
+                traces.TryRemove(oldest,out _);
             }
         }
         private static bool Alive(IconRequest req) => versions.TryGetValue(req.Owner,out long v) && v==req.Ticket &&
@@ -119,6 +120,7 @@ namespace SpaceManager
                         if(image==null)misses[req.CacheId]=LocalProgram.GetTickCount64();
                         if(req.Owner!="" && latest.TryGetValue(req.Owner,out string current) && req.CacheId==current)reports[req.Owner]=trace;
                         req.Source.TrySetResult(image);
+                        RetainCompleted(req.CacheId);
                     }
                     else req.Source.TrySetResult(null);
                 }
@@ -278,7 +280,6 @@ namespace SpaceManager
                 var task=icons.GetOrAdd(key,pending.Task);
                 if(task==pending.Task)
                 {
-                    insertionOrder.Enqueue(key);Trim();
                     queue.Add(new IconRequest{Files=ordered,SteamId=steamId,CacheId=key,Family=family,Title=title,
                         Owner=owner,Ticket=token,Version=version,PackageRoots=packageRoots,InstallRoots=installRoots,Publisher=publisher,Pixels=pixels,Dark=dark,Source=pending});
                 }

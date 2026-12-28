@@ -47,15 +47,6 @@ namespace SpaceManager
 
     internal sealed partial class FileIndex
     {
-        private static void RegisterVisibility(IndexSql db,PrivateSpace privacy)
-        {
-            db.Db.CreateFunction<string,string,string,string,bool>("display_entry",(volume,key,owner,path)=>
-                !privacy.Owner(owner,volume) && !privacy.Path(volume,path,key));
-        }
-        // volume 仅为内部列名或参数名，文件名、路径和查询均保持参数化。
-        private static string VisibleEntry(string volume)=>@" AND display_entry("+volume+@",e.k,
-(SELECT owner FROM decision WHERE t=CASE WHEN e.bill>0 THEN e.bill ELSE e.tag END),
-CASE WHEN e.folder=1 THEN e.dir ELSE rtrim((SELECT dir FROM entry WHERE g=e.g AND n=e.p),'\')||'\'||e.name END) ";
         private const string ChargedFiles="folder=0 AND skip IS NULL AND bill>0 AND bytes>0";
         private const string EmptyFiles="folder=0 AND skip IS NULL AND bill>0 AND bytes=0";
         internal const string CatalogSchema="CREATE INDEX IF NOT EXISTS by_size ON entry(g,bytes DESC,n,bill) WHERE "+ChargedFiles+
@@ -217,13 +208,18 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
             using var cancel=db.CancelOn(token);
             query=(query??"").Trim().Replace('/','\\');
             var pathQuery=query.Contains("\\");
-            var pattern="%"+query.Replace(@"\",@"\\").Replace("%",@"\%").Replace("_",@"\_")+"%";
+            db.EnableNameSearch();
             var sources=new List<string>();
             var scope=new List<Volume>();
-            var args=new List<object>{pattern,size+1,offset};
-            if(privacy?.Active==true)RegisterVisibility(db,privacy);
-            string byName=pathQuery?@"(CASE WHEN e.folder=1 THEN e.dir ELSE rtrim(p.dir,'\')||'\'||e.name END) LIKE $0 ESCAPE '\'":
-                @"e.name LIKE $0 ESCAPE '\'";
+            var args=new List<object>{SearchText.Key(query),size+1,offset};
+            string pattern=null;
+            if(!pathQuery && db.HasAlias && query.Length<=4096)
+            {
+                pattern="$"+args.Count;
+                args.Add(SearchText.Pattern((string)args[0]));
+            }
+            string byName=pathQuery?@"name_contains(CASE WHEN e.folder=1 THEN e.dir ELSE rtrim(p.dir,'\')||'\'||e.name END,$0)":
+                "($0='' OR "+NameMatch(db,pattern)+")";
             foreach(var v in volumes.Where(v=>v.Generation>0 && v.IndexError==null).GroupBy(v=>v.Id,Info.CI).Select(g=>g.First()).OrderBy(v=>v.Name,Info.CI))
             {
                 token.ThrowIfCancellationRequested();
@@ -237,13 +233,14 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
                 if(kind!=null)joins+=" JOIN decision d ON d.g=e.g AND d.t=CASE WHEN e.bill>0 THEN e.bill ELSE e.tag END ";
                 string where=" WHERE "+(pathQuery?"p.folder=1 AND p.g=$"+args.Count+" AND ":"")+
                     "e.g=$"+args.Count+" AND e.n>1 AND e.skip IS NULL AND e.k<>'' AND "+byName;
+                string generation="$"+args.Count;
                 args.Add(g);
-                if(privacy?.Active==true){where+=VisibleEntry("$"+args.Count);args.Add(v.Id);}
+                where+=SearchVisibility.Where(db,privacy,v,generation,args);
                 if(pathQuery && query.LastIndexOf('\\')>0)
                 {
                     string pre=query.Substring(0,query.LastIndexOf('\\'));
-                    where+=" AND p.dir LIKE $"+args.Count+@" ESCAPE '\'";
-                    args.Add("%"+pre.Replace(@"\",@"\\").Replace("%",@"\%").Replace("_",@"\_")+"%");
+                    where+=" AND name_contains(p.dir,$"+args.Count+")";
+                    args.Add(SearchText.Key(pre));
                 }
                 if(parent!=null){where+=" AND e.p=$"+args.Count;args.Add(parent.Id);}
                 if(kind!=null){where+=" AND d.kind=$"+args.Count+" AND (e.folder=1 OR e.bill>0)";args.Add(kind);}

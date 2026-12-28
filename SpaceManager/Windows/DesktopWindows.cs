@@ -15,8 +15,8 @@ namespace SpaceManager
         internal static readonly bool ModernFrame = HasModernFrame(Current);
 
         internal static Size Minimum(Size work, bool modern) => new Size(
-            modern ? 620 : Math.Min(840, Math.Max(620, work.Width - 14)),
-            Math.Min(modern ? 455 : 545, Math.Max(410, work.Height - 14)));
+            modern ? 620 : 480,
+            Math.Min(455, Math.Max(410, work.Height - 14)));
 
         // WM_NCHITTEST 的屏幕坐标和捕获期间的客户区坐标都可能为负。
         internal static Point Coordinates(IntPtr value)

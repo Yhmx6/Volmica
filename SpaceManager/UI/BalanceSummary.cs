@@ -204,7 +204,11 @@ namespace SpaceManager
                     Ui.Explanation($"本次核对 {reports.Count} 块磁盘   ·   "+LocalTime(reports.Max(x=>x.End)),"Hint").Gap(6).AddTo(body);
                     foreach(var report in reports.Where(r=>r.BeforeFree!=r.AfterFree))
                         Ui.Explanation(report.Disk.Name+" 核对期间空闲变化 "+Info.Signed(report.AfterFree-report.BeforeFree)+"，单独列出，不计入查明量。","Hint","Sub",12).Gap(4).AddTo(body);
-                    if(reports.Any(x=>x.PendingCopies>0))Ui.Explanation("有临时副本身份待核实，未从差额中扣除。").Gap(4).AddTo(body);
+                    if(reports.Any(x=>x.PendingCopies>0))
+                    {
+                        Ui.Explanation("有临时副本待核对，未核实的占用未从差额中扣除。请在操作记录中核对来源、目标和临时位置。").Gap(4).AddTo(body);
+                        Ui.Btn("查看操作记录",()=>{HideDrawer();Navigate(PageId.Jobs);},"Link").AddTo(body);
+                    }
                 }
             }
             else

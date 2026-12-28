@@ -11,9 +11,12 @@ namespace SpaceManager
         Watcher = 1, Directory = 2, Operation = 4, User = 8, FullScan = 16, Resume = 32
     }
 
+    internal enum RefreshOutcome { Cancelled, Failed, Offline, Completed }
+
     internal sealed class RefreshRequest
     {
         internal string Volume;
+        internal RefreshOutcome Outcome;
         // 主动确认的多盘范围和普通刷新分开排队。即使稍后又插入磁盘，也不能扩大本次完整扫描。
         internal IReadOnlyDictionary<string,string> ConfirmedRoots;
         internal bool Covers(Volume disk) => disk.Supported &&
@@ -39,7 +42,7 @@ namespace SpaceManager
         internal void Add(string volume, bool full, bool manual, IEnumerable<string> paths = null) =>
             Add(volume, full ? RefreshOrigin.FullScan : manual ? RefreshOrigin.User : RefreshOrigin.Watcher, paths);
 
-        internal void AddConfirmed(IReadOnlyDictionary<string,string> roots,bool full=true)
+        internal RefreshRequest AddConfirmed(IReadOnlyDictionary<string,string> roots,bool full=true)
         {
             if(roots==null || roots.Count==0)throw new ArgumentException("需要已确认的磁盘范围");
             var copy=roots.ToDictionary(p=>p.Key,p=>p.Value,Info.CI);
@@ -48,9 +51,11 @@ namespace SpaceManager
             if(same!=null)
             {
                 if(full)same.Origin=RefreshOrigin.FullScan;
-                return;
+                return same;
             }
-            pending.Add(new RefreshRequest{Volume="*",Origin=full?RefreshOrigin.FullScan:RefreshOrigin.User,ConfirmedRoots=copy,Sequence=++sequence});
+            var request=new RefreshRequest{Volume="*",Origin=full?RefreshOrigin.FullScan:RefreshOrigin.User,ConfirmedRoots=copy,Sequence=++sequence};
+            pending.Add(request);
+            return request;
         }
 
         internal void Add(string volume, RefreshOrigin origin, IEnumerable<string> paths = null)
@@ -85,10 +90,47 @@ namespace SpaceManager
             pending.Remove(item);
             return item;
         }
+        // 补齐操作只认本次请求的结果。旧代号、重新连接或同盘符的新设备都不表示本次成功。
+        internal static async System.Threading.Tasks.Task<RefreshOutcome> CompleteMissing(
+            Snapshot start,Func<string,Volume> current,Func<Volume,System.Threading.Tasks.Task<RefreshOutcome>> dispatch)
+        {
+            var targets=start.Volumes.Where(v=>v.Supported && (v.Generation==0 || v.IndexError!=null))
+                .Select(v=>(v.Id,v.Root)).ToArray();
+            foreach(var target in targets)
+            {
+                var disk=current(target.Id);
+                if(disk?.Supported!=true || !Info.CI.Equals(disk.Root,target.Root))return RefreshOutcome.Offline;
+                var outcome=await dispatch(disk);
+                if(outcome!=RefreshOutcome.Completed)return outcome;
+            }
+            return RefreshOutcome.Completed;
+        }
+
+        // 发现结果提供本卷的最新登记，其他已计量卷只使用上次成功发布的根与读数。
+        // 不把本轮尚未提交的目录或应用根带入下一次持久化。
+        internal static Snapshot ForVolume(Snapshot committed,Snapshot discovered,string active)
+        {
+            var next=discovered.Copy();
+            foreach(var prior in committed.Volumes.Where(v=>!Info.CI.Equals(v.Id,active)))
+            {
+                var current=next.Drive(prior.Id);
+                if(current==null)continue;
+                var copy=prior.Copy();
+                if(!current.Online)copy.Online=false;
+                else if(!Info.CI.Equals(copy.Root,current.Root))
+                {
+                    copy.AdoptSpace(current);
+                    if(copy.Generation>0){copy.NeedsCheck=true;copy.IndexError="盘符已变更，请重新核对";}
+                }
+                next.Volumes[next.Volumes.IndexOf(current)]=copy;
+            }
+            return PreserveOtherVolumes(committed,next,active);
+        }
+
         internal static Snapshot PreserveOtherVolumes(Snapshot previous, Snapshot next, string active)
         {
             var map=next.Apps.ToDictionary(a=>a.Id,Info.CI);
-            var keep=new HashSet<string>(previous.Volumes.Where(x=>x.Id!=active && x.Whole).Select(x=>x.Id),Info.CI);
+            var keep=new HashSet<string>(previous.Volumes.Where(x=>!Info.CI.Equals(x.Id,active) && (x.Whole || x.Generation>0)).Select(x=>x.Id),Info.CI);
             foreach(var a in next.Apps)a.Roots.RemoveAll(r=>keep.Contains(r.VolId));
             foreach(var old in previous.Apps)
             {
@@ -98,6 +140,11 @@ namespace SpaceManager
                 {
                     target=old.Copy();target.Roots.Clear();
                     next.Apps.Add(target);map.Add(target.Id,target);
+                }
+                foreach(var root in copy)
+                {
+                    var disk=next.Drive(root.VolId);
+                    if(disk?.Online!=true || !Info.CI.Equals(Ntfs.Root(root.Path),disk.Root))root.Historical=true;
                 }
                 target.Roots.AddRange(copy);
             }

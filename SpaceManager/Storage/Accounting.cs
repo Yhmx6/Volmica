@@ -112,9 +112,12 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     timer.Restart();
                 }
             }
+            db.Phase?.Invoke("classified");
             if(ResolveLinks(db,g,defs,all,token))patchRoot=false;
+            db.Phase?.Invoke("deduplicated");
             if(!all)Parents(db,g);
             Summarize(db,g,staging,token,progress,patchRoot);
+            db.Phase?.Invoke("summarized");
         }
         private static IEnumerable<string> TouchedKeys(IndexSql db)
         {

@@ -274,6 +274,7 @@ namespace SpaceManager
             var status=Ui.Text("正在查找大目录…","Hint").Gap(8,4).AddTo(body);
             var entries=new List<ReviewTarget>();
             var data=Data;
+            var visibility=Privacy;
             long generation=disk.Generation,revision=disk.Revision;
             bool loading=false,more=true,paused=false;
             int batch=0;
@@ -327,11 +328,12 @@ namespace SpaceManager
                         request.Token,remaining:value=>next=value),request.Token);
                     if(request.IsCancellationRequested || PaneContent.Content!=body)return;
                     var current=Data.Drive(disk.Id);
-                    if(current==null || current.Generation!=generation || current.Revision!=revision ||
+                    if(visibility!=Privacy || current==null || current.Generation!=generation || current.Revision!=revision ||
                         entries.Count>0 && rows.Any(t=>t.RuleRevision!=entries[0].RuleRevision))
                     {
                         more=false;review.IsEnabled=list.IsEnabled=false;
-                        status.Text="索引或归属已变化。请重新选择磁盘后复核。";return;
+                        selected.Clear();entries.Clear();list.ResizeCount(0);
+                        status.Text="索引、归属或隐私清单已变化。请重新选择磁盘后复核。";return;
                     }
                     batch++;
                     entries.AddRange(rows);
@@ -424,6 +426,8 @@ namespace SpaceManager
                 return plan;
             });
             if(response==null || shuttingDown)return;
+            if(!response.Test && !queue.Visible(response.Items.Select(x=>x.Target)))
+            {Toast("隐私清单已变化，已丢弃本批建议。",true);return;}
             var body=new StackPanel();
             var pending=new List<Suggested>();
             Ui.Explanation((plan.Test?"虚构样本连接测试通过。":"待人工复核 · 未写入任何归属。")+"  请求 "+plan.Calls+" 次，复用 "+plan.Reused+" 项。","SectionTitle").AddTo(body);

@@ -23,6 +23,7 @@ namespace SpaceManager
         internal string Selected="";
         internal string Level="";
         private bool tail,rendered;
+        private bool categoryOpened;
         private int first;
         private string priorFingerprint="";
         private readonly DispatcherTimer delay=new DispatcherTimer { Interval=TimeSpan.FromMilliseconds(145) };
@@ -283,8 +284,9 @@ namespace SpaceManager
             List<SpaceLeaf> matches=null;
             if(Searching && key.Length>0)
             {
+                string normalized=SearchText.Key(key);
                 matches=Host.Data.Apps.Where(a=>!Host.Privacy.Owner(a.Id)).Select(a=>new AppRow(a,Host.Data,Host.Prefs.TryGetValue(a.Id,out var p)?p:null,null,null,false))
-                    .Where(r=>r.FullText.IndexOf(key,StringComparison.OrdinalIgnoreCase)>=0)
+                    .Where(r=>SearchText.Contains(r.FullText,normalized))
                     .OrderByDescending(r=>r.Bytes).ThenBy(r=>r.Name).Select(r=>SpaceLeaf.FromApp(r,true)).ToList();
             }
             Map.Bind(data,Level,tail,matches,key,animate && !GlassArt.Active && !Host.IsTest && Host.MotionEnabled);
@@ -334,7 +336,19 @@ namespace SpaceManager
             if(n.IsGroup && Map.Overview)
             {
                 Reveal.Prepare(n.Name,false);
-                Level=n.Name;tail=false;Render(true);
+                // 初次生成分类布局和工具栏前先显示目标名称。切卷、搜索或离开时丢弃本次绘制。
+                if(!categoryOpened && IsVisible && Host.Current==PageId.Home)
+                {
+                    string disk=Selected,category=n.Name;
+                    Host.FirstCategory(Kind.Display(category),()=>
+                    {
+                        if(Selected!=disk || !Map.Overview || Searching || Comparing || Analysis!=null)
+                        {Reveal.Stop();return;}
+                        categoryOpened=true;
+                        Level=category;tail=false;Render(true);
+                    });
+                }
+                else{Level=n.Name;tail=false;Render(true);}
                 return;
             }
             Host.ScanReport();
@@ -392,7 +406,8 @@ namespace SpaceManager
             if(IsCombined)
             {
                 var totals=Map.Data?.Disk.Id==EveryDisk?Map.Data:DriveData.Summary(Host.Data);
-                Usage.Text=totals.Included+" 块在线"+(totals.Missing>0?"  ·  未计入 "+totals.Missing+" 块":"")+
+                Usage.Text=Host.Data.Volumes.Any(v=>v.ConnectionPending)?"上次结果  ·  正在核对磁盘连接":
+                    totals.Included+" 块在线"+(totals.Missing>0?"  ·  未计入 "+totals.Missing+" 块":"")+
                     (totals.Unindexed+totals.Old>0?"  ·  "+(totals.Unindexed+totals.Old)+" 块待扫描":totals.Limited>0?"  ·  部分待核对":"  ·  合计用量");
                 Usage.ToolTip="按卷去重，离线和容量未知的磁盘不计入。点击查看各盘状态。";
                 UpdateCaption(totals.Disk);
@@ -411,6 +426,7 @@ namespace SpaceManager
                 string status=d.Difference<(UsageSplit.ReserveOf(d)??0)?"计量不一致":d.IndexError!=null?"读不到上次结果":!string.IsNullOrEmpty(d.CheckNote)?d.CheckNote:d.NeedsCheck?"数据可能已过时":d.LastScan?.ToLocalTime().ToString("HH:mm")+" 核对";
                 Usage.Text=(!d.WholeVolumeKnown?Usage.Text+"  ·  ":"用量详情  ·  ")+status;
             }
+            if(d?.ConnectionPending==true)Usage.Text="上次结果  ·  正在核对磁盘连接";
             Usage.ToolTip=(Map.Group?.Bytes!=null?Kind.Display(Level)+"合计 "+Desk.Amount(Map.Group.Bytes)+"\n":"")+
                 (Map.Data?.Stale==true?"读数已变化，请重新扫描。\n":"")+
                 (d?.IndexError??(d?.Whole==true?"已细分本盘":"选择扫描本盘以建立索引"))+
@@ -501,7 +517,7 @@ namespace SpaceManager
             Reveal?.Stop();
             Slide?.Stop();
             Zoom?.Stop();
-            double gap=ActualWidth<760?8:ActualWidth<1060?12:16;
+            double gap=ActualWidth<760?8:Host?.ActualWidth>=1100?16:12;
             Space.Margin=new Thickness(gap,5,gap,gap);
             ReadingArea.Margin=new Thickness(gap,4,gap,gap);
             AddressLine.Margin=new Thickness(gap,0,gap,0);

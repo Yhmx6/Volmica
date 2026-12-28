@@ -57,7 +57,7 @@ namespace SpaceManager
             }
             catch (Exception ex)
             {
-                MessageBox.Show("没有成功启动。原数据未被重置。\n\n" + Info.ShortError(ex), Info.Title, MessageBoxButton.OK, MessageBoxImage.Error);
+                MessageBox.Show("没有成功启动。请先保留原数据目录。\n\n" + SupportSummary.Describe(ex), Info.Title, MessageBoxButton.OK, MessageBoxImage.Error);
                 Shutdown(1);
             }
         }

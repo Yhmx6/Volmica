@@ -300,6 +300,7 @@ namespace SpaceManager
         {
             get; set;
         }
+        public bool HasStage { get; set; }
         public string Time => Info.Time(new DateTime(Stamp, DateTimeKind.Utc));
     }
     internal static class StaThread
@@ -332,46 +333,91 @@ namespace SpaceManager
         internal int JobVersion=>System.Threading.Volatile.Read(ref jobVersion);
         public void SaveJob(WorkPlan job)
         {
-            job.Updated = DateTime.UtcNow.Ticks;
-            var header = new JobHeader
+            lock(gate)
             {
-                Id = job.Id,
-                Stamp = job.Started,
-                Label = job.Label,
-                Action = job.Action,
-                Summary = job.Summary,
-                Status = job.Status,
-                Note = job.Note,
-                Finished = job.Finished
-            };
-            var meta = Info.Json(header);
-            var body = Info.Json(job);
-            Transaction(tx =>
-            {
-                Execute("INSERT INTO jobs(id,stamp,state,doc) VALUES ($0,$1,$2,$3) ON CONFLICT(id) DO UPDATE SET state=$2,doc=$3", tx, job.Id, job.Started, meta, body);
-                Execute("DELETE FROM jobparts WHERE job=$0", tx, job.Id);
-            });
-            System.Threading.Interlocked.Increment(ref jobVersion);
+                var stored=Scalar("SELECT json_extract(doc,'$.Updated') FROM jobs WHERE id=$0",job.Id);
+                job.Updated = Math.Max(DateTime.UtcNow.Ticks,checked(Convert.ToInt64(stored)+1));
+                var header = new JobHeader
+                {
+                    Id = job.Id,
+                    Stamp = job.Started,
+                    Label = job.Label,
+                    Action = job.Action,
+                    Summary = job.Summary,
+                    Status = job.Status,
+                    Note = job.Note,
+                    HasStage = job.Items.Any(i=>!string.IsNullOrEmpty(i.Stage)),
+                    Finished = job.Finished
+                };
+                var meta = Info.Json(header);
+                var body = Info.Json(job);
+                Transaction(tx =>
+                {
+                    Execute("INSERT INTO jobs(id,stamp,state,doc) VALUES ($0,$1,$2,$3) ON CONFLICT(id) DO UPDATE SET state=$2,doc=$3", tx, job.Id, job.Started, meta, body);
+                    Execute("DELETE FROM jobparts WHERE job=$0", tx, job.Id);
+                });
+                System.Threading.Interlocked.Increment(ref jobVersion);
+            }
+        }
+        // 索引复查可能晚于人工核对、恢复或删除。旧版本及有更新步骤的任务不可覆盖。
+        internal bool TrySetIndexNote(string id,long expected,string note)
+        {
+            long next=Math.Max(DateTime.UtcNow.Ticks,checked(expected+1));
+            int count=Execute(@"UPDATE jobs SET doc=json_set(doc,'$.IndexNote',$2,'$.Updated',$3)
+                WHERE id=$0 AND json_extract(doc,'$.Updated')=$1
+                AND NOT EXISTS(SELECT 1 FROM jobparts WHERE job=$0)",null,id,expected,note,next);
+            if(count!=0)Interlocked.Increment(ref jobVersion);
+            return count==1;
         }
         public void SaveStep(WorkPlan job, PlanItem item)
         {
             // 一个项目完成一个阶段时只更新它自己的清单。大批量回收不会反复重写全部项目。
             Execute("INSERT OR REPLACE INTO jobparts(job,source,doc) VALUES($0,$1,$2)", null, job.Id, item.Source, Info.Json(item));
+            Interlocked.Increment(ref jobVersion);
         }
-        internal IEnumerable<string> UnresolvedJobIds()
+        // 启动与空间核算不受记录页大小影响。中断步骤也要进入核对范围。
+        private const string Unresolved = @"(json_extract(state,'$.Finished')=0 OR
+            json_extract(state,'$.Status')='需核对' OR EXISTS(SELECT 1 FROM jobparts WHERE job=jobs.id))";
+        internal bool HasUnresolvedJobs() => Convert.ToInt64(Scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE "+Unresolved+")"))!=0;
+        internal IEnumerable<string> ProtectedJobIds()
         {
+            // 人工核对不会清除临时位置。旧版任务头没有 HasStage，按旧清单核实。
             var ids=new List<string>();
-            Query(@"SELECT id FROM jobs WHERE instr(state,'""Finished"":false')>0 OR instr(state,'""Status"":""需核对""')>0
-UNION SELECT job FROM jobparts",r=>ids.Add(r.GetString(0)));
+            Query("SELECT id FROM jobs WHERE "+Unresolved+@" OR coalesce(json_extract(state,'$.HasStage'),
+                EXISTS(SELECT 1 FROM json_each(jobs.doc,'$.Items') WHERE json_extract(value,'$.Stage')<>''))",
+                r=>ids.Add(r.GetString(0)));
             return ids;
         }
-        internal List<string> JobStates(int limit)
+
+        // 同一次读取中先筛选再计数及分段。时间戳可能相同，用不可变的任务 ID 决定次序。
+        internal (List<JobHeader> Rows,int Total) JobPage(int filter,string query,int offset,int limit)
         {
-            var list=new List<string>();
-            Query("SELECT state FROM jobs ORDER BY stamp DESC LIMIT $0",r=>list.Add(r.GetString(0)),limit);
-            return list;
+            if(offset<0 || limit<0)throw new ArgumentOutOfRangeException();
+            const string source=@" FROM (SELECT stamp,id,CASE WHEN json_extract(state,'$.Finished')=1
+                AND EXISTS(SELECT 1 FROM jobparts WHERE job=jobs.id)
+                THEN json_set(state,'$.Status','需核对') ELSE state END AS state FROM jobs) WHERE ";
+            const string done="(json_extract(state,'$.Finished')=1 AND json_extract(state,'$.Status') IN ('已完成','已恢复'))";
+            string where=filter switch
+            {
+                1=>"NOT "+done+" AND json_extract(state,'$.Status')<>'已核对'",
+                2=>done,
+                _=>"1"
+            };
+            if(!string.IsNullOrEmpty(query))
+                where+=@" AND job_contains(coalesce(json_extract(state,'$.Label'),'')||' '||
+                    coalesce(json_extract(state,'$.Action'),'')||' '||coalesce(json_extract(state,'$.Status'),'')||' '||
+                    coalesce(json_extract(state,'$.Note'),''),$0)";
+            var rows=new List<JobHeader>();
+            int total;
+            lock(gate)
+            {
+                total=Convert.ToInt32(Scalar("SELECT count(*)"+source+where,query));
+                Query("SELECT state"+source+where+" ORDER BY stamp DESC,id DESC LIMIT $1 OFFSET $2",
+                    r=>rows.Add(Info.Read<JobHeader>(r.GetString(0))),query,limit,offset);
+            }
+            return (rows,total);
         }
-        public List<JobHeader> Jobs(int limit = 250)=>JobStates(limit).ConvertAll(s=>Info.Read<JobHeader>(s));
+        public List<JobHeader> Jobs(int limit=250)=>JobPage(0,"",0,limit).Rows;
         public WorkPlan Job(string id)
         {
             lock (gate)
@@ -382,6 +428,7 @@ UNION SELECT job FROM jobparts",r=>ids.Add(r.GetString(0)));
                 var record = Info.Read<WorkPlan>(raw);
                 var steps = new Dictionary<string, PlanItem>(Info.CI);
                 Query("SELECT source,doc FROM jobparts WHERE job=$0", r => steps[r.GetString(0)] = Info.Read<PlanItem>(r.GetString(1)), id);
+                if(record.Finished && steps.Count>0)record.State="需核对";
                 for (int i = 0; i < record.Items.Count; i++)
                     if (steps.TryGetValue(record.Items[i].Source, out var stage))
                         record.Items[i] = stage;
@@ -390,21 +437,30 @@ UNION SELECT job FROM jobparts",r=>ids.Add(r.GetString(0)));
         }
         public void MarkReviewed(string id)
         {
-            var record = Job(id);
-            if (record == null)
-                return;
-            record.Finished = true;
-            record.State = "已核对";
-            record.Note = "用户已核对现有文件，程序未改动原件。";
-            SaveJob(record);
+            lock(gate)
+            {
+                var record = Job(id);
+                if (record == null)
+                    return;
+                record.Finished = true;
+                record.State = "已核对";
+                record.Note = "用户已核对现有文件，程序未改动原件。";
+                SaveJob(record);
+            }
         }
         public void ForgetJob(string id)
         {
-            var item = Job(id);
-            if (item != null && item.Finished && item.Items.All(x => string.IsNullOrEmpty(x.Stage)))
-                Execute("DELETE FROM jobs WHERE id=$0", null, id);
-            else
-                throw new InvalidOperationException("该任务仍有未核对的副本，请先核对位置。");
+            lock(gate)
+            {
+                var item = Job(id);
+                if (item != null && item.Finished && item.Items.All(x => string.IsNullOrEmpty(x.Stage)))
+                {
+                    Execute("DELETE FROM jobs WHERE id=$0", null, id);
+                    Interlocked.Increment(ref jobVersion);
+                }
+                else
+                    throw new InvalidOperationException("该任务仍有未核对的副本，请先核对位置。");
+            }
         }
     }
 }

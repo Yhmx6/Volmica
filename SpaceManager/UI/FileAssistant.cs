@@ -26,19 +26,19 @@ namespace SpaceManager
                 var brief=await Task.Run(()=>
                 {
                     long changed=0;
-                    string owner="";
+                    string owner="",ownerId="",volume=Ntfs.VolumeAt(path).Id;
                     if(!string.IsNullOrEmpty(key) && Ntfs.SafeParents(path,out _))
                     {
                         var fact=Ntfs.Fact(path);
                         if(fact.TagKey!=key||fact.Folder!=directory)throw new IOException("原位置的对象已变化，请刷新。");
                         changed=fact.Changed;
-                        var disk=data.Drive(Ntfs.VolumeAt(path).Id);
+                        var disk=data.Drive(volume);
                         if(disk?.Generation>0 && disk.Supported)
                         {
                             try
                             {
                                 var detail=Index.Detail(disk,key,path);
-                                owner=detail.Title;
+                                owner=detail.Title;ownerId=detail.Owner;
                                 if(!string.IsNullOrEmpty(detail.Role))role=detail.Role;
                                 if(!string.IsNullOrEmpty(detail.Category))category=detail.Category;
                                 size??=detail.Bytes;
@@ -46,7 +46,7 @@ namespace SpaceManager
                             catch(Exception ex) when(Discovery.Recoverable(ex)||ex is Microsoft.Data.Sqlite.SqliteException){}
                         }
                     }
-                    return new FileBrief(path,directory,size,category,role,key,owner,changed);
+                    return new FileBrief(path,directory,size,category,role,key,owner,changed,ownerId,volume);
                 });
                 if(shuttingDown||PaneContent.Content!=wait)return;
                 QuestionView(brief,"它通常有什么用？移动它可能影响什么？");
@@ -59,6 +59,7 @@ namespace SpaceManager
         }
         private void QuestionView(FileBrief file,string draft,string previous="",string error="",bool attachName=false,bool attachPrevious=false)
         {
+            if(!file.Visible(this.Privacy,file.Volume)){HideDrawer();Toast("该位置已隐藏或隐私清单暂不可读。",true);return;}
             var config=AiSettings.Load(Db);
             var body=new StackPanel();
             var title=Ui.Explanation(file.Name,"SectionTitle","Ink",18).Gap(0,0,0,10);
@@ -123,6 +124,7 @@ namespace SpaceManager
                 {
                     try
                     {
+                        if(!file.Visible(this.Privacy,file.Volume))throw new InvalidOperationException("该位置已隐藏或隐私清单暂不可读。");
                         config.Validate(config.HasKey(Db));
                         var q=new FileQuestion(config,file,input.Text,name.IsChecked==true,last.IsChecked==true?previous:"");
                         PreviewQuestion(config,q,()=>QuestionView(file,input.Text,previous,"",name.IsChecked==true,last.IsChecked==true));

@@ -11,22 +11,6 @@ using System.Windows.Threading;
 
 namespace SpaceManager
 {
-    // 逻辑行号和卷内查询批号互相独立。用浮点像素记录视口，避免窗口缩放时整块跳动。
-    internal readonly struct RowRange
-    {
-        internal readonly int First, Start, End;
-        internal readonly double Offset;
-        internal RowRange(int count,double height,double viewport,double offset)
-        {
-            Offset=Math.Max(0,Math.Min(count*height-viewport,offset));
-            First=Math.Max(0,Math.Min(count-1,(int)Math.Floor(Offset/height)));
-            Start=Math.Max(0,First-2);
-            End=(int)Math.Min(count,Math.Ceiling((Offset+viewport)/height)+2);
-        }
-        internal static int Target(int count, int current, int delta) =>
-            (int)Math.Max(0,Math.Min(count-1,(long)current+delta));
-    }
-
     // 目录、搜索结果和旧快照列表共用固定行高的连续视口。只创建当前可见行及两侧少量缓冲。
     internal sealed class ScrollingRows : ScrollViewer
     {

@@ -6,6 +6,8 @@
     <ApplicationManifest>../SpaceManager/app.manifest</ApplicationManifest>
   </PropertyGroup>
   <ItemGroup>
+    <Compile Remove="Isolated/**/*.cs" />
+    <Compile Include="../Deployment/Files.cs;../Deployment/Entries.cs;../Deployment/Plan.cs;../Deployment/Transaction.cs" Link="Deployment/%(Filename)%(Extension)" />
     <ProjectReference Include="../SpaceManager/SpaceManager.csproj" />
     <Compile Include="../SpaceManager/Usage/Foreground.cs" Link="Legacy/Foreground.cs" />
     <Compile Include="../SpaceManager/Usage/Collector.cs" Link="Legacy/Collector.cs" />

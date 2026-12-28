@@ -12,32 +12,6 @@ using System.Windows.Threading;
 
 namespace SpaceManager
 {
-    // 每帧持有稳定的卷与对象身份。滚动位置与焦点随导航帧恢复，Page 仅用于索引分块。
-    internal sealed class NavFrame
-    {
-        internal string Volume="", Path="", Key="", Category="", Owner="", Label="", Query="", Focus="", Mode="folder";
-        internal long? Bytes;
-        internal int Page, Size;
-        internal double ScrollY;
-        internal bool ByName;
-        internal long Generation;
-        internal NavFrame Copy()=>(NavFrame)MemberwiseClone();
-        internal string Caption => Label!=""?Label:Path.Length<=3?Path:System.IO.Path.GetFileName(Path);
-    }
-    internal sealed class AnalysisRow
-    {
-        internal string Volume="", Name="", Path="", Key="", Category="", Owner="", Role="", Reason="", Related="", Mode="folder";
-        internal long? Bytes, Logical;
-        internal bool Directory, Blocked;
-        internal string Token => Key+"|"+Path+"|"+Owner;
-    }
-    internal sealed partial class AnalysisPage
-    {
-        internal List<AnalysisRow> Items = new List<AnalysisRow>();
-        internal int Total;
-        internal string Note;
-    }
-
     public partial class VolumeScreen
     {
         internal NavFrame Analysis {get; private set;}
@@ -222,12 +196,19 @@ namespace SpaceManager
             var read=frame.Copy();
             var data=Host.Data;
             string stamp=AnalysisPage.ReadStamp(data,read);
+            var privacy=Host.Privacy;
             var prefs=frame.Mode=="search"?Host.Prefs.ToDictionary(x=>x.Key,x=>x.Value.Copy(),Info.CI):null;
             try
             {
-                var page=await Task.Run(()=>read.Mode=="search"?Host.Index.Search(read,data,prefs,cts.Token,Host.Privacy):
-                    disk?.Generation>0?Host.Index.BrowsePage(read,disk,cts.Token,Host.Privacy):LoadPage(read,disk,cts.Token),cts.Token);
-                if(cts.IsCancellationRequested || Analysis!=frame || Searching && frame.Mode!="search" || Comparing)return;
+                var page=await Task.Run(()=>read.Mode=="search"?Host.Index.Search(read,data,prefs,cts.Token,privacy):
+                    disk?.Generation>0?Host.Index.BrowsePage(read,disk,cts.Token,privacy):LoadPage(read,disk,cts.Token),cts.Token);
+                if(cts.IsCancellationRequested || readingDirectory!=cts || Analysis!=frame || Searching && frame.Mode!="search" || Comparing)return;
+                page.Stamp=stamp;page.AppliedPrivacy=privacy;
+                if(read.Mode=="search" && !page.Current(Host.Data,read,frame,Find.Text,Host.Privacy))
+                {
+                    if(frame.Mode=="search" && frame.Query==Find.Text)RefreshAnalysis(quiet);
+                    return;
+                }
                 if(quiet && frame.Page!=read.Page){RefreshAnalysis(true);return;}
                 frame.Key=read.Key;frame.Path=read.Path;frame.Mode=read.Mode;
                 frame.Label=read.Label;frame.Owner=read.Owner;
@@ -239,8 +220,8 @@ namespace SpaceManager
                     RefreshAnalysis(quiet);return;
                 }
                 page.Start=page.Items.Count==page.Total?0:frame.Page*frame.Size;
-                page.Stamp=stamp;
-                if (quiet && VisiblePage != null && page.Stamp==VisiblePage.Stamp && page.Start==VisiblePage.Start && page.Total == VisiblePage.Total && page.Note == VisiblePage.Note &&
+                if (quiet && VisiblePage != null && ReferenceEquals(VisiblePage.AppliedPrivacy,privacy) &&
+                    page.Stamp==VisiblePage.Stamp && page.Start==VisiblePage.Start && page.Total == VisiblePage.Total && page.Note == VisiblePage.Note &&
                     page.Items.Count == VisiblePage.Items.Count && page.Items.Zip(VisiblePage.Items, (x,y) =>
                         x.Token==y.Token && x.Bytes==y.Bytes && x.Role==y.Role && x.Name==y.Name && x.Reason==y.Reason).All(x=>x)) return;
                 VisiblePage=page;
@@ -333,7 +314,8 @@ namespace SpaceManager
             {
                 bool ready = string.IsNullOrWhiteSpace(f.Query);
                 EmptyArt.Message(EmptySubject.Search, ready ? "搜索应用、项目或文件" : "没有匹配结果",
-                    ready ? "按名称查找全部磁盘中已索引的内容。" : "换一个名称，或缩短搜索词。").AddTo(ReadingArea);
+                    ready ? "按名称查找全部磁盘中已索引的内容。" : "换一个名称，或缩短搜索词。",
+                    page.CanAccelerate?AccelerateButton(f,page):null).AddTo(ReadingArea);
                 return;
             }
             bool searching=f.Mode=="search";

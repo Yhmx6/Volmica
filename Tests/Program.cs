@@ -15,6 +15,58 @@ namespace SpaceManager.Tests
         public static int Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);
+            if(args.Length==5 && args[0]=="deployment-only")
+            {
+                try{return Volmica.Deployment.DeploymentCases.Run(args);}
+                catch(Exception e){Console.Error.WriteLine(e);return 1;}
+            }
+            if(args.Length==2 && args[0]=="index-benchmark")
+            {
+                try{return IndexBenchmark(args[1]);}
+                catch(Exception error){Console.Error.WriteLine(error);return 1;}
+            }
+            if(args.Length==3 && args[0]=="search-benchmark")
+            {
+                try{return SearchBenchmark(args[1],args[2]);}
+                catch(Exception error){Console.Error.WriteLine(error);return 1;}
+            }
+            if(args.Length==1 && args[0]=="recovery-only")
+            {
+                RunId=Guid.NewGuid().ToString("N");
+                Root=Path.Combine(Environment.CurrentDirectory,"qa-samples","recovery-"+RunId);
+                Directory.CreateDirectory(Root);
+                RecoveryChecks();
+                SupportChecks();
+                Console.WriteLine("PASS="+Passed+"  FAIL="+Failed);
+                return Failed==0 && Passed>0?0:1;
+            }
+            if (args.Length == 1 && args[0] == "compatibility-only")
+            {
+                RunId=Guid.NewGuid().ToString("N");
+                Root=Path.Combine(Environment.CurrentDirectory,"qa-samples","compat-"+RunId);
+                Directory.CreateDirectory(Root);
+                CompatibilityChecks();
+                Console.WriteLine("PASS=" + Passed + "  FAIL=" + Failed);
+                return Failed==0 && Passed>0?0:1;
+            }
+            if (args.Length == 1 && args[0] == "performance-only")
+            {
+                RunId=Guid.NewGuid().ToString("N");
+                Root=Path.Combine(Environment.CurrentDirectory,"qa-samples","performance-"+RunId);
+                Directory.CreateDirectory(Root);
+                PerformanceChecks();
+                Console.WriteLine("PASS=" + Passed + "  FAIL=" + Failed);
+                return Failed==0 && Passed>0?0:1;
+            }
+            if (args.Length == 1 && args[0] == "reliability-only")
+            {
+                RunId=Guid.NewGuid().ToString("N");
+                Root=Path.Combine(Environment.CurrentDirectory,"qa-samples","reliability-"+RunId);
+                Directory.CreateDirectory(Root);
+                ReliabilityChecks();
+                Console.WriteLine("PASS=" + Passed + "  FAIL=" + Failed);
+                return Failed==0 && Passed>0?0:1;
+            }
             if (args.Length == 1 && args[0] == "map-data-only")
             {
                 Case("BR01 • Volmica 程序标识与旧版资料目录",()=>{

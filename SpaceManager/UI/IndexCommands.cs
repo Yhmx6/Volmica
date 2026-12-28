@@ -12,7 +12,7 @@ namespace SpaceManager
     {
         internal readonly FileIndex Index;
         private readonly Dictionary<string,ChangeFeed> feeds=new Dictionary<string,ChangeFeed>(Info.CI);
-        private readonly DispatcherTimer changeTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(700)};
+        private readonly DispatcherTimer changeTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(600)};
         internal async void ShowSkipped(Volume disk)
         {
             try
@@ -47,12 +47,13 @@ namespace SpaceManager
         internal ChangeFeed TestFeed(string id) => IsTest && isolatedRoots != null ? feeds[id] : throw new InvalidOperationException();
         internal async Task CompleteMissing()
         {
-            foreach(var v in Data.Volumes.Where(x=>x.Supported && (x.Generation==0 || x.IndexError!=null)).ToArray())
+            await RefreshCoordinator.CompleteMissing(Data,id=>Data.Drive(id),async disk=>
             {
-                if(shuttingDown || closeAfter)return;
-                await RefreshDisk(v);
-                if(Data.Drive(v.Id)?.Generation==0)break;
-            }
+                if(shuttingDown || closeAfter)return RefreshOutcome.Cancelled;
+                var request=updates.AddConfirmed(new Dictionary<string,string>{{disk.Id,disk.Root}},false);
+                await ProcessRefresh();
+                return request.Outcome;
+            });
         }
         internal Task ResumeIndexed()
         {
@@ -86,7 +87,11 @@ namespace SpaceManager
             if(shuttingDown || closeAfter)return;
             // 无需启用应用使用记录；复用原来的 UI 定时器，只看时间，不触发扫描或文件操作。
             if(Busy || Synchronizing || checkingCapacity!=null || IsTest && isolatedRoots==null)return;
-            bool automatic = Db.Flag("watchIndex", true);
+            // 空闲时不读设置库。写入尚未安静时缩短下一次检查，避免常驻高频轮询。
+            bool pending=feeds.Values.Any(feed=>feed.HasPending);
+            bool automatic=pending && Db.Flag("watchIndex", true);
+            var interval=TimeSpan.FromMilliseconds(automatic?180:600);
+            if(changeTimer.Interval!=interval)changeTimer.Interval=interval;
             foreach(var pair in feeds.ToArray())
             {
                 var disk=Data.Drive(pair.Key);
@@ -100,7 +105,7 @@ namespace SpaceManager
                     disk.CheckNote = feed.Listening ? "需要补充核对" : "监听中断，需核对";
                 if ((stale != disk.NeedsCheck || note != disk.CheckNote) && Current == PageId.Home) Home.Surface.UpdateStatus();
                 if (!automatic || disk.IndexError != null || !feed.HasPending) continue;
-                var dirs = feed.TakeForPublication();
+                var dirs = feed.TakeForPublication(consume:false);
                 if (dirs.Length == 0) continue;
                 updates.Add(disk.Id, RefreshOrigin.Watcher, dirs);
                 _ = ProcessRefresh();
@@ -150,8 +155,7 @@ namespace SpaceManager
                         progress.Report(new ProgressInfo{Stage="更新空间归属",Detail=original.Name+"  ·  只使用本机索引"});
                         working=Index.Update(working,id,prefs,ct,progress,testRoot:IsTest?ScanRoot(original):null,metadataOnly:true);
                         confirmed+=original.PendingBytes-working.Drive(id).PendingBytes;
-                        var ready=working.Copy();
-                        Dispatcher.Invoke(()=>ShowIndex(ready));
+                        PublishIndexed(working);
                     }
                     catch(OperationCanceledException){throw;}
                     catch(Exception ex){failed.Add(original.Name+" "+Info.ShortError(ex));}
@@ -185,19 +189,16 @@ namespace SpaceManager
                 // 快速发现仅核算尚无完整索引的卷。已细分的旧版卷也保留汇总。
                 foreach(var v in found.Volumes.Where(x=>x.Supported && !x.Whole).ToArray())
                     found=Scanner.Measure(found,false,token,p,v.Id,Db.DirectoryPath);
-                foreach(var v in found.Volumes.Where(x=>x.Supported && x.Generation>0).ToArray())
+                var discovered=found;
+                found=RefreshCoordinator.PreserveOtherVolumes(before,discovered.Copy(),null);
+                foreach(var v in discovered.Volumes.Where(x=>x.Supported && x.Generation>0).ToArray())
                 {
+                    token.ThrowIfCancellationRequested();
                     if(v.IndexError!=null)continue;
-                    if(Index.UpToDate(found,v,prefs))
-                    {
-                        foreach(var app in found.Apps)
-                        {
-                            var saved=before.Get(app.Id);
-                            if(saved!=null)app.Roots.AddRange(saved.Roots.Where(r=>r.FromIndex && r.VolId==v.Id).Select(r=>r.Copy()));
-                        }
-                        continue;
-                    }
-                    found=Index.Update(found,v.Id,prefs,token,p,metadataOnly:true);
+                    var candidate=RefreshCoordinator.ForVolume(found,discovered,v.Id);
+                    if(Index.UpToDate(candidate,v,prefs))continue;
+                    found=Index.Update(candidate,v.Id,prefs,token,p,metadataOnly:true);
+                    PublishIndexed(found);
                 }
                 found.DiscoveryOnly=false;found.Saved=DateTime.UtcNow.Ticks;
                 found.Whole=found.Volumes.Where(v=>v.Supported).All(v=>v.Whole);
@@ -208,12 +209,17 @@ namespace SpaceManager
             ShowIndex(result);
             if(!quiet)Toast("已更新 "+result.Apps.Count.ToString("N0")+" 项应用登记，保留已有文件索引。");
         }
+        private void PublishIndexed(Snapshot committed)
+        {
+            var ready=committed.Copy();
+            Dispatcher.Invoke(()=>ShowIndex(ready));
+        }
         private async Task IndexRequest(RefreshRequest request)
         {
             if(IsTest && isolatedRoots==null || shuttingDown || closeAfter)return;
             var before=Data.Copy();
             var prefs=Prefs.ToDictionary(x=>x.Key,x=>x.Value.Copy(),Info.CI);
-            bool all=request.Volume=="*";
+            bool all=request.Volume=="*" && request.ConfirmedRoots==null;
             string viewPath=Home.Surface.Analysis?.Path;
             string viewDisk=Home.Surface.Analysis?.Volume;
             var failures=new List<string>();
@@ -221,17 +227,23 @@ namespace SpaceManager
             var touched=new List<ChangeFeed>();
             var answer=await RunIndex(request,(ct,p)=>
             {
-                var snap = !IsTest && request.Manual ? Discovery.Discover(before,prefs,ct,p) : before.Copy();
-                if (!all && request.Manual) RefreshCoordinator.PreserveOtherVolumes(before,snap,request.Volume);
+                request.Outcome=RefreshOutcome.Failed;
+                using var cancelled=ct.Register(()=>request.Outcome=RefreshOutcome.Cancelled);
+                var discovered = !IsTest && request.Manual ? Discovery.Discover(before,prefs,ct,p) : before.Copy();
+                var snap=before;
                 var registered = !IsTest && request.Manual ? PackageCatalog.Current(ct) : null;
-                var targets = snap.Volumes.Where(request.Covers).Select(v=>v.Id).Distinct(Info.CI).ToArray();
-                if(request.ConfirmedRoots!=null && targets.Length!=request.ConfirmedRoots.Count)
-                    throw new IOException("磁盘已断开或盘符已变化，请重新确认扫描范围。");
-                if (targets.Length==0) throw new IOException("没有可核对的本机 NTFS 卷。");
+                var targets = discovered.Volumes.Where(request.Covers).Select(v=>v.Id).Distinct(Info.CI).ToArray();
+                if(targets.Length==0 || request.ConfirmedRoots!=null && targets.Length!=request.ConfirmedRoots.Count)
+                {
+                    request.Outcome=RefreshOutcome.Offline;
+                    failures.Add("磁盘已断开或盘符已变化，请重新确认扫描范围。");
+                    return snap;
+                }
                 foreach (string id in targets)
                 {
                     ct.ThrowIfCancellationRequested();
-                    var v = snap.Drive(id);
+                    var candidate=request.Manual ? RefreshCoordinator.ForVolume(snap,discovered,id) : snap;
+                    var v=candidate.Drive(id);
                     var feed = Dispatcher.Invoke(()=>EnsureFeed(v));
                     touched.Add(feed);
                     var epoch = feed.Epoch;
@@ -242,7 +254,8 @@ namespace SpaceManager
                         bool full = request.Full || v.Generation==0 || v.IndexError!=null || !Ntfs.Same(v.IndexRoot,scope);
                         if (full && !request.Manual)
                             throw new IOException("当前没有可安全增量更新的索引，请按 F5 补齐。");
-                        if (request.Manual) folders.UnionWith(feed.Take(true));
+                        var initial=feed.Capture();
+                        if(request.Manual)folders.UnionWith(initial.Keys);
                         folders.UnionWith(request.Paths.Where(x=>Ntfs.Inside(x,scope)));
                         foreach(string path in request.Objects.Where(x=>Ntfs.Inside(x,scope)))
                         {
@@ -264,13 +277,12 @@ namespace SpaceManager
                                 if(folders.Count==0 && Index.Pending(id).Length==0)continue;
                             }
                         }
-                        if (!full)
-                        {
-                            if(request.Manual && folders.Count==0)folders.Add(scope);
-                            if(folders.Count>0)Index.MarkDirty(id,folders,request.Sequence);
-                        }
+                        if(!full && request.Manual && folders.Count==0)folders.Add(scope);
+                        if(folders.Count>0)Index.MarkDirty(id,folders,request.Sequence);
                         p.Report(new ProgressInfo{Stage=full?"完整核对 "+v.Name:"更新变化位置",Detail="已完成 "+published.Count+" / "+targets.Length+" 个磁盘"});
-                        snap=Index.Update(snap,id,prefs,ct,p,full,folders,testRoot:IsTest?scope:null,feed:feed,allowRebuild:request.Manual,registered:registered,replayed:replayed);
+                        snap=Index.Update(candidate,id,prefs,ct,p,full,folders,testRoot:IsTest?scope:null,feed:feed,allowRebuild:request.Manual,registered:registered,replayed:replayed);
+                        if(!full)feed.Confirm(initial.Where(pair=>folders.Contains(pair.Key))
+                            .ToDictionary(pair=>pair.Key,pair=>pair.Value,Info.CI));
                         if (full || continuous) feed.Acknowledge(epoch); else feed.Completed();
                         var active = snap.Drive(id);
                         active.ChangeCount = feed.Count;
@@ -289,16 +301,21 @@ namespace SpaceManager
                     catch (OperationCanceledException)
                     {
                         feed.Requeue(folders);
+                        request.Outcome=RefreshOutcome.Cancelled;
                         throw;
                     }
                     catch (Exception ex)
                     {
                         feed.Requeue(folders);
+                        feed.Lost();
                         string why = Info.ShortError(ex);
                         failures.Add(v.Name+" "+why);
                         Dispatcher.Invoke(()=>SetCheckNote(id,"部分位置待核对",why));
+                        if(request.Manual)break;
                     }
                 }
+                request.Outcome=failures.Count==0?RefreshOutcome.Completed:RefreshOutcome.Failed;
+                if(ct.IsCancellationRequested)request.Outcome=RefreshOutcome.Cancelled;
                 return snap;
             });
             if (shuttingDown || closeAfter) return;
@@ -311,7 +328,9 @@ namespace SpaceManager
                 }
                 return;
             }
-            if (failures.Count!=0 && request.Manual)
+            if (answer.Warnings.Contains(FileIndex.RecoveryWarning))
+                Toast(FileIndex.RecoveryWarning,true);
+            else if (failures.Count!=0 && request.Manual)
             {
                 Toast("未更新的磁盘保留上次结果。"+failures.First(),true);
             }

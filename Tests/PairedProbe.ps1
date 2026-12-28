@@ -1,10 +1,15 @@
 param(
     [Parameter(Mandatory=$true)][string]$DotNet,
     [Parameter(Mandatory=$true)][string]$Baseline,
+    [Parameter(Mandatory)][string]$Artifacts,
+    [Parameter(Mandatory)][string]$ExpectedVersion,
+    [string]$Architecture='win-x64',
+    [switch]$AllowInteractiveLaunch,
     [int]$Rounds=4
 )
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version 3
+if(!$AllowInteractiveLaunch){throw '历史对照需要实机许可。隔离验证请使用 Tests/Candidate.ps1。'}
 if($Rounds -lt 2 -or $Rounds -gt 16){throw '请指定 2 至 16 轮'}
 $src=Split-Path -Parent $PSScriptRoot
 $id=[guid]::NewGuid().ToString('N')
@@ -21,12 +26,15 @@ $sdk=Split-Path -Parent (Resolve-Path -LiteralPath $DotNet).Path
 $compiler=Join-Path $sdk 'sdk\8.0.428\Roslyn\bincore\csc.dll'
 $nuget=if($env:NUGET_PACKAGES){$env:NUGET_PACKAGES}else{Join-Path $env:USERPROFILE '.nuget\packages'}
 $refs=Join-Path $nuget 'microsoft.netframework.referenceassemblies.net48\1.0.3\build\.NETFramework\v4.8'
-$archive=Join-Path $src 'dist\Volmica-1.2.0-win10-x64-portable.zip'
+. "$src\Deployment\Artifacts.ps1"
+$package=Resolve-Candidate $Artifacts $ExpectedVersion $Architecture
+Assert-Portable $package
+$archive=$package.Archive
 $current=Join-Path $lab 'current'
 $previous=Join-Path $lab 'previous'
 [IO.Compression.ZipFile]::ExtractToDirectory($archive,$current,[Text.Encoding]::UTF8)
 if((Test-Path -LiteralPath "$current\Data") -or !(Test-Path -LiteralPath "$current\portable.mode")){throw '便携包状态不符'}
-if((Get-FileHash -LiteralPath "$current\Volmica.exe").Hash -ne (Get-FileHash -LiteralPath "$src\dist\volmica-payload\Volmica.exe").Hash){throw '主程序不符'}
+if((Get-FileHash -LiteralPath "$current\Volmica.exe").Hash -ne (Get-FileHash -LiteralPath (Join-Path $package.Payload 'Volmica.exe')).Hash){throw '主程序不符'}
 if([Diagnostics.FileVersionInfo]::GetVersionInfo((Join-Path $Baseline 'SpaceManager.exe')).ProductVersion -ne '1.1.0'){throw '旧版必须为 v1.1.0 构建目录'}
 $null=New-Item -ItemType Directory -Path $previous
 foreach($file in Get-ChildItem -LiteralPath $current -File){

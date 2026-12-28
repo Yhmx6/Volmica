@@ -40,14 +40,13 @@ internal static class UpgradeProbe
             if(action=="rollback")Check(db.Number("tileDensity",-1)==3,"回退原库未保留偏好");
             if(action=="upgrade")Check(db.Number("tileDensity",-1)==3,"读取旧偏好时不覆盖");
 #endif
-#if DENSITY
+#if CANDIDATE
             if(action=="upgrade")
             {
-                Check(VolumeScreen.ReadDensity(db)==0,"首次应采用自动密度");
-                db.Set("tileDensity","1");
+                // 新地图不再读取历史密度，保留偏好供旧库回退。
                 db.Toggle("serialScan",true);
             }
-            if(action=="reopen")Check(VolumeScreen.ReadDensity(db)==1 && db.Flag("serialScan"),"重启后密度或并行设置没有保留");
+            if(action=="reopen")Check(db.Flag("serialScan"),"重启后并行设置没有保留");
 #endif
             var disk=Ntfs.VolumeAt(files);
             var a=Ntfs.TryTag(one);var b=Ntfs.TryTag(two);

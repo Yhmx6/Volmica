@@ -8,6 +8,9 @@ namespace SpaceManager
 {
     internal sealed partial class Transfers
     {
+        internal static string StageVolume(WorkPlan job,PlanItem item) =>
+            job.Type is WorkType.Move or WorkType.Copy ? job.DestinationVolume : item.SourceVolume;
+
         /// <summary>只读核对历史任务的原件、最终目标与临时区，不凭上次的状态继续执行。</summary>
         public static WorkPlan InspectRecord(WorkPlan record, CancellationToken token, IProgress<ProgressInfo> progress = null)
         {
@@ -84,11 +87,11 @@ namespace SpaceManager
                 {
                     try
                     {
-                        var volume = record.Type is WorkType.Move or WorkType.Copy ? record.DestinationVolume : item.SourceVolume;
+                        var volume = StageVolume(record,item);
                         if (!LiveVolume(item.Stage, volume))
-                            messages.Add("暂存盘不可用");
+                            messages.Add("暂存盘离线或身份已变，待核对");
                         else if (!Ntfs.TryFlags(item.Stage, out _))
-                            messages.Add("原临时位置不可见");
+                            messages.Add("原临时位置不可见，待核对");
                         else
                         {
                             RequireStage(item);
@@ -101,7 +104,7 @@ namespace SpaceManager
                                 messages.Add("恢复暂存内容与原清单一致，确认后可继续恢复");
                             }
                             else if (!hashes)
-                                messages.Add("暂存区存在未核实内容");
+                                messages.Add("暂存区存在未核实内容，待核对");
                             else
                             {
                                 VerifyCopy(item, StageData(item), token, true);
@@ -111,7 +114,7 @@ namespace SpaceManager
                     }
                     catch (Exception e) when (Discovery.Recoverable(e))
                     {
-                        messages.Add("暂存区需人工核对");
+                        messages.Add("暂存区身份或内容有变化，待核对");
                     }
                 }
                 item.Review = string.Join("。", messages) + "。";

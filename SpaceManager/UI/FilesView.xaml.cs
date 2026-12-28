@@ -374,10 +374,11 @@ namespace SpaceManager
                 if (Resources[name] is GridLength previous && Math.Abs(previous.Value - value) < .1) return;
                 Resources[name] = new GridLength(value);
             }
-            Column("FileTagWidth", ShortDate ? 75 : tight ? 93 : 110);
+            bool narrow = host.ActualWidth < 620;
+            Column("FileTagWidth", narrow ? 0 : ShortDate ? 75 : tight ? 93 : 110);
             Column("FileDateWidth", ShortDate ? 92 : 158);
             Column("FileSizeWidth", ShortDate ? 90 : 110);
-            SearchArea.Width = ShortDate ? 158 : tight ? 180 : 222;
+            SearchArea.Width = narrow ? 130 : ShortDate ? 158 : tight ? 180 : 222;
             Order.Visibility=Ui.Show(host.ActualWidth>=750);
             foreach(var btn in new[]{Locate,AskFile,MoveSelected,TagItem})
                 btn.Padding=new Thickness(tight ? 7 : 10,5,tight ? 7 : 10,5);
@@ -662,8 +663,8 @@ namespace SpaceManager
             FinishPick(true);
             var previous=new HashSet<FileRow>(Selected());
             lastFilter=(Search.Text,Order.SelectedIndex);
-            string query = Search.Text.Trim();
-            var filtered = source.Where(f => query.Length == 0 || f.Name.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0 || f.Tags.IndexOf(query, StringComparison.CurrentCultureIgnoreCase) >= 0);
+            string query = SearchText.Key(Search.Text.Trim());
+            var filtered = source.Where(f => query.Length == 0 || SearchText.Contains(f.Name,query) || SearchText.Contains(f.Tags,query));
             var list = (Order.SelectedIndex switch
             {
                 1 => filtered.OrderByDescending(f => f.Measured ? f.Allocation : f.Folder ? (long?)null : f.Length).ThenBy(f => f.Name),
