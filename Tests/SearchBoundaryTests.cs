@@ -124,6 +124,28 @@ namespace SpaceManager.Tests
                 s.Data.Volumes.Add(old);old.Revision++;
                 try{s.Find();throw new Exception("接收了旧修订");}catch(IOException){}
             });
+            Case("S04 • 读事务释放时收到取消，丢弃完整页且下次查询可用",()=>
+            {
+                using var s=new SearchSample(Dir("cancel-search-close"));
+                s.Batch(97);
+                using var stop=new CancellationTokenSource();
+                bool reached=false;
+                s.Index.Phase=stage=>{if(stage=="search-closed"){reached=true;stop.Cancel();}};
+                try{s.Find(token:stop.Token);throw new Exception("关闭读连接后仍返回过期结果");}
+                catch(OperationCanceledException e){Require(reached && e.CancellationToken==stop.Token);}
+                finally{s.Index.Phase=null;}
+                var fresh=s.Find();
+                Eq(fresh.Total,97);
+                Eq(fresh.Items.Count,64);
+            });
+            Case("S04 • 空查询也遵守已取消的请求",()=>
+            {
+                using var s=new SearchSample(Dir("cancel-search-empty"));
+                using var stop=new CancellationTokenSource();
+                stop.Cancel();
+                try{s.Find(" ",token:stop.Token);throw new Exception("已取消仍返回空结果");}
+                catch(OperationCanceledException e){Eq(e.CancellationToken,stop.Token);}
+            });
             Case("S04 • 查询迟到、改词、切序、切换隐私、同条数换代、取消后复用",()=>
             {
                 using var s=new SearchSample(Dir("stale"));
@@ -185,6 +207,32 @@ namespace SpaceManager.Tests
                     Eq(db.Text("SELECT search_alias FROM entry WHERE n=3"),"ÉCRAN.TIF");
                 }
                 Eq(s.Find("écran").Total,2);Eq(s.Find("tif").Total,1);
+            });
+            Case("S04 • 旧库原名与加速列逐词等价，组合字符及通配符不作简单匹配",()=>
+            {
+                using var s=new SearchSample(Dir("legacy-fold"));
+                string[] names={"普通-YeAR_100%.txt","Year100A","e\u0301","E","é","KiTe","kite","𠀀🌱","X_0","X%0",
+                    "x00","临界一\u9fff","a\u030a","Å","汉字_foo","A-文件夹","foo[bar]","test-ab","x 0","ßİiı","αθήνα"};
+                for(int i=0;i<names.Length;i++)s.Add(i+2,names[i]);
+                using(var db=s.Index.Write())db.Exec("DROP INDEX by_search_size; ALTER TABLE entry DROP COLUMN search_alias");
+                var terms=new[]{"e","É","year_","%","100%","_","一","\u9fff","x_0","x%0","x 0","kite","a","å","𠀀","[bar]","foo","İ","ß","ΑΘΉΝΑ","x\0q"};
+                void Compare()
+                {
+                    foreach(var word in terms)
+                    {
+                        string key=SearchText.Key(word);
+                        var expected=names.Where(x=>SearchText.Contains(x,key)).ToArray();
+                        var rows=s.Find(word);
+                        Eq(rows.Total,expected.Length,word);
+                        Require(rows.Items.Select(x=>x.Name).SequenceEqual(expected),word);
+                        var entries=s.Index.BrowseCatalog(s.Data.Volumes,word,0,64,default);
+                        Require(entries.Rows.Select(x=>x.Name).SequenceEqual(expected),"catalog "+word);
+                    }
+                }
+                Compare();
+                using(var read=s.Index.Read())Require(!read.HasAlias);
+                Eq(s.Index.AccelerateSearch(default),(long)names.Length);
+                Compare();
             });
             Case("S04 • 旧库直接搜索不写入，仅在需要加速时给出入口",()=>
             {

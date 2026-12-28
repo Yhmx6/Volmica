@@ -5,6 +5,7 @@ using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Web.Script.Serialization;
+using Microsoft.Data.Sqlite;
 
 namespace SpaceManager
 {
@@ -301,7 +302,8 @@ namespace SpaceManager
             get; set;
         }
         public bool HasStage { get; set; }
-        public string Time => Info.Time(new DateTime(Stamp, DateTimeKind.Utc));
+        internal bool Damaged { get; set; }
+        public string Time => Stamp>0 && Stamp<=DateTime.MaxValue.Ticks ? Info.Time(new DateTime(Stamp, DateTimeKind.Utc)) : "日期未知";
     }
     internal static class StaThread
     {
@@ -376,26 +378,41 @@ namespace SpaceManager
             Interlocked.Increment(ref jobVersion);
         }
         // 启动与空间核算不受记录页大小影响。中断步骤也要进入核对范围。
-        private const string Unresolved = @"(json_extract(state,'$.Finished')=0 OR
-            json_extract(state,'$.Status')='需核对' OR EXISTS(SELECT 1 FROM jobparts WHERE job=jobs.id))";
+        // 一条坏摘要不能挡住整页或使启动失败。始终使用表内的主键，不能借摘要跳转到别的任务。
+        // 旧表允许空主键，列也可能含二进制数据。不要将异常编号转成另一条任务的文本主键。
+        private const string BadId="(typeof(id)<>'text' OR id='' OR instr(id,char(0))>0)";
+        private const string SafeId="CASE WHEN "+BadId+" THEN NULL ELSE id END";
+        private const string BadStamp="(typeof(stamp)<>'integer' OR stamp NOT BETWEEN 0 AND 3155378975999999999)";
+        private const string BadHeader=@"(CASE WHEN "+BadId+" OR "+BadStamp+@" THEN 1 WHEN json_valid(state) THEN
+            json_extract(state,'$.Id') IS NOT id OR json_type(state,'$.Status') IS NOT 'text' OR
+            coalesce(json_type(state,'$.Finished'),'') NOT IN ('true','false')
+            ELSE 1 END)";
+        private const string Unresolved = "(CASE WHEN "+BadHeader+@" THEN 1 ELSE
+            json_extract(state,'$.Finished')=0 OR json_extract(state,'$.Status')='需核对' OR
+            EXISTS(SELECT 1 FROM jobparts WHERE job=jobs.id) END)";
         internal bool HasUnresolvedJobs() => Convert.ToInt64(Scalar("SELECT EXISTS(SELECT 1 FROM jobs WHERE "+Unresolved+")"))!=0;
         internal IEnumerable<string> ProtectedJobIds()
         {
             // 人工核对不会清除临时位置。旧版任务头没有 HasStage，按旧清单核实。
             var ids=new List<string>();
-            Query("SELECT id FROM jobs WHERE "+Unresolved+@" OR coalesce(json_extract(state,'$.HasStage'),
-                EXISTS(SELECT 1 FROM json_each(jobs.doc,'$.Items') WHERE json_extract(value,'$.Stage')<>''))",
-                r=>ids.Add(r.GetString(0)));
+            Query("SELECT "+SafeId+" FROM jobs WHERE CASE WHEN "+Unresolved+@" THEN 1 ELSE coalesce(json_extract(state,'$.HasStage'),
+                CASE WHEN json_valid(doc) THEN EXISTS(SELECT 1 FROM json_each(jobs.doc,'$.Items')
+                    WHERE CASE WHEN type='object' THEN json_extract(value,'$.Stage')<>'' ELSE 1 END) ELSE 1 END) END",
+                r=>ids.Add(r.GetValue(0) as string));
             return ids;
         }
 
         // 同一次读取中先筛选再计数及分段。时间戳可能相同，用不可变的任务 ID 决定次序。
-        internal (List<JobHeader> Rows,int Total) JobPage(int filter,string query,int offset,int limit)
+        internal (List<JobHeader> Rows,int Total) JobPage(int filter,string query,int offset,int limit,CancellationToken token=default)
         {
             if(offset<0 || limit<0)throw new ArgumentOutOfRangeException();
-            const string source=@" FROM (SELECT stamp,id,CASE WHEN json_extract(state,'$.Finished')=1
+            token.ThrowIfCancellationRequested();
+            const string source=" FROM (SELECT stamp,id,CASE WHEN "+BadHeader+@" THEN
+                json_object('Status','需核对','Label','任务摘要异常',
+                            'Note','摘要或时间不完整，原始记录已保留。请先核对任务清单。','Finished',json('false'))
+                WHEN json_extract(state,'$.Finished')=1
                 AND EXISTS(SELECT 1 FROM jobparts WHERE job=jobs.id)
-                THEN json_set(state,'$.Status','需核对') ELSE state END AS state FROM jobs) WHERE ";
+                THEN json_set(state,'$.Status','需核对') ELSE state END AS state FROM jobs";
             const string done="(json_extract(state,'$.Finished')=1 AND json_extract(state,'$.Status') IN ('已完成','已恢复'))";
             string where=filter switch
             {
@@ -408,30 +425,114 @@ namespace SpaceManager
                     coalesce(json_extract(state,'$.Action'),'')||' '||coalesce(json_extract(state,'$.Status'),'')||' '||
                     coalesce(json_extract(state,'$.Note'),''),$0)";
             var rows=new List<JobHeader>();
-            int total;
-            lock(gate)
+            // 专用短连接固定相同的 WAL 快照。取消只中断本次查询，不抢占主库写入和设置读取。
+            lock(gate)if(disposed)throw new ObjectDisposedException("数据文件");
+            string file=Path.Combine(DirectoryPath,"space.db");
+            if(!Ntfs.CheckDatabasePath(file))throw new IOException("找不到任务资料库。");
+            using var reader=new SqliteConnection(new SqliteConnectionStringBuilder{
+                DataSource=file,Mode=SqliteOpenMode.ReadOnly,Pooling=false,DefaultTimeout=2
+            }.ToString());
+            reader.Open();
+            reader.CreateFunction<string,string,bool>("job_contains",
+                (text,term)=>text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0,isDeterministic:true);
+            using var cmd=reader.CreateCommand();
+            cmd.CommandText="PRAGMA trusted_schema=OFF; PRAGMA query_only=ON;";
+            cmd.ExecuteNonQuery();
+            using var tx=reader.BeginTransaction(deferred:true);
+            cmd.Transaction=tx;
+            using var stop=token.Register(()=>SQLitePCL.raw.sqlite3_interrupt(reader.Handle));
+            int total=0;
+            try
             {
-                total=Convert.ToInt32(Scalar("SELECT count(*)"+source+where,query));
-                Query("SELECT state"+source+where+" ORDER BY stamp DESC,id DESC LIMIT $1 OFFSET $2",
-                    r=>rows.Add(Info.Read<JobHeader>(r.GetString(0))),query,limit,offset);
+                token.ThrowIfCancellationRequested();
+                bool all=filter is not (1 or 2) && string.IsNullOrEmpty(query);
+                if(all)
+                {
+                    cmd.CommandText="SELECT count(*) FROM jobs";
+                    total=Convert.ToInt32(cmd.ExecuteScalar());
+                    cmd.Parameters.AddWithValue("$1",limit);
+                    cmd.Parameters.AddWithValue("$2",offset);
+                }
+                if(!string.IsNullOrEmpty(query))cmd.Parameters.AddWithValue("$0",query);
+                // 有筛选时禁止 SQLite 展开子查询，否则标签、动作、状态和备注各会重算一次步骤状态。
+                // 无筛选时仍可直接按时间索引定位本页。
+                cmd.CommandText="SELECT "+SafeId+",stamp,state"+source+(all?"":" LIMIT -1 OFFSET 0")+
+                    ") WHERE "+where+" ORDER BY stamp DESC,id DESC"+
+                    (all?" LIMIT $1 OFFSET $2":"");
+                using var r=cmd.ExecuteReader();
+                while(r.Read())
+                {
+                    token.ThrowIfCancellationRequested();
+                    // 有条件时同一次遍历得到总数与当前页，仅反序列化需要显示的摘要。
+                    if(!all)
+                    {
+                        total++;
+                        if(total<=offset || rows.Count>=limit)continue;
+                    }
+                    JobHeader header;
+                    try{header=Info.Read<JobHeader>(r.GetString(2));}
+                    catch(Exception e)when(Discovery.Recoverable(e) || e is InvalidCastException)
+                    {
+                        header=new JobHeader{Label="任务摘要异常",Status="需核对",Note="摘要无法读取，原始记录已保留。"};
+                    }
+                    header.Damaged=string.IsNullOrEmpty(header.Id);
+                    header.Id=r.GetValue(0) as string;
+                    if(header.Id==null)header.Note="任务编号异常，原始记录已保留。请先核对备份。";
+                    header.Stamp=r.GetValue(1) is long value && value>=0 && value<=DateTime.MaxValue.Ticks ? value : 0;
+                    rows.Add(header);
+                }
             }
+            catch(SqliteException)when(token.IsCancellationRequested){throw new OperationCanceledException(token);}
+            token.ThrowIfCancellationRequested();
             return (rows,total);
         }
         public List<JobHeader> Jobs(int limit=250)=>JobPage(0,"",0,limit).Rows;
         public WorkPlan Job(string id)
         {
+            if(string.IsNullOrEmpty(id) || id.IndexOf('\0')>=0)
+                throw new InvalidDataException("任务编号异常，不能打开或修改该记录。请先核对备份。");
             lock (gate)
             {
-                var raw = Scalar("SELECT doc FROM jobs WHERE id=$0", id) as string;
+                var raw = Scalar("SELECT doc FROM jobs WHERE id=$0", id);
                 if (raw == null)
                     return null;
-                var record = Info.Read<WorkPlan>(raw);
+                const string damaged="任务清单或步骤与记录不符，已停止操作。请保留原库和暂存文件，先核对备份。";
+                T Read<T>(object value) where T:class
+                {
+                    if(value is not string json)throw new InvalidDataException(damaged);
+                    try{return Info.Read<T>(json)??throw new InvalidDataException(damaged);}
+                    catch(Exception e)when(Discovery.Recoverable(e) || e is InvalidCastException)
+                    {throw new InvalidDataException(damaged,e);}
+                }
+                var record = Read<WorkPlan>(raw);
+                if(record.Id!=id || record.Items==null || record.Started<0 || record.Started>DateTime.MaxValue.Ticks ||
+                    record.Items.Any(x=>x==null || x.Files==null || x.Files.Any(f=>f==null)))
+                    throw new InvalidDataException(damaged);
                 var steps = new Dictionary<string, PlanItem>(Info.CI);
-                Query("SELECT source,doc FROM jobparts WHERE job=$0", r => steps[r.GetString(0)] = Info.Read<PlanItem>(r.GetString(1)), id);
+                Query("SELECT source,doc FROM jobparts WHERE job=$0", r =>
+                {
+                    string source=r.GetString(0);
+                    var step=Read<PlanItem>(r.GetValue(1));
+                    if(step.Source!=source || steps.ContainsKey(source) || step.Files==null || step.Files.Any(f=>f==null))
+                        throw new InvalidDataException(damaged);
+                    steps.Add(source,step);
+                }, id);
                 if(record.Finished && steps.Count>0)record.State="需核对";
-                for (int i = 0; i < record.Items.Count; i++)
-                    if (steps.TryGetValue(record.Items[i].Source, out var stage))
-                        record.Items[i] = stage;
+                // 预检跳过的重复来源仍在原清单里。一个步骤只允许补到唯一参与操作的项目。
+                if(steps.Count>0)
+                {
+                    int matched=0;
+                    for(int i=0;i<record.Items.Count;i++)
+                    {
+                        var item=record.Items[i];
+                        if(!item.Included || item.Source==null || !steps.TryGetValue(item.Source,out var stage))continue;
+                        if(stage==null)throw new InvalidDataException(damaged);
+                        record.Items[i]=stage;
+                        steps[item.Source]=null;
+                        matched++;
+                    }
+                    if(matched!=steps.Count)throw new InvalidDataException(damaged);
+                }
                 return record;
             }
         }

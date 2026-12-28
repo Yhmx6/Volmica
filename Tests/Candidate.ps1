@@ -113,7 +113,7 @@ try{
     }
     if($Layer -in 'IsolatedUI','Local'){
         Invoke-Layer 'isolated' {
-            & $Python -I -B -X utf8 "$PSScriptRoot\Isolated\run.py" $DotNet $candidate.Payload $ExpectedVersion startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper
+            & $Python -I -B -X utf8 "$PSScriptRoot\Isolated\run.py" $DotNet $candidate.Payload $ExpectedVersion startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper busyexit busycancel applist burst preference prefowner
             if($LASTEXITCODE){throw '隔离窗口站验证失败，禁止转至交互桌面'}
         }
     }

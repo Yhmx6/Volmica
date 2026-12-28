@@ -14,6 +14,21 @@ namespace SpaceManager
         internal const string Key="glass.map.v1";
         public string Mode="default";
         public string Color="#A4C9F6";
+        private string parsed;
+        private SolidColorBrush swatch;
+        // 自选颜色随当前配置保留一份，不把历史颜色放入全局主题画刷表。
+        internal SolidColorBrush Swatch
+        {
+            get
+            {
+                if(swatch==null || parsed!=Color)
+                {
+                    swatch=Appearance.Raw(Color);
+                    parsed=Color;
+                }
+                return swatch;
+            }
+        }
         public string Path="";
         public int Blur=16;
         public int FrostLevel=58;
@@ -115,7 +130,7 @@ namespace SpaceManager
             switch(Mode)
             {
                 case "picture":return Picture==null?FrostedPaper.At(night,FrostLevel):new ImageBrush(Picture){Stretch=Stretch.UniformToFill};
-                case "color":return MapPaint.Brush(Color);
+                case "color":return Swatch;
                 case "sky":return Appearance.Gradient(36,(0,night?"#13264A":"#C2DEFD"),(.52,night?"#344271":"#DFEAFF"),(1,night?"#472E56":"#DBC8F3"));
                 case "dawn":return Appearance.Gradient(55,(0,night?"#241E46":"#CEC7F4"),(.52,night?"#6F3349":"#F6C8CF"),(1,night?"#814D2F":"#FFE2B0"));
                 case "forest":return Appearance.Gradient(37,(0,night?"#102825":"#8ECBC0"),(.52,night?"#13505A":"#C1E8DB"),(1,night?"#172F49":"#ABD9F2"));

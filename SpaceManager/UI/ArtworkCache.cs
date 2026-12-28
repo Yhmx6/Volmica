@@ -23,8 +23,16 @@ namespace SpaceManager
     {
         private static readonly ConcurrentDictionary<string,ArtworkInfo> reports=new ConcurrentDictionary<string,ArtworkInfo>(Info.CI);
         private static readonly ConcurrentDictionary<string,ArtworkInfo> traces=new ConcurrentDictionary<string,ArtworkInfo>(Info.CI);
-        private static readonly ConcurrentDictionary<string,long> versions=new ConcurrentDictionary<string,long>(Info.CI);
-        private static readonly ConcurrentDictionary<string,string> latest=new ConcurrentDictionary<string,string>(Info.CI);
+        private sealed class OwnerState
+        {
+            internal readonly LinkedListNode<string> Node;
+            internal readonly long Ticket;
+            internal string Latest;
+            internal int Pending;
+            internal OwnerState(string owner,long ticket){Node=new LinkedListNode<string>(owner);Ticket=ticket;}
+        }
+        private static readonly Dictionary<string,OwnerState> versions=new Dictionary<string,OwnerState>(Info.CI);
+        private static readonly LinkedList<string> recent=new LinkedList<string>();
         private static readonly ConcurrentDictionary<string,long> misses=new ConcurrentDictionary<string,long>(Info.CI);
         private static readonly ConcurrentQueue<string> insertionOrder=new ConcurrentQueue<string>();
         private static int scale=96;
@@ -32,25 +40,50 @@ namespace SpaceManager
         private static long serial;
         private static int shellRefresh;
         private static string Prefix(string owner) => (owner??"").Length+":"+(owner??"")+"|";
-        internal static long Ticket(string owner)=>versions.GetOrAdd(owner??"",_=>Interlocked.Increment(ref serial));
+        // 在 versions 锁内更新。等待解码的对象暂不淘汰，最后一个请求返回后再计入上限。
+        // 无候选、失败和仅查询版本的对象也使用相同的回收策略。
+        private static OwnerState Touch(string owner)
+        {
+            if(!versions.TryGetValue(owner,out var state))
+                versions.Add(owner,state=new OwnerState(owner,++serial));
+            if(state.Pending!=0)return state;
+            if(state.Node.List!=null)recent.Remove(state.Node);
+            recent.AddFirst(state.Node);
+            if(recent.Count>2048)
+            {
+                var oldest=recent.Last.Value;
+                recent.RemoveLast();
+                versions.Remove(oldest);
+                reports.TryRemove(oldest,out _);
+            }
+            return state;
+        }
+        internal static long Ticket(string owner){lock(versions)return Touch(owner??"").Ticket;}
         internal static int SetScale(double ppd) => Interlocked.Exchange(ref scale,
             Math.Max(96,Math.Min(192,(int)Math.Round(ppd*96))));
         internal static ArtworkInfo InfoFor(string owner)=>owner!=null && reports.TryGetValue(owner,out var result)?result:null;
         internal static void Invalidate()
         {
             // 仅限初始化或切换资料库。按对象重试和后台刷新均不经过此入口。
-            versions.Clear();icons.Clear();reports.Clear();traces.Clear();misses.Clear();latest.Clear();
-            while(insertionOrder.TryDequeue(out _)){}
+            lock(versions)
+            {
+                versions.Clear();recent.Clear();icons.Clear();reports.Clear();traces.Clear();misses.Clear();
+                while(insertionOrder.TryDequeue(out _)){}
+            }
         }
         internal static void InvalidateOne(string owner,bool refreshShell=true)
         {
             if(string.IsNullOrWhiteSpace(owner))return;
-            versions[owner]=Interlocked.Increment(ref serial);
-            reports.TryRemove(owner,out _);latest.TryRemove(owner,out _);
-            string prefix=Prefix(owner);
-            foreach(var k in icons.Keys.Where(k=>k.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))
+            lock(versions)
             {
-                icons.TryRemove(k,out _);misses.TryRemove(k,out _);traces.TryRemove(k,out _);
+                if(versions.TryGetValue(owner,out var state) && state.Node.List!=null)recent.Remove(state.Node);
+                versions.Remove(owner);
+                reports.TryRemove(owner,out _);
+                string prefix=Prefix(owner);
+                foreach(var k in icons.Keys.Where(k=>k.StartsWith(prefix,StringComparison.OrdinalIgnoreCase)))
+                {
+                    icons.TryRemove(k,out _);misses.TryRemove(k,out _);traces.TryRemove(k,out _);
+                }
             }
             if(refreshShell){ShortcutArtwork.Refresh();Interlocked.Exchange(ref shellRefresh,1);}
             Invalidated?.Invoke(owner);
@@ -90,7 +123,7 @@ namespace SpaceManager
                 traces.TryRemove(oldest,out _);
             }
         }
-        private static bool Alive(IconRequest req) => versions.TryGetValue(req.Owner,out long v) && v==req.Ticket &&
+        private static bool Alive(IconRequest req) => versions.TryGetValue(req.Owner,out var state) && state.Ticket==req.Ticket &&
             icons.TryGetValue(req.CacheId,out var active) && ReferenceEquals(active,req.Source.Task);
 
         private static void Loop()
@@ -101,7 +134,7 @@ namespace SpaceManager
                 ImageSource image=null;
                 try
                 {
-                    if(!Alive(req))continue;
+                    lock(versions)if(!Alive(req))continue;
                     if(Interlocked.Exchange(ref shellRefresh,0)!=0)ShellArtwork.Refresh();
                     var result=Find(req,trace);
                     if(result!=null)
@@ -113,16 +146,22 @@ namespace SpaceManager
                 catch(Exception){trace.Note="本机资源暂时不可用";}
                 finally
                 {
-                    if(Alive(req))
+                    lock(versions)
                     {
-                        trace.Decoded=image!=null;
-                        if(req.Owner!="")traces[req.CacheId]=trace;
-                        if(image==null)misses[req.CacheId]=LocalProgram.GetTickCount64();
-                        if(req.Owner!="" && latest.TryGetValue(req.Owner,out string current) && req.CacheId==current)reports[req.Owner]=trace;
-                        req.Source.TrySetResult(image);
-                        RetainCompleted(req.CacheId);
+                        if(Alive(req))
+                        {
+                            var state=versions[req.Owner];
+                            trace.Decoded=image!=null;
+                            if(req.Owner!="")traces[req.CacheId]=trace;
+                            if(image==null)misses[req.CacheId]=LocalProgram.GetTickCount64();
+                            if(req.Owner!="" && req.CacheId==state.Latest)reports[req.Owner]=trace;
+                            state.Pending--;
+                            Touch(req.Owner);
+                            req.Source.TrySetResult(image);
+                            RetainCompleted(req.CacheId);
+                        }
+                        else req.Source.TrySetResult(null);
                     }
-                    else req.Source.TrySetResult(null);
                 }
             }
         }
@@ -257,38 +296,49 @@ namespace SpaceManager
                 if(ordered.Length==0 && (installRoots==null||installRoots.Length==0) && !Steam.Number(steamId) && string.IsNullOrEmpty(family) &&
                     !ToolMarks.IsManager(owner,title))
                 {
-                    if(owner!="")reports[owner]=new ArtworkInfo{Note="没有可信的本机候选"};
+                    Missing(owner,"没有可信的本机候选");
                     return Task.FromResult<ImageSource>(null);
                 }
-                long token=Ticket(owner);
                 int pixels=Volatile.Read(ref scale);
                 bool dark=Desk.Dark;
-                string key=Prefix(owner)+token+"|"+pixels+"|"+dark+"|"+publisher+"|"+string.Join("\n",(installRoots??Array.Empty<ArtworkRoot>()).Select(r=>r.Stamp))+"|"+family+"|"+title+"|"+version+"|"+steamId+"|"+
+                string signature="|"+pixels+"|"+dark+"|"+publisher+"|"+string.Join("\n",(installRoots??Array.Empty<ArtworkRoot>()).Select(r=>r.Stamp))+"|"+family+"|"+title+"|"+version+"|"+steamId+"|"+
                     string.Join("\n",packageRoots??Array.Empty<string>())+"|"+string.Join("\n",
                     ordered.Select(x=>x.Path+"|"+x.Number+"|"+x.Volume+"|"+x.Key+"|"+x.Changed+"|"+x.Source+"|"+x.Rank));
-                if(owner!="")latest[owner]=key;
-                if (misses.TryGetValue(key,out long last) && LocalProgram.GetTickCount64()-last>30000)
+                lock(versions)
                 {
-                    misses.TryRemove(key,out _);icons.TryRemove(key,out _);traces.TryRemove(key,out _);
-                }
-                if(icons.TryGetValue(key,out var previous))
-                {
-                    if(owner!="" && traces.TryGetValue(key,out var trace))reports[owner]=trace;
-                    return previous;
-                }
-                var pending=new TaskCompletionSource<ImageSource>(TaskCreationOptions.RunContinuationsAsynchronously);
-                var task=icons.GetOrAdd(key,pending.Task);
-                if(task==pending.Task)
-                {
+                    var state=Touch(owner);
+                    string key=Prefix(owner)+state.Ticket+signature;
+                    if(owner!="")state.Latest=key;
+                    if(misses.TryGetValue(key,out long last) && LocalProgram.GetTickCount64()-last>30000)
+                    {
+                        misses.TryRemove(key,out _);icons.TryRemove(key,out _);traces.TryRemove(key,out _);
+                    }
+                    if(icons.TryGetValue(key,out var previous))
+                    {
+                        if(owner!="" && traces.TryGetValue(key,out var trace))reports[owner]=trace;
+                        return previous;
+                    }
+                    var pending=new TaskCompletionSource<ImageSource>(TaskCreationOptions.RunContinuationsAsynchronously);
+                    icons[key]=pending.Task;
+                    if(state.Pending++==0)recent.Remove(state.Node);
                     queue.Add(new IconRequest{Files=ordered,SteamId=steamId,CacheId=key,Family=family,Title=title,
-                        Owner=owner,Ticket=token,Version=version,PackageRoots=packageRoots,InstallRoots=installRoots,Publisher=publisher,Pixels=pixels,Dark=dark,Source=pending});
+                        Owner=owner,Ticket=state.Ticket,Version=version,PackageRoots=packageRoots,InstallRoots=installRoots,Publisher=publisher,Pixels=pixels,Dark=dark,Source=pending});
+                    return pending.Task;
                 }
-                return task;
             }
             catch(Exception ex) when(Discovery.Recoverable(ex))
             {
-                if(!string.IsNullOrEmpty(owner))reports[owner]=new ArtworkInfo{Note="候选资源不受支持"};
+                Missing(owner,"候选资源不受支持");
                 return Task.FromResult<ImageSource>(null);
+            }
+        }
+        private static void Missing(string owner,string note)
+        {
+            if(string.IsNullOrEmpty(owner))return;
+            lock(versions)
+            {
+                Touch(owner).Latest=null;
+                reports[owner]=new ArtworkInfo{Note=note};
             }
         }
     }

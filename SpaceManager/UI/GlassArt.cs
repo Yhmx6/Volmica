@@ -493,7 +493,7 @@ namespace SpaceManager
             double exposure=1;
             if(finish.Mode=="color")
             {
-                var c=Brush(finish.Color).Color;
+                var c=finish.Swatch.Color;
                 double y=(.213*c.R+.715*c.G+.072*c.B)/255;
                 exposure=dark?Sat((y-.29)/.71):Sat((.69-y)/.69);
             }

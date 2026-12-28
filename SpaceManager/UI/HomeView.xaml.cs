@@ -34,12 +34,6 @@ namespace SpaceManager
         {
             host = owner;
             InitializeComponent();
-            WheelMotion.Attach(Rows);
-            Ui.AlignHeader(Rows, ListHeading);
-            FilterBox.ItemsSource=Kind.Main.Select(Kind.Display).ToArray();
-            FilterBox.SelectedIndex=0;
-            SortBox.ItemsSource=new[]{"占用降序","占用升序","按名称排序","按使用时长","按最近记录"};
-            SortBox.SelectedIndex = 0;
             Surface.Attach(host,this);
             host.Header(PageId.Apps,DriveScroll);
             host.Header(PageId.Apps,ListBar,true);
@@ -47,6 +41,23 @@ namespace SpaceManager
             filterDelay.Tick += (s, e) => { filterDelay.Stop(); if (IsVisible && !IsMap) { scroll.Clear(); RenderRows(false); host.ShowResults(Rows); } };
             resizeDelay.Tick += (s, e) => { resizeDelay.Stop(); if (IsVisible) { ApplySizes(); RevealSelectedDrive(); RefreshDriveNumbers(); } };
             changing = false;
+        }
+        // 总览与应用页共用一个视图。首次切入应用页或从地图直达分类时才绑定列表控件。
+        private void PrepareList()
+        {
+            if(FilterBox.ItemsSource!=null)return;
+            bool prior=changing;
+            changing=true;
+            try
+            {
+                WheelMotion.Attach(Rows);
+                Ui.AlignHeader(Rows, ListHeading);
+                FilterBox.ItemsSource=Kind.Main.Select(Kind.Display).ToArray();
+                FilterBox.SelectedIndex=0;
+                SortBox.ItemsSource=new[]{"占用降序","占用升序","按名称排序","按使用时长","按最近记录"};
+                SortBox.SelectedIndex = 0;
+            }
+            finally{changing=prior;}
         }
         private (string scope,string kind,string order,string query) listState;
         private bool reorderNeeded,interruptedMap;
@@ -89,6 +100,12 @@ namespace SpaceManager
         {
             if(host.Data.Drive(ActiveVolume)==null)host.Scope="";
             ApplySizes();
+            if(IsMap)
+            {
+                DriveScroll.Visibility=Visibility.Collapsed;
+                Surface.Reload();
+                return;
+            }
             RevealSelectedDrive();
             RefreshDriveNumbers();
             RenderRows();
@@ -104,7 +121,7 @@ namespace SpaceManager
             UsageStatus.Text=host.History.Issue!="" || host.History.Loading ? host.History.Status : "";
             UsageStatus.Help(host.History.Issue!=""?host.History.Issue:host.History.Status);
             ReadUsage.Help(host.History.Status+"\n只更新使用时长，不扫描磁盘。");
-            ReadUsage.IsEnabled=!host.History.Loading;
+            ReadUsage.IsEnabled=!host.History.Loading && !host.History.Paused;
         }
         internal void HistoryUpdated()
         {
@@ -127,6 +144,7 @@ namespace SpaceManager
         internal void ChooseCategory(string category)
         {
             if(!Kind.Personal(category))return;
+            PrepareList();
             changing=true;
             FilterBox.SelectedItem=Kind.Display(category);
             FindBox.Clear();filterDelay.Stop();
@@ -162,21 +180,20 @@ namespace SpaceManager
             Surface.Visibility = Ui.Show(canvas);
             ListBar.Visibility=Tools.Visibility=FootPanel.Visibility=Ui.Show(!canvas);
             Table.Visibility=Ui.Show(!canvas);
+            if(canvas)return;
+            PrepareList();
             bool tight = ActualWidth > 0 && ActualWidth < 860;
             bool low = ActualHeight > 0 && ActualHeight < 631;
-            if(!canvas)
+            void Column(string key, double width)
             {
-                void Column(string key, double width)
-                {
-                    if (Resources[key] is not GridLength current || current.Value != width) Resources[key] = new GridLength(width);
-                }
-                // 窄窗保留完整名称列的可用宽度，磁盘明细仍可从应用详情读取。
-                bool narrow=host.ActualWidth<620;
-                Column("DriveColumn", narrow ? 0 : tight ? 109 : 158);
-                DriveCaption.Visibility=Ui.Show(!narrow);
-                Column("DurationColumn", tight ? 112 : 144);
-                Column("StorageColumn", narrow ? 96 : tight ? 113 : 140);
+                if (Resources[key] is not GridLength current || current.Value != width) Resources[key] = new GridLength(width);
             }
+            // 窄窗保留完整名称列的可用宽度，磁盘明细仍可从应用详情读取。
+            bool narrow=host.ActualWidth<620;
+            Column("DriveColumn", narrow ? 0 : tight ? 109 : 158);
+            DriveCaption.Visibility=Ui.Show(!narrow);
+            Column("DurationColumn", tight ? 112 : 144);
+            Column("StorageColumn", narrow ? 96 : tight ? 113 : 140);
             SortBox.Width=tight?127:150;
             Tools.Margin=new Thickness(0,0,0,low?8:13);
             FilterBox.Width=tight?145:174;

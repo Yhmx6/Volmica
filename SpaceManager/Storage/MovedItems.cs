@@ -65,6 +65,8 @@ namespace SpaceManager
                         (r.Volume!=targetVolume || r.Key!=next.Key)).ToArray();
                 var tags=FileTags();
                 var prefs=item.Files.Any(f=>f.Folder)?Preferences():null;
+                if(prefs!=null && HasDamagedPreferences)
+                    throw new IOException("应用偏好异常，无法核实所有关联目录。原记录已保留，请核对移动后的资料。");
                 var privacy=PrivateSpace.Read(Get(PrivateSpace.Setting),null);
                 if(privacy.Damaged)throw new IOException("隐私清单无法读取，原记录已保留，请核对移动后的资料。");
                 bool changed=false;

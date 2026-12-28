@@ -8,7 +8,7 @@ Unicode true
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\YHMX.SpaceManager"
 !define APP "Volmica"
 !ifndef VERSION
- !define VERSION "1.3.0-rc.2"
+ !define VERSION "1.3.0-rc.3"
 !endif
 !ifndef PAYLOAD
  !define PAYLOAD "dist\volmica-payload"
@@ -32,7 +32,7 @@ SetOverwrite on
 ShowInstDetails hide
 ShowUninstDetails hide
 BrandingText "Volmica  ${VERSION}    ·    YHMX"
-VIProductVersion "1.3.0.2"
+VIProductVersion "1.3.0.3"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP}"
 VIAddVersionKey /LANG=2052 "CompanyName" "YHMX"
 VIAddVersionKey /LANG=2052 "FileDescription" "Volmica 安装程序"

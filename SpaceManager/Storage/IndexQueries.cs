@@ -24,7 +24,7 @@ namespace SpaceManager
         {
             if(volume==null || volume.IndexError!=null)throw new IOException("该卷需要重新核对，请按 F5。");
             long g=Head(db,volume.Id);
-            if(g==0 || g!=volume.Generation || db.Long("SELECT rev FROM scan WHERE g=$0",g)!=volume.Revision)
+            if(g==0 || g!=volume.Generation || ScanRevision(db,volume,g)!=volume.Revision)
                 throw new IOException("文件索引已变化，请重新打开。");
             return g;
         }

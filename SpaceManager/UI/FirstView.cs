@@ -21,13 +21,19 @@ namespace SpaceManager
                 try
                 {
                     foreach(Type type in new[]{typeof(HomeView),typeof(VolumeScreen),typeof(DriveData),
-                        typeof(DiskCanvas),typeof(SpaceTile),typeof(GlassField)})
+                        typeof(DiskCanvas),typeof(SpaceTile),typeof(GlassField),typeof(PileLayer),
+                        typeof(MapBackdrop),typeof(FrostLayer),typeof(ToolbarFeedback),typeof(SelectionRail),
+                        typeof(MapButton),typeof(MainWindow)})
                     {
                         // PrepareMethod 可能触发类型初始化。含静态初始化的类型和所有构造函数均留给 UI 线程。
                         if(type.TypeInitializer!=null)continue;
                         foreach(var method in type.GetMethods(flags))
                         {
-                            if(watch.ElapsedMilliseconds>245)return;
+                            if(watch.ElapsedMilliseconds>205)return;
+                            // 主窗口还包含文件操作、设置等入口，首屏只准备总览与布局。
+                            if(type==typeof(MainWindow) && method.Name is not
+                                ("Adapt" or "WindowSized" or "Navigate" or "UseCanvas" or "ConfigureDesktopFrame" or
+                                 "PresentPage" or "FitNavigation" or "StyleNavigation" or "OnSourceInitialized"))continue;
                             if(method.IsAbstract || method.ContainsGenericParameters || method.IsSpecialName ||
                                 method.Name.StartsWith("<",StringComparison.Ordinal) || (method.GetMethodBody()?.GetILAsByteArray().Length??0)<170)continue;
                             RuntimeHelpers.PrepareMethod(method.MethodHandle);

@@ -19,11 +19,11 @@
 >
 > [源码公开，限非商业使用](LICENSE.txt)　·　PolyForm Noncommercial 1.0.0
 
-**[Volmica 1.3.0 RC 2](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.2) · x64 预发布版**　[稳定版 1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
+**[Volmica 1.3.0 RC 3](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.3) · x64 预发布版**　[稳定版 1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
 
-[便携版 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.2/Volmica-1.3.0-rc.2-win-x64-portable.zip)　·　[安装包 EXE](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.2/Volmica-1.3.0-rc.2-win-x64-setup.exe)　·　[SHA-256 校验文件](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.2/SHA256SUMS.txt)
+[便携版 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.3/Volmica-1.3.0-rc.3-win-x64-portable.zip)　·　[安装包 EXE](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.3/Volmica-1.3.0-rc.3-win-x64-setup.exe)　·　[SHA-256 校验文件](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.3/SHA256SUMS.txt)
 
-新增本机诊断日志导出。安装时默认提供桌面快捷方式，可取消，修复保留用户选择。程序和安装包未签名，实际安装与 Windows 11 待验证。[验证详情](Docs/验证范围.md) · [备份和回退](Docs/使用指南.md#数据与回退)
+本次改进启动、旧索引搜索和扫描取消，修复异常任务与应用偏好影响正常记录的问题。程序和安装包未签名，实际安装与 Windows 11 待验证。[验证详情](Docs/验证范围.md) · [备份和回退](Docs/使用指南.md#数据与回退)
 
 [**13 秒动效与切页对照**](https://yhmx6.github.io/Volmica/motion.html)　·　[**观看 84 秒功能演示**](https://yhmx6.github.io/Volmica/)　·　[原版 34 秒](https://yhmx6.github.io/Volmica/#short)　·　[实拍图册](https://yhmx6.github.io/Volmica/#overview)　·　[性能对照](https://yhmx6.github.io/Volmica/性能对照.html)　·　[正式版 v1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
 
@@ -56,20 +56,22 @@
 
 大目录新增文件时的累计 CPU 时间增加了 8.3%，刚建库后首次读取摘要与小快照首次保存也有额外开销。[逐轮读数](https://yhmx6.github.io/Volmica/性能对照.html)　·　[方法与边界](Docs/扫描性能与回归验证.md)
 
-### RC 2 更新内容
+### RC 3 更新内容
 
-- 在「设置 → 帮助与关于 → 诊断日志」预览、刷新或导出本次运行的最近 200 条事件。日志只在用户选择后保存到本机，含任务耗时与错误码，不写入私人路径、问答或密钥。[如何排查问题](Docs/使用指南.md#导出诊断日志)
-- 首次交互安装和从 RC 1 原版更新时，默认创建当前用户的桌面快捷方式，可取消。修复保留用户选择，遇到文件占用可原地重试。[安装与修复](Docs/使用指南.md#rc-2-的桌面快捷方式)
+- **启动和搜索**　减少总览首次打开时的重复工作，加快旧索引的文件名搜索。加速旧索引仍由你主动选择。
+- **取消和退出**　等待数据库写入时可以取消扫描。关闭期间保留待复查目录，搜索取消后丢弃尚未交付的旧结果。
+- **资料恢复**　损坏的任务记录单独标记。偏好归属无法确定时，程序会暂停读取使用历史，保留正常应用的标签和原始数据。
+- **更新安装**　识别已核对的 RC 1 与公开 RC 2 安装内容，保留已有快捷方式选择。文件不匹配或上次事务未完成时停止跨版更新。
 
-[从源码构建 RC 2](Docs/候选验收.md) · [查看上一版 RC 1](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.1)
+[从源码构建 RC 3](Docs/候选验收.md) · [诊断日志](Docs/使用指南.md#导出诊断日志) · [安装与修复](Docs/使用指南.md#rc-3-的桌面快捷方式) · [上一版 RC 2](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.2)
 
-### 试用 Volmica 1.3.0 RC 2
+### 试用 Volmica 1.3.0 RC 3
 
 从预览 21 起，主程序更名为 `Volmica.exe`。原有的资料库路径、索引身份和单实例机制保持兼容。演示视频与性能数据沿用更名前的版本。
 
-建议先试便携版。程序和安装包均未签名，需要 .NET Framework 4.8。仅在 Windows 10 22H2 x64（19045）进行隔离验证。Windows 11 和真实安装、升级、卸载尚未实测。程序内版本为 `1.3.0-rc.2`，更新前请从托盘退出旧版并备份完整资料目录。
+建议先试便携版。程序和安装包均未签名，需要 .NET Framework 4.8。仅在 Windows 10 22H2 x64（19045）进行隔离验证。Windows 11 和真实安装、升级、卸载尚未实测。程序内版本为 `1.3.0-rc.3`，更新前请从托盘退出旧版并备份完整资料目录。
 
-1. 下载[便携版](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.2/Volmica-1.3.0-rc.2-win-x64-portable.zip)，核对 [SHA-256](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.2/SHA256SUMS.txt)，完整解压到新的可写目录，保留 `portable.mode`。
+1. 下载[便携版](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.3/Volmica-1.3.0-rc.3-win-x64-portable.zip)，核对 [SHA-256](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0-rc.3/SHA256SUMS.txt)，完整解压到新的可写目录，保留 `portable.mode`。
 2. 从托盘退出旧版，运行 `Volmica.exe`。便携版在程序旁的 `Data` 保存数据。请保留原目录及数据备份。
 3. 选择本机 NTFS 磁盘后开始扫描。F5 更新，F1 打开离线使用说明。点左上角「…」进入个性化和设置。
 4. 右击具体项目可移入隐私空间，仅在当前资料库中隐藏。原文件仍在原位，未加密。可在设置中移出。

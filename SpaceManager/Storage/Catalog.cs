@@ -207,16 +207,18 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
             using var db=Read();
             using var cancel=db.CancelOn(token);
             query=(query??"").Trim().Replace('/','\\');
+            if(query.IndexOf('\0')>=0)return page;
             var pathQuery=query.Contains("\\");
-            db.EnableNameSearch();
+            string key=SearchText.Key(query);
+            db.EnableNameSearch(pathQuery?null:key);
             var sources=new List<string>();
             var scope=new List<Volume>();
-            var args=new List<object>{SearchText.Key(query),size+1,offset};
+            var args=new List<object>{key,size+1,offset};
             string pattern=null;
             if(!pathQuery && db.HasAlias && query.Length<=4096)
             {
                 pattern="$"+args.Count;
-                args.Add(SearchText.Pattern((string)args[0]));
+                args.Add(SearchText.Pattern(key));
             }
             string byName=pathQuery?@"name_contains(CASE WHEN e.folder=1 THEN e.dir ELSE rtrim(p.dir,'\')||'\'||e.name END,$0)":
                 "($0='' OR "+NameMatch(db,pattern)+")";

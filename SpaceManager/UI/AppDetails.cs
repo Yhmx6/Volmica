@@ -183,6 +183,7 @@ namespace SpaceManager
         {
             var a = Data.Get(app.Id) ?? app;
             var pref = GetPref(a.Id);
+            bool readOnly=Db.PreferenceDamaged(a.Id);
             var sheet = new StackPanel();
             var heading = new Grid();
             heading.ColumnDefinitions.Add(new ColumnDefinition { Width = new GridLength(58) });
@@ -212,6 +213,7 @@ namespace SpaceManager
             heading.Children.Add(names);
             int currentPage = initialPage;
             ArtworkControls(a.Id, heading, () => InspectApp(a, currentPage, true)).AddTo(sheet).IsExpanded = showArtwork;
+            if(readOnly)Ui.Explanation("此应用的偏好无法核实。已保留原记录，暂时关闭偏好编辑和使用历史显示，请先核对备份。","Body","Ochre").Gap(7).AddTo(sheet);
             if ((a.PackageFamily??"").StartsWith("WorkBuddyShareTarget_",StringComparison.OrdinalIgnoreCase))
                 Ui.Explanation("已核实 WorkBuddy 的分享组件。主程序的安装状态需要另行确认，工作资料和模型独立计量并保留。").Gap(7).AddTo(sheet);
             var segments = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1 };
@@ -307,6 +309,7 @@ namespace SpaceManager
                 new Border { BorderBrush = Ui.Color("Edge"), BorderThickness = new Thickness(0, 1, 0, 0),
                     Padding = new Thickness(10, 13, 10, 0), Child = metadata }.Gap(10).AddTo(content);
             content = pages[2];
+            content.IsEnabled=!readOnly;
             var choices=new ComboBox{ItemsSource=new[]{Kind.App,Kind.Game},SelectedItem=AppPurpose.Resolve(a,pref).Name,MinHeight=35};
             System.Windows.Automation.AutomationProperties.SetName(choices,"分类");
             void ApplyKind(bool automatic)
@@ -323,7 +326,9 @@ namespace SpaceManager
             Ui.Pair(choices, save.Gap(0, 0, 10)).Gap(17).AddTo(content);
             Ui.Btn("恢复自动识别", () => ApplyKind(true), "Link").Gap(7).AddTo(content).HorizontalAlignment = HorizontalAlignment.Left;
             content = pages[1];
-            Ui.Pair(Ui.Section("安装与资料"), Ui.Btn("关联目录", () => Associate(a), "Link", ToolSymbol.Add).Gap(12)).AddTo(content);
+            var associate=Ui.Btn("关联目录", () => Associate(a), "Link", ToolSymbol.Add);
+            associate.IsEnabled=!readOnly;
+            Ui.Pair(Ui.Section("安装与资料"), associate.Gap(12)).AddTo(content);
             foreach (var r in a.Roots)
             {
                 var folder = new StackPanel();
@@ -340,7 +345,7 @@ namespace SpaceManager
                 var buttons = Ui.Row(open);
                 if (r.Role == "关联资料")
                     Ui.Btn("浏览文件", () => Try(() => { RequireVolume(r); OpenFiles(r.Path); }), "Link").Gap(0, 0, 10).AddTo(buttons);
-                if (r.Manual && r.Role == "关联资料")
+                if (!readOnly && r.Manual && r.Role == "关联资料")
                     Ui.Btn("取消关联", async () =>
                     {
                         if (!Idle() || !Ui.Confirm(this, "取消关联", "只取消这条应用归属，不移动或回收目录。", "取消关联"))
@@ -359,15 +364,15 @@ namespace SpaceManager
             content = pages[3];
             Ui.Pair(Ui.Section("Windows 使用历史"), Ui.Btn("使用统计", () => StatsFor(a.Id), "Link").Gap(11)).AddTo(content);
             var history = new StackPanel().Gap(2).AddTo(content);
-            Ui.Explanation("正在核对系统记录…", "Body", "Sub", 13).AddTo(history);
+            Ui.Explanation(readOnly?"偏好无法核实，已暂停显示这项使用历史。":"正在核对系统记录…", "Body", "Sub", 13).AddTo(history);
             async void DisplayHistory()
             {
                 await LoadHistory();
                 if(shuttingDown)return;
                 FillUsage(history, a.Id);
             }
-            DisplayHistory();
-            var showUsage = new CheckBox { Content = "显示使用记录", Style = Ui.Style("PreferenceToggle"), IsChecked = !pref.Excluded }
+            if(!readOnly)DisplayHistory();
+            var showUsage = new CheckBox { Content = "显示使用记录", Style = Ui.Style("PreferenceToggle"), IsChecked = !pref.Excluded && !History.Paused }
                 .Help("仅影响 Volmica 的显示，不修改 Windows 历史。");
             System.Windows.Automation.AutomationProperties.SetName(showUsage, "显示使用记录");
             bool savingUsage = false;
@@ -392,9 +397,11 @@ namespace SpaceManager
             }
             showUsage.Checked += SaveUsage;
             showUsage.Unchecked += SaveUsage;
+            showUsage.IsEnabled=!readOnly && !History.Paused;
             Ui.Card(showUsage, 0).Gap(12).AddTo(content);
             Ui.Section("主程序识别").AddTo(content);
-            if (pref.ProcessLink != null)
+            if(readOnly)Ui.Text("请先核对偏好备份。","Hint").AddTo(content);
+            else if (pref.ProcessLink != null)
             {
                 var actual = pref.ProcessLink.Mapped(Data.Volumes);
                 bool valid = actual != null && Ntfs.SafeParents(actual, out _) && Ntfs.TryTag(actual) == pref.ProcessLink.Entity;
@@ -422,6 +429,7 @@ namespace SpaceManager
             else Ui.Text("暂不支持直接搬家", "Hint").Help("普通资料可在文件页单独管理。").Gap(2, 6).AddTo(content);
             Ui.Text(a.OnlyManual ? "移除手动条目只取消本机关联，原文件保留。" : "安装目录受保护。需要卸载时，请在系统或游戏平台中确认操作。", "Body", "Dim", 13).AddTo(content);
             var footer = Ui.Row();
+            if(a.OnlyManual && readOnly)footer.IsEnabled=false;
             if (a.OnlyManual)
             {
                 Ui.Btn("移除手动条目", async () =>

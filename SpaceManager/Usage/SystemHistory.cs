@@ -213,6 +213,7 @@ namespace SpaceManager
         internal List<HistoryItem> Items {get;private set;}=new List<HistoryItem>();
         internal bool Loaded=>raw!=null;
         internal bool Loading=>pending!=null;
+        internal bool Paused {get;private set;}
         internal string Issue {get;private set;}="";
         internal DateTime? ReadAt=>raw?.ReadAt;
         private bool unmatched;
@@ -223,6 +224,7 @@ namespace SpaceManager
         {
             get
             {
+                if(Paused)return "使用历史已暂停";
                 if(Loading)return "正在读取历史…";
                 string updated=ReadAt.HasValue?"上次更新 "+ReadAt.Value.ToString("MM-dd HH:mm:ss"):"暂无成功记录";
                 if(Issue!="")
@@ -237,6 +239,15 @@ namespace SpaceManager
             }
         }
         internal HistoryBook(bool isTest){simulated=isTest;if(isTest)raw=new HistoryRead();}
+        // 未知编号的偏好可能包含排除设置。丢弃已读结果和在途回调，重新打开完整副本后再读取。
+        internal void PauseForUnknownOwner()
+        {
+            Paused=true;
+            pending=null;
+            raw=new HistoryRead();
+            Issue="应用偏好中有无法识别的编号，已暂停读取使用历史。请先核对备份。";
+            byApp.Clear();conflicts.Clear();unmatched=false;Items.Clear();
+        }
         internal HistoryItem Find(string id)=>!string.IsNullOrEmpty(id)&&byApp.TryGetValue(id,out var v)?v:null;
         internal string Label(string id,bool excluded)
         {
@@ -248,6 +259,7 @@ namespace SpaceManager
         }
         internal string Description(string id,bool excluded)
         {
+            if(Paused)return Issue;
             if(excluded)return "已在本程序中隐藏此应用的历史。";
             var record=Find(id);
             var text=record==null?Absence(id):"累计前台时间  "+record.Focus+"    ·    最近记录  "+record.When;
@@ -267,7 +279,7 @@ namespace SpaceManager
         // 同时进入多个页面共用一次读取。第一个完成的等待者负责发布，过期回调不再改写。
         internal async Task<bool> Acquire(bool force=false)
         {
-            if((simulated && testReader==null) || (Loaded&&!force&&pending==null))return false;
+            if(Paused || (simulated && testReader==null) || (Loaded&&!force&&pending==null))return false;
             var current=pending??=(simulated?testReader():Task.Run(WindowsHistory.Read));
             try
             {
@@ -306,7 +318,7 @@ namespace SpaceManager
             @"(?i)(?:shellexperiencehost|startmenuexperiencehost|windows\.search|windows\.sechealthui|windows\.cloudexperiencehost|immersivecontrolpanel|windows\.apprep|windows\.contentdeliverymanager|webexperience|accountscontrol|windowspicker|desktopappinstaller|sharetarget)[._-]");
         internal void Bind(Snapshot snap,Dictionary<string,Preference> prefs)
         {
-            if(raw==null)return;
+            if(Paused || raw==null)return;
             byApp.Clear();conflicts.Clear();unmatched=false;Items=new List<HistoryItem>();
             var owners=new Dictionary<string,Installed>(Info.CI);
             var manual=new Dictionary<string,Installed>(Info.CI);

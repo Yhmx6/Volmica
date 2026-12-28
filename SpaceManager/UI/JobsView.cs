@@ -5,6 +5,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
 using System.Threading.Tasks;
+using System.Threading;
 
 namespace SpaceManager
 {
@@ -37,7 +38,7 @@ namespace SpaceManager
                 FilterRail.Select(Status.SelectedItem as TabItem);
                 if (!resetting) Fill();
             };
-            Find.TextChanged += (s, e) => { if (!resetting) { Fill();host.ShowResults(Rows); } };
+            Find.TextChanged += (s, e) => { if (!resetting) { Load(false,false,Find.Text.Length>0);host.ShowResults(Rows); } };
             FilterRail.Select(Status.SelectedItem as TabItem);
             Fit();
         }
@@ -49,11 +50,12 @@ namespace SpaceManager
             Find.SelectAll();
         }
         private int version=-1,request;
-        internal void Suspend(){request++;loading=false;}
+        private CancellationTokenSource reading;
+        internal void Suspend(){request++;loading=false;reading?.Cancel();}
         internal bool UpToDate=>version==host.Db.JobVersion;
         public void Reload()=>Load(false,true);
         private void Fill()=>Load(false,false);
-        private async void Load(bool append,bool preserve)
+        private async void Load(bool append,bool preserve,bool typing=false)
         {
             int ticket=++request, readVersion=host.Db.JobVersion;
             if(append && version!=readVersion){Reload();return;}
@@ -62,12 +64,15 @@ namespace SpaceManager
             int filter=Status.SelectedIndex,offset=append?lines.Count:0;
             loading=true;
             version=-1;
+            reading?.Cancel();
+            using var current=reading=new CancellationTokenSource();
             Placeholder.Visibility=Ui.Show(Find.Text.Length==0);
             Clear.Visibility=Ui.Show(Find.Text.Length>0);
             try
             {
                 if(!append)Count.Text="正在读取…";
-                var page=await Task.Run(()=>host.Db.JobPage(filter,query,offset,PageSize));
+                if(typing)await Task.Delay(60,current.Token);
+                var page=await Task.Run(()=>host.Db.JobPage(filter,query,offset,PageSize,current.Token),current.Token);
                 if(ticket!=request || host.Current!=PageId.Jobs)return;
                 if(readVersion!=host.Db.JobVersion){Reload();return;}
                 if(!append)lines.Clear();
@@ -91,13 +96,18 @@ namespace SpaceManager
                     filter==1?"没有需要核对的任务":"还没有已完成的任务";
                 Reset.Visibility=Ui.Show(!first);
             }
+            catch(OperationCanceledException) when(current.IsCancellationRequested){}
             catch(Exception error) when(error is not OutOfMemoryException)
             {
                 if(ticket!=request || host.Current!=PageId.Jobs)return;
                 Count.Text="读取失败";
                 host.Alert("未能更新操作记录",error);
             }
-            finally{if(ticket==request)loading=false;}
+            finally
+            {
+                if(reading==current)reading=null;
+                if(ticket==request)loading=false;
+            }
         }
         private void ClearClick(object sender, RoutedEventArgs args)
         {
@@ -172,7 +182,7 @@ namespace SpaceManager
                 Summary = record.Summary;
                 Status = record.Status;
                 Attention = NeedsReview(record);
-                Warning = !record.Finished ? "上次任务中断，未自动恢复。请核对源和目标。" : Attention ? record.Note : "";
+                Warning = record.Damaged ? record.Note : !record.Finished ? "上次任务中断，未自动恢复。请核对源和目标。" : Attention ? record.Note : "";
                 Symbol = (record.Action ?? "") switch
                 {
                     "复制" or "复制回原位置" => ToolSymbol.Copy,

@@ -12,7 +12,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1]
-CASES = 'startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper'.split()
+CASES = 'startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper busyexit busycancel applist burst preference prefowner'.split()
 
 
 def require(value, reason):
@@ -78,7 +78,7 @@ def run():
     ref = cache/'microsoft.netframework.referenceassemblies.net48/1.0.3/build/.NETFramework/v4.8'
     refs = ('mscorlib System System.Core System.Xml System.Xaml WindowsBase PresentationCore PresentationFramework '
             'System.Runtime.Serialization UIAutomationClient UIAutomationTypes UIAutomationProvider System.Windows.Forms '
-            'System.Drawing System.Web.Extensions System.Data').split()
+            'System.Drawing System.Web.Extensions System.Data Facades/netstandard').split()
     host = 'SpaceManager.Evaluation.exe'
     subprocess.run([sdk/'dotnet.exe', sdk/'sdk/8.0.428/Roslyn/bincore/csc.dll', '/nologo', '/utf8output',
                     '/win32manifest:app.manifest', '/langversion:12', '/platform:x64', '/target:exe', '/main:Guard',

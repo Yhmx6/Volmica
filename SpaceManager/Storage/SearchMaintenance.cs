@@ -9,7 +9,7 @@ namespace SpaceManager
         // 用户主动选择后才更新。只读现存文件名，不接触实际目录、卷游标、计量和归属。
         internal long AccelerateSearch(CancellationToken token,IProgress<ProgressInfo> progress=null)
         {
-            lock(writer)
+            using(new WriterLease(writer,token))
             {
                 void Stage(string name)
                 {
@@ -19,7 +19,7 @@ namespace SpaceManager
                 }
                 Stage("检查已有索引");
                 if(!Exists)throw new IOException("找不到原索引，未创建新文件。");
-                using var db=new IndexSql(FileName,true,searchMaintenance:true);
+                using var db=new IndexSql(FileName,true,existingOnly:true);
                 using var stop=db.CancelOn(token);
                 db.Begin();
                 if(db.Long("SELECT 1 FROM sqlite_schema WHERE type='trigger' AND tbl_name='entry'")!=0 ||

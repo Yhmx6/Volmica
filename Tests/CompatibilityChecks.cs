@@ -75,6 +75,23 @@ namespace SpaceManager.Tests
                 Require(book.Acquire(true).GetAwaiter().GetResult());book.Bind(catalog,prefs);
                 Eq(book.Items.Single().Millis,9000L);Require(book.Status.Contains("08:20:00") && book.Issue=="");
             });
+            Case("W06 • 偏好归属不明时清空历史，迟到的结果和强制刷新均不再显示",()=>{
+                var book=new HistoryBook(true);
+                var prior=new HistoryRead{ReadAt=when,Rows={Entry("Main",7600)}};
+                book.SetFixture(prior,catalog,prefs);
+                Eq(book.Items.Count,1);
+                var waiting=new TaskCompletionSource<HistoryRead>();
+                int calls=0;
+                book.SetReaderForTest(()=>{calls++;return waiting.Task;});
+                var late=book.Acquire(true);
+                Require(book.Loading);
+                book.PauseForUnknownOwner();
+                waiting.SetResult(prior);
+                Require(!late.GetAwaiter().GetResult() && !book.Acquire(true).GetAwaiter().GetResult());
+                book.Bind(catalog,prefs);
+                Require(book.Paused && !book.Loading && !book.ReadAt.HasValue && book.Status.Contains("暂停"));
+                Require(book.Find(app.Id)==null && book.Items.Count==0 && calls==1);
+            });
             Case("W06e • 格式未知不伪装成零，部分可读、无权限分开提示",()=>{
                 var read=new HistoryRead();
                 var name=WindowsHistory.ShellName(family+"!Main");

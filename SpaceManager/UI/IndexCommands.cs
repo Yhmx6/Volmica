@@ -278,7 +278,7 @@ namespace SpaceManager
                             }
                         }
                         if(!full && request.Manual && folders.Count==0)folders.Add(scope);
-                        if(folders.Count>0)Index.MarkDirty(id,folders,request.Sequence);
+                        if(folders.Count>0)Index.MarkDirty(id,folders,request.Sequence,ct);
                         p.Report(new ProgressInfo{Stage=full?"完整核对 "+v.Name:"更新变化位置",Detail="已完成 "+published.Count+" / "+targets.Length+" 个磁盘"});
                         snap=Index.Update(candidate,id,prefs,ct,p,full,folders,testRoot:IsTest?scope:null,feed:feed,allowRebuild:request.Manual,registered:registered,replayed:replayed);
                         if(!full)feed.Confirm(initial.Where(pair=>folders.Contains(pair.Key))

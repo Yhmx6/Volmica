@@ -19,8 +19,9 @@ namespace SpaceManager
         {
             try
             {
-                var prefs=Info.Read<Dictionary<string,IconCandidate>>(db.Get("localArtwork","{}"));
-                manual=new Dictionary<string,IconCandidate>(prefs,Info.CI);
+                var saved=db.Get("localArtwork");
+                manual=string.IsNullOrEmpty(saved) || saved=="{}" ? new Dictionary<string,IconCandidate>(Info.CI) :
+                    new Dictionary<string,IconCandidate>(Info.Read<Dictionary<string,IconCandidate>>(saved),Info.CI);
             }
             catch {manual=new Dictionary<string,IconCandidate>(Info.CI);}
             ContentPreview.Reset();

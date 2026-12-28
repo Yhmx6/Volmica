@@ -23,6 +23,32 @@ namespace SpaceManager
                     throw new IOException("备份或同名数据库日志已存在，或目录无法访问。请选择其他名称。");
         }
 
+        // SQLite 打开时可能恢复日志。主文件和已有伴随文件都不能指向另一份资料。
+        internal static bool CheckDatabasePath(string file)
+        {
+            if(!SafeParents(file,out string reason,false))throw new IOException("无法核实数据库位置。"+reason);
+            bool Ordinary(string path)
+            {
+                if(!TryFlags(path,out uint flags))
+                {
+                    if(Marshal.GetLastWin32Error()==2)return false;
+                    throw new IOException("无法核实数据库或日志文件。");
+                }
+                if(!Indirect(flags) && (flags&DirectoryFlag)==0)
+                {
+                    try{if(Fact(path).Links==1)return true;}
+                    // 其他连接在两次检查之间关闭，SQLite 已回收临时日志。
+                    catch(Win32Exception e) when(path!=file && e.NativeErrorCode==2){return false;}
+                }
+                throw new IOException("数据库或日志存在链接、占位文件或同名目录，已停止打开。");
+            }
+            bool exists=Ordinary(file);
+            foreach(string suffix in new[]{"-wal","-shm","-journal"})
+                if(Ordinary(file+suffix) && !exists)
+                    throw new IOException("只找到数据库日志。请保留原目录，使用完整副本恢复。");
+            return exists;
+        }
+
         internal static SafeFileHandle HoldBackupDirectory(string path)
         {
             if(!SafeParents(path,out var reason))throw new IOException(reason);

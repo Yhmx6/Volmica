@@ -118,7 +118,9 @@ namespace SpaceManager
             foreach(string id in store.ProtectedJobIds())
             {
                 token.ThrowIfCancellationRequested();
-                var job=store.Job(id);
+                WorkPlan job;
+                try{job=store.Job(id);}
+                catch(InvalidDataException){report.PendingCopies++;continue;}
                 if(job?.Items==null)continue;
                 foreach(var item in job.Items.Where(x=>!string.IsNullOrEmpty(x.Stage) && Ntfs.Inside(x.Stage,disk.IndexRoot)))
                 {

@@ -4,6 +4,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Threading;
 using Microsoft.Data.Sqlite;
+using SQLitePCL;
 
 namespace SpaceManager
 {
@@ -13,12 +14,33 @@ namespace SpaceManager
         private SqliteTransaction tx;
         internal SqliteTransaction Transaction => tx;
         internal bool UsedNameFallback {get;private set;}
-        internal void EnableNameSearch()=>
+        internal void EnableNameSearch(string key)
+        {
+            // 无查询列的旧库要逐行匹配。查询键在本次只读连接内固定，只传递变化的原名。
+            // 仍使用相同的 Unicode 规则，不建立临时结果表，也不主动改写旧库。
+            if(key!=null && !HasAlias)
+            {
+                CheckWrite(raw.sqlite3_create_function(Db.Handle,"legacy_contains",1,key,(context,state,args)=>
+                {
+                    try
+                    {
+                        var name=raw.sqlite3_value_text(args[0]).utf8_to_string();
+                        raw.sqlite3_result_int(context,SearchText.Contains(name,(string)state)?1:0);
+                    }
+                    catch(Exception)
+                    {
+                        // 不能让托管异常越过 SQLite 回调边界，不能将失败计为未命中。
+                        raw.sqlite3_result_error(context,"无法匹配原索引名称。");
+                    }
+                }));
+                return;
+            }
             Db.CreateFunction<string,string,bool>("name_contains",(name,key)=>
             {
                 UsedNameFallback=true;
                 return SearchText.Contains(name,key);
             },isDeterministic:true);
+        }
         private readonly Dictionary<string,SqliteCommand> prepared=new Dictionary<string,SqliteCommand>();
         internal bool PendingLookups {get;private set;}
         // 仅供本机分段计时，按阶段打点，不记录文件名、路径和文件身份。
@@ -26,29 +48,32 @@ namespace SpaceManager
         private bool? hasAlias;
         internal bool HasAlias => hasAlias??=Long("SELECT 1 FROM pragma_table_info('entry') WHERE name='search_alias'")!=0;
         internal bool HasSearchIndex => HasAlias && Long("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='by_search_size' AND tbl_name='entry'")!=0;
-        internal IndexSql(string file,bool write,bool firstScan=false,bool searchMaintenance=false,bool searchReader=false)
+        internal IndexSql(string file,bool write,bool firstScan=false,bool existingOnly=false,bool searchReader=false)
         {
-            if(searchReader && (write || firstScan) || searchMaintenance && (!write || firstScan))throw new ArgumentException();
+            if(searchReader && (write || firstScan) || existingOnly && (!write || firstScan))throw new ArgumentException();
+            bool existed=Ntfs.CheckDatabasePath(file);
             Db=new SqliteConnection(new SqliteConnectionStringBuilder{
-                DataSource=file,Mode=searchMaintenance?SqliteOpenMode.ReadWrite:write?SqliteOpenMode.ReadWriteCreate:SqliteOpenMode.ReadOnly,
+                DataSource=file,Mode=!write?SqliteOpenMode.ReadOnly:
+                    existed || existingOnly?SqliteOpenMode.ReadWrite:SqliteOpenMode.ReadWriteCreate,
                 Pooling=false,DefaultTimeout=6
             }.ToString());
             try
             {
-                if(!Ntfs.SafeParents(file,out var why,false) ||
-                   (File.Exists(file) && (!Ntfs.SafeParents(file,out _) || Ntfs.Fact(file).Links!=1)))
-                    throw new IOException("索引位置无效或存在重定向。"+why);
                 Db.Open();
                 Exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=6000; PRAGMA cache_size=-32768; PRAGMA temp_store=FILE;");
                 if(write)
                 {
                     long version=Long("PRAGMA user_version");
                     if(version>1)throw new IOException("文件索引由更高版本创建，已保留原数据。");
-                    if(searchMaintenance)
+                    // 切换 WAL 会改写数据库文件头。先核对来源，旧版索引可以没有 search_alias。
+                    if(version<0 || version==0 && (existed || Long("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'")!=0) ||
+                        version==1 && !HasIndexSchema())
+                        throw new IOException("同名文件不是可用的空间索引，已停止写入。请在设置中重建。");
+                    if(existingOnly)
                     {
                         // 只打开现有库。所有结构和数据改动都由调用方在同一事务内提交。
                         if(version!=1 || !Info.CI.Equals(Text("PRAGMA journal_mode"),"wal"))
-                            throw new IOException("当前索引不支持就地加速，已保留原数据。");
+                            throw new IOException("当前索引不支持就地更新，已保留原数据。");
                         Exec("PRAGMA synchronous=FULL");
                         return;
                     }
@@ -72,6 +97,16 @@ namespace SpaceManager
             }
             catch {Db.Dispose();throw;}
         }
+        internal bool HasIndexSchema()=>Long(@"SELECT count(*) FROM sqlite_schema AS t
+ WHERE t.type='table' AND t.name IN ('scan','head','entry','dirty','decision','roll')
+ AND (SELECT group_concat(name,',' ORDER BY cid) FROM pragma_table_info(t.name) WHERE name<>'search_alias') =
+ CASE t.name
+ WHEN 'scan' THEN 'g,vol,root,full,checked,stamp,rev,doc'
+ WHEN 'head' THEN 'vol,g'
+ WHEN 'entry' THEN 'g,n,p,depth,name,k,folder,dir,bytes,logical,changed,links,flags,skip,marker,tag,bill'
+ WHEN 'dirty' THEN 'vol,path,seq'
+ WHEN 'decision' THEN 't,g,kind,owner,title,role,why,related,origin'
+ WHEN 'roll' THEN 'g,n,t,bytes,logical,files' END")==6;
         // 仅大索引的独立只读搜索连接使用。通过 SQLite 读取 WAL 和主文件，仍在同一事务内核对版本、总数与页面。
         private void TryReadMapping(string file)
         {
@@ -188,7 +223,28 @@ PRAGMA user_version=1;");
         internal void Begin()
         {
             if(tx!=null)throw new InvalidOperationException("重复的索引事务");
-            tx=Db.BeginTransaction();
+            if(!cancellation.CanBeCanceled){tx=Db.BeginTransaction();return;}
+
+            // sqlite3_interrupt 不能及时唤醒锁等待。先用零行写入取得写锁，只有取得后才执行本批工作。
+            // 直接检查原生返回码，避免驱动在内部一直重试到命令超时。未取得锁的事务整体丢弃。
+            var elapsed=System.Diagnostics.Stopwatch.StartNew();
+            CheckWrite(raw.sqlite3_busy_timeout(Db.Handle,40));
+            try
+            {
+                while(true)
+                {
+                    cancellation.ThrowIfCancellationRequested();
+                    var attempt=Db.BeginTransaction(deferred:true);
+                    try
+                    {
+                        int rc=raw.sqlite3_exec(Db.Handle,"DELETE FROM dirty WHERE 0");
+                        if(rc==raw.SQLITE_OK){tx=attempt;return;}
+                        if((rc&255)!=raw.SQLITE_BUSY || elapsed.ElapsedMilliseconds>=6000)CheckWrite(rc);
+                    }
+                    finally{if(tx==null)attempt.Dispose();}
+                }
+            }
+            finally{raw.sqlite3_busy_timeout(Db.Handle,6000);}
         }
         internal void Commit()
         {
@@ -209,6 +265,18 @@ PRAGMA user_version=1;");
         private readonly Store store;
         internal string FileName {get; private set;}
         private readonly object writer=new object();
+        // 允许扫描失败后在同一线程补记目录，但排队任务的取消不必等待前一个任务结束。
+        private readonly struct WriterLease : IDisposable
+        {
+            private readonly object gate;
+            internal WriterLease(object gate,CancellationToken token)
+            {
+                this.gate=gate;
+                if(!token.CanBeCanceled)Monitor.Enter(gate);
+                else while(!Monitor.TryEnter(gate,40))token.ThrowIfCancellationRequested();
+            }
+            public void Dispose()=>Monitor.Exit(gate);
+        }
         internal Action<string> Phase {get;set;}
         internal FileIndex(Store store)
         {
@@ -224,8 +292,7 @@ PRAGMA user_version=1;");
                 try
                 {
                     using var check=Read();
-                    if(check.Long("PRAGMA user_version")==1 && check.Text("PRAGMA quick_check")=="ok" &&
-                       check.Long("SELECT count(*) FROM sqlite_master WHERE name IN ('entry','roll','decision','head','scan')")==5)return false;
+                    if(check.Long("PRAGMA user_version")==1 && check.HasIndexSchema() && check.Text("PRAGMA quick_check")=="ok")return false;
                 }
                 catch(SqliteException ex) when(ex.SqliteErrorCode==11 || ex.SqliteErrorCode==26){}
                 // 不覆盖、删除或移动原文件。损坏时另建一个本程序使用的新索引。
@@ -241,13 +308,20 @@ PRAGMA user_version=1;");
         internal IndexSql ScanWriter(bool firstScan)=>new IndexSql(FileName,true,firstScan){Phase=Phase};
         internal bool Exists=>File.Exists(FileName);
         internal static long Head(IndexSql sql,string vol)=>sql.Long("SELECT g FROM head WHERE vol=$0",vol);
-        internal void MarkDirty(string vol,IEnumerable<string> paths,long seq)
+        internal void MarkDirty(string vol,IEnumerable<string> paths,long seq,CancellationToken token=default)=>
+            MarkDirty(new Dictionary<string,string[]>{{vol,paths.ToArray()}},seq,token);
+        internal void MarkDirty(Dictionary<string,string[]> pending,long seq,CancellationToken token=default)
         {
-            lock(writer)
+            using(new WriterLease(writer,token))
             {
-                using var db=Write();
+                token.ThrowIfCancellationRequested();
+                // 只保存待核对目录，不在退出时重建大型搜索索引。
+                using var db=Exists?new IndexSql(FileName,true,existingOnly:true):Write();
+                using var stop=db.CancelOn(token);
                 db.Begin();
-                foreach(var p in paths.Select(Ntfs.Normalize).Where(Ntfs.IsDrivePath).Distinct(Info.CI))db.Exec("INSERT OR REPLACE INTO dirty(vol,path,seq) VALUES($0,$1,$2)",vol,p,seq);
+                foreach(var pair in pending)
+                foreach(var p in pair.Value.Select(Ntfs.Normalize).Where(Ntfs.IsDrivePath).Distinct(Info.CI))
+                    db.Exec("INSERT OR REPLACE INTO dirty(vol,path,seq) VALUES($0,$1,$2)",pair.Key,p,seq);
                 db.Commit();
             }
         }
@@ -272,11 +346,15 @@ PRAGMA user_version=1;");
                         cancel.ThrowIfCancellationRequested();
                         var limit=sql.Long("SELECT max(n) FROM (SELECT n FROM "+t+" WHERE g=$0 AND n>$1 ORDER BY n LIMIT 12000)",g,step);
                         if(limit==0)break;
+                        sql.Begin();
                         sql.Exec("DELETE FROM "+t+" WHERE g=$0 AND n<=$1",g,limit);
+                        sql.Commit();
                         step=limit;
                     }
                 }
+                sql.Begin();
                 sql.Exec("DELETE FROM package_root WHERE g=$0;DELETE FROM decision WHERE g=$0;DELETE FROM scan WHERE g=$0;",g);
+                sql.Commit();
             }
         }
         internal static string[] Issues(IndexSql sql,long generation)

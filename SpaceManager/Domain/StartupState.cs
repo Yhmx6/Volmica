@@ -10,6 +10,7 @@ namespace SpaceManager
         internal readonly Snapshot Data;
         internal readonly PrivateSpace Privacy;
         internal readonly Dictionary<string,Preference> Preferences;
+        internal readonly bool UnresolvedJobs;
 
         internal StartupState(Store store,FileIndex index)
         {
@@ -17,6 +18,7 @@ namespace SpaceManager
             index.Restore(Data);
             Privacy=PrivateSpace.Read(store.Get(PrivateSpace.Setting),Data);
             Preferences=store.Preferences();
+            UnresolvedJobs=store.HasUnresolvedJobs();
         }
     }
 

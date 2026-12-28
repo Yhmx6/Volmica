@@ -64,7 +64,11 @@ namespace SpaceManager
             Link(general, "核对应用与游戏图标", () => _ = host.CheckArtwork(), hint: "查看原图、来源和缺失项。自动匹配只使用本机图标。");
             Link(general, "使用统计", () => host.RequestPage(PageId.Stats), "Windows",
                 "只读当前账户的使用历史。累计前台时间可能包含空闲。");
-            var excluded = host.Prefs.Values.Where(x => x.Excluded && !host.Privacy.Owner(x.Id)).ToList();
+            if(host.History.Paused)
+                Ui.Explanation(host.History.Issue+" 原始偏好已保留。请退出后保留完整数据副本。","Body","Ochre").Gap(10).AddTo(general);
+            else if(host.Db.HasDamagedPreferences)
+                Ui.Explanation("部分应用偏好无法核实。已保留原记录，暂停显示相关使用历史。请先备份本机数据，再核对上次完整副本。","Body","Ochre").Gap(10).AddTo(general);
+            var excluded = host.Prefs.Values.Where(x => x.Excluded && !host.Privacy.Owner(x.Id) && !host.Db.PreferenceDamaged(x.Id)).ToList();
             if (excluded.Count > 0)
             {
                 var hidden = Group("已排除的应用");

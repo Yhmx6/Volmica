@@ -440,6 +440,18 @@ namespace Volmica.Deployment
                 var before=Snapshot();var tx=Tx();
                 Check(tx.Run(source,false)==6 && tx.Result==Feedback.Version && before==Snapshot(),"借版本号绕过载荷检查");
             });
+            Case("D05 RC 2 同号非公开载荷不能升级或跨包卸载",()=>{
+                Fresh();
+                system.Values=Entries.Values(root,"1.3.0-rc.2");
+                var marker=At(Marker);
+                File.WriteAllText(marker,File.ReadAllText(marker).Replace("Version="+build.Version,"Version=1.3.0-rc.2"));
+                var before=Snapshot();
+                foreach(var input in new[]{source,null})
+                {
+                    var tx=Tx();
+                    Check(tx.Run(input,false)==6 && tx.Result==Feedback.Version && before==Snapshot(),"误认同号测试包");
+                }
+            });
             Case("D02 空间和目录预检给出明确原因",()=>{
                 Transaction.CheckSpace(1024,1024);
                 try{Transaction.CheckSpace(1023,1024);throw new Exception("空间不足未阻断");}

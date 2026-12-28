@@ -142,11 +142,20 @@ namespace SpaceManager
                 return due;
             }
         }
-        public void Dispose()
+        internal string[] StopAndCapture()
         {
-            lock(gate){disposed=true;pending.Clear();}
+            string[] paths;
+            lock(gate)
+            {
+                if(disposed)return Array.Empty<string>();
+                disposed=true;
+                paths=pending.Keys.ToArray();
+                pending.Clear();
+            }
             watcher?.Dispose();
+            return paths;
         }
+        public void Dispose()=>StopAndCapture();
     }
 
     // 仅尝试读取已有 NTFS 日志，不创建日志、不提权。版本、范围或权限不满足就返回 false。

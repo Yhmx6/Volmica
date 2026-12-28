@@ -2,6 +2,8 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
+using System.Diagnostics;
 using System.Collections.Generic;
 
 namespace SpaceManager.Tests
@@ -10,6 +12,71 @@ namespace SpaceManager.Tests
     {
         private static void ScanStageChecks()
         {
+            foreach(bool external in new[]{false,true})
+                Case("S07 • 取消等待"+(external?"旧代清理写锁":"同实例写入任务")+"后可继续更新",()=>
+                {
+                    string tree=Dir("writer-tree-"+external);
+                    using var db=new Store(Dir("writer-db-"+external));
+                    Blob(tree,"keep.txt");
+                    var disk=Ntfs.VolumeAt(tree);
+                    var index=new FileIndex(db);
+                    var prefs=db.Preferences();
+                    Snapshot Full(Snapshot s,CancellationToken token)=>index.Update(s,disk.Id,prefs,token,full:true,testRoot:tree);
+                    var one=Full(new Snapshot{Volumes={disk}},default);
+                    var two=Full(one,default);
+                    using var ready=new ManualResetEventSlim();
+                    using var release=new ManualResetEventSlim();
+                    using var entered=new ManualResetEventSlim();
+                    using var stop=new CancellationTokenSource();
+                    void Pause()
+                    {
+                        ready.Set();
+                        if(!release.Wait(5000))throw new TimeoutException("合成写入未释放");
+                    }
+                    var blocking=Task.Run(()=>
+                    {
+                        if(external)
+                        {
+                            using var writer=index.Write();
+                            writer.Begin();
+                            Pause();
+                            return two;
+                        }
+                        index.Phase=name=>{if(name=="prepared")Pause();};
+                        return index.Update(two,disk.Id,prefs,default,changed:new[]{tree},testRoot:tree);
+                    });
+                    Require(ready.Wait(5000));
+                    var waiting=Task.Run(()=>
+                    {
+                        entered.Set();
+                        try
+                        {
+                            if(external)Full(two,stop.Token);
+                            else index.AccelerateSearch(stop.Token);
+                            return false;
+                        }
+                        catch(OperationCanceledException)when(stop.IsCancellationRequested){return true;}
+                    });
+                    bool timely;
+                    try
+                    {
+                        Require(entered.Wait(2000));
+                        Thread.Sleep(100);
+                        Require(!waiting.IsCompleted);
+                        var sw=Stopwatch.StartNew();
+                        stop.Cancel();
+                        timely=waiting.Wait(500);
+                        Console.WriteLine($"WRITER external={external} timely={timely} waitMs={sw.Elapsed.TotalMilliseconds:F2}");
+                    }
+                    finally{release.Set();}
+                    var committed=blocking.GetAwaiter().GetResult();
+                    index.Phase=null;
+                    Require(waiting.GetAwaiter().GetResult() && timely,"取消需等无关的写锁释放");
+                    Eq(db.ReadSnapshot().Drive(disk.Id).Revision,committed.Drive(disk.Id).Revision);
+                    Eq(Full(committed,default).Drive(disk.Id).Files,1L);
+                    using var reader=index.Read();
+                    Eq(reader.Text("PRAGMA integrity_check"),"ok");
+                });
             Case("S07 • 核对期间显示旧结果，盘符替换不继承写入资格",()=>
             {
                 using var release=new ManualResetEventSlim();

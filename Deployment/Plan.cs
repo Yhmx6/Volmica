@@ -78,14 +78,20 @@ namespace Volmica.Deployment
             return Encoding.UTF8.GetBytes(string.Join("\r\n",lines)+"\r\n");
         }
 
-        // RC 1 的程序内版本为 1.3.0，桌面快捷方式修订也使用这套文件。
-        // 仅为本次 RC 2 明确认领已逐项核对过的 19 个原版载荷。版本号相同不足以证明来源。
-        private bool IsFirstCandidate(Dictionary<string,string> fields,string version,bool uninstall)
+        // RC 1 和桌面修订共用一份载荷。RC 2 另有同版本的试验构建，只认公开包的 19 项指纹。
+        private bool IsPublishedPredecessor(Dictionary<string,string> fields,string version,bool uninstall)
         {
-            if(uninstall || Version!="1.3.0-rc.2" || version!="1.3.0")return false;
+            if(uninstall || Version!="1.3.0-rc.3")return false;
+            string expected=version switch
+            {
+                "1.3.0"=>"B284031DDE28F1C1372D3AF08D078CF16DA32B75E10A6AA4C1324B35AED2F806",
+                "1.3.0-rc.2" when fields["Product"]==Product=>
+                    "2CEE16570EEF2DD0AA2E4E175884F2DD85DC5372D0023BEE0EFE820C0B3B11AE",
+                _=>null
+            };
+            if(expected==null)return false;
             var hashes=Payload.ToDictionary(name=>name,name=>fields["File."+name]);
-            return hashes.Values.All(LinkDigest) &&
-                Combined(hashes)=="B284031DDE28F1C1372D3AF08D078CF16DA32B75E10A6AA4C1324B35AED2F806";
+            return hashes.Values.All(LinkDigest) && Combined(hashes)==expected;
         }
         private static bool LinkDigest(string s)=>s.Length==64 && s.All(c=>c>='0' && c<='9' || c>='A' && c<='F');
 
@@ -127,12 +133,12 @@ namespace Volmica.Deployment
             }
             else
             {
-                bool firstCandidate=IsFirstCandidate(fields,version,uninstall);
-                Require((version==Version || firstCandidate) && fields["Version"]==version,Feedback.Version,"请使用原安装包，禁止跨版覆盖");
+                bool upgrade=IsPublishedPredecessor(fields,version,uninstall);
+                Require((version==Version || upgrade) && fields["Version"]==version,Feedback.Version,"请使用原安装包，禁止跨版覆盖");
                 foreach(var name in names.Concat(new[]{remove}))
                 {
                     string recorded=fields["File."+name];
-                    if(!firstCandidate && name!=remove)Require(recorded==Manifest[name],Feedback.Version,"同版本文件清单不匹配");
+                    if(!upgrade && name!=remove)Require(recorded==Manifest[name],Feedback.Version,"同版本文件清单不匹配");
                     string current=Hash(Path.Combine(root,name),true);
                     if(current==null)continue; // 已经不存在，无需删除；修复时补回。
                     Require(current==recorded,Feedback.Changed,"文件已被替换，未覆盖或删除");

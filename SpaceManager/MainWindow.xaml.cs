@@ -78,6 +78,7 @@ namespace SpaceManager
         private bool exiting;
         internal readonly WheelMotion Wheel;
         private StartupVolumes startupVolumes;
+        private readonly bool unresolvedAtStartup;
 
         internal MainWindow(Store db, bool testMode = false)
         {
@@ -114,6 +115,7 @@ namespace SpaceManager
             Data=initial.Data;
             Privacy=initial.Privacy;
             Prefs=initial.Preferences;
+            unresolvedAtStartup=initial.UnresolvedJobs;
             if(startupVolumes?.ApplyOrDefer(Data)==true)startupVolumes=null;
         }
         protected override void OnSourceInitialized(EventArgs e)
@@ -163,10 +165,13 @@ namespace SpaceManager
             PrepareFeedback();
             RestoreMapStyle();
             History = new HistoryBook(IsTest);
+            if(Db.HasUnknownPreferenceOwner)History.PauseForUnknownOwner();
             initialized = true;
             Adapt();
             Navigate(PageId.Home);
             if(Privacy.Damaged)Toast("隐私空间清单无法读取，隐藏可能未生效。原记录已保留。",true);
+            else if(History.Paused)Toast(History.Issue,true);
+            else if(Db.HasDamagedPreferences)Toast("部分应用偏好异常。已保留原记录并暂停显示相关使用历史，请在设置中查看。",true);
             if (!IsTest)
             {
                 if(startupVolumes!=null)
@@ -191,7 +196,7 @@ namespace SpaceManager
                 if(Db.UpgradeSource!="")Toast("升级前的主库已备份，可在设置查看位置。");
                 if (Data.Warnings.Any(w => w.Contains("已恢复上一份")))
                     Toast("已回退到上一次完整扫描，请查看报告并重扫。", true);
-                if (Db.HasUnresolvedJobs())
+                if (unresolvedAtStartup)
                     Toast("检测到待核对的操作。可在“操作记录”查看，不会自动处理源文件。", true);
                 if(!OfferWelcome())await ContinueStartup();
             }
@@ -877,7 +882,7 @@ namespace SpaceManager
             MonitorUpdated();
             Hide();
         }
-        private bool confirmingExit,closeQueued;
+        private bool confirmingExit,closeQueued,savingChanges;
         internal void ForceExit()
         {
             if(confirmingExit || closeAfter || shuttingDown)return;
@@ -905,8 +910,8 @@ namespace SpaceManager
         internal Func<bool> TestConfirmExit {get;set;}
         private void WindowClosing(object sender, CancelEventArgs e)
         {
+            if(confirmingExit || savingChanges){e.Cancel=true;return;}
             if(shuttingDown)return;
-            if(confirmingExit){e.Cancel=true;return;}
             if (!skipTray && !IsTest && !closeAfter && Db.Flag("historyTrayOnClose"))
             {
                 e.Cancel = true;
@@ -950,19 +955,11 @@ namespace SpaceManager
             delayedCheck.Stop();
             volumeTimer.Stop();
             changeTimer.Stop();
+            var pending=new Dictionary<string,string[]>(Info.CI);
             foreach(var feed in feeds.Values)
             {
-                var pending=feed.Capture();
-                if(pending.Count>0)
-                {
-                    try{Index.MarkDirty(feed.Volume,pending.Keys,DateTime.UtcNow.Ticks);}
-                    catch(Exception error) when(Discovery.Recoverable(error) || error is Microsoft.Data.Sqlite.SqliteException)
-                    {
-                        // 监听连续性不能延续到下次启动。即使本次磁盘不可写，恢复时仍须重新核对。
-                        feed.Lost();
-                    }
-                }
-                feed.Dispose();
+                var paths=feed.StopAndCapture();
+                if(paths.Length>0)pending[feed.Volume]=paths;
             }
             feeds.Clear();
             toastTimer.Stop();
@@ -978,6 +975,31 @@ namespace SpaceManager
             foreach (var view in views.Values.Distinct())
                 if (view is IDisposable d)
                     d.Dispose();
+            if(pending.Count>0)
+            {
+                e.Cancel=true;
+                savingChanges=true;
+                IsEnabled=false;
+                SaveChangesAndExit(pending);
+            }
+        }
+        // 关闭监听后只交出独立的路径数组。等待写锁时继续处理界面消息，完成后再释放数据库。
+        private async void SaveChangesAndExit(Dictionary<string,string[]> pending)
+        {
+            try
+            {
+                await Task.Run(()=>Index.MarkDirty(pending,DateTime.UtcNow.Ticks));
+            }
+            catch(Exception error) when(Discovery.Recoverable(error) || error is Microsoft.Data.Sqlite.SqliteException)
+            {
+                // 重开时不沿用本次监听的连续性。写入失败仍走启动补查。
+                SupportSummary.Record(error,LogArea.BackgroundIndex);
+            }
+            finally
+            {
+                // 即使保存同步完成，也必须先让当前 Closing 返回。第二次关闭不重复拆除视图。
+                _=Dispatcher.BeginInvoke(new Action(()=>{savingChanges=false;Close();}));
+            }
         }
         private void WindowClosed(object s, EventArgs e)
         {

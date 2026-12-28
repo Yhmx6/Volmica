@@ -81,7 +81,7 @@ namespace SpaceManager
         internal Snapshot Update(Snapshot source,string vol,Dictionary<string,Preference> prefs,CancellationToken token,
             IProgress<ProgressInfo> progress=null,bool full=false,IEnumerable<string> changed=null,string testRoot=null,bool metadataOnly=false, ChangeFeed feed=null, bool allowRebuild=true, PackageCatalog registered=null, ClassificationAreas areas=null, (long Id,long Next)? replayed=null)
         {
-            lock(writer)
+            using(new WriterLease(writer,token))
             {
                 if(feed!=null && !Info.CI.Equals(feed.Volume,vol))throw new IOException("监听磁盘与扫描目标不符。");
                 using var events=feed==null || metadataOnly?null:new ScanEvents(this,feed);
@@ -100,7 +100,7 @@ namespace SpaceManager
                     if(metadataOnly || !allowRebuild)throw new IOException("请先为本盘建立文件索引。");
                     full=true;
                 }
-                if(!full && (g!=target.Generation || sql.Long("SELECT rev FROM scan WHERE g=$0",g)!=target.Revision))
+                if(!full && (g!=target.Generation || ScanRevision(sql,target,g)!=target.Revision))
                     throw new IOException("当前快照与索引不同步，请重新核对本盘。");
                 var now=DateTime.UtcNow.Ticks;
                 string stamp=InputStamp(source,vol,prefs,store.RuleRevision(vol));
@@ -129,9 +129,15 @@ namespace SpaceManager
                     tree.BatchMetadata=testRoot==null && !tree.Sequential && !target.Removable && target.Supported && Ntfs.Same(tree.Root,target.Root);
                     target.ScanWorkers=tree.Parallelism;
                     DropOld(sql,vol,token);
+                    sql.Begin();
                     sql.PrepareSearchIndex();
-                    sql.Exec("INSERT INTO scan(vol,root,full) VALUES($0,$1,$2)",vol,root,now);
+                    // 另建索引后 AUTOINCREMENT 会从 1 重新开始。新代必须超过主库仍在使用的代，
+                    // 否则提交后主库写失败时，两份不同的快照可能拥有相同的代和修订。
+                    sql.Exec(@"INSERT INTO scan(g,vol,root,full) VALUES(
+                        CASE WHEN $3>coalesce((SELECT seq FROM sqlite_sequence WHERE name='scan'),0) THEN $3+1 END,
+                        $0,$1,$2)",vol,root,now,target.Generation);
                     g=sql.Long("SELECT last_insert_rowid()");
+                    sql.Commit();
                     tree.Populate(sql,g,progress);
                     if(sql.PendingLookups)
                     {
@@ -267,19 +273,38 @@ namespace SpaceManager
                 sql.Long("SELECT count(*) FROM entry INDEXED BY skipped WHERE g=$0 AND skip IS NOT NULL",g)==v.Skipped;
         }
         internal const string RecoveryWarning="索引已提交，主库快照未同步。已保留恢复副本，请检查可用空间后刷新。";
+        private static bool AheadOf(Volume current,long generation,long revision)=>
+            current.Generation>generation || current.Generation==generation && current.Revision>revision;
+
+        // 不同索引文件都可能从第 1 代开始。相同代还要核对本轮完整扫描的起始时间。
+        // 早期快照未保存这一字段时，仍按卷、代和修订核对。
+        private static long ScanRevision(IndexSql db,Volume disk,long generation)=>
+            db.Long(@"SELECT coalesce((SELECT rev FROM scan WHERE g=$0 AND vol=$1 AND ($2=0 OR full=$2)),-1)",
+                generation,disk.Id,generation==disk.Generation?disk.LastFull:0L);
+
         private static void RestorePublication(IndexSql db,Snapshot data)
         {
             if(db.Long("SELECT EXISTS(SELECT 1 FROM sqlite_master WHERE type='table' AND name='publication')")==0)return;
             // 只有主库落后且本条记录与现行代、修订同时一致，才能使用恢复副本。
-            db.Read(@"SELECT p.vol,p.g,p.rev FROM publication p JOIN head h ON p.vol=h.vol AND p.g=h.g
-                JOIN scan s ON s.g=p.g AND s.rev=p.rev WHERE p.singleton=1",row=>
+            db.Read(@"SELECT p.vol,p.g,p.rev,s.full FROM publication p JOIN head h ON p.vol=h.vol AND p.g=h.g
+                JOIN scan s ON s.g=p.g AND s.vol=p.vol AND s.rev=p.rev WHERE p.singleton=1",row=>
             {
                 string id=row.GetString(0);
                 long g=row.GetInt64(1),rev=row.GetInt64(2);
                 var current=data.Drive(id);
-                if(current!=null && current.Generation==g && current.Revision==rev)return;
+                if(current!=null && (AheadOf(current,g,rev) || current.Generation==g &&
+                    (current.Revision==rev || current.LastFull!=0 && current.LastFull!=row.GetInt64(3))))return;
                 var saved=Store.DecodeSnapshot(db.Text("SELECT doc FROM publication WHERE singleton=1"));
-                if(saved.Drive(id)?.Generation!=g || saved.Drive(id).Revision!=rev)throw new InvalidDataException();
+                var published=saved.Drive(id);
+                if(published?.Generation!=g || published.Revision!=rev || published.LastFull!=0 && published.LastFull!=row.GetInt64(3))
+                    throw new InvalidDataException();
+                foreach(var prior in data.Volumes.Where(v=>v.Generation>0))
+                {
+                    var next=saved.Drive(prior.Id);
+                    if(next==null || AheadOf(prior,next.Generation,next.Revision) ||
+                        next.Generation==prior.Generation && prior.LastFull!=0 && next.LastFull!=prior.LastFull)
+                        throw new InvalidDataException("恢复副本缺少主库已发布的结果。");
+                }
                 data.Volumes=saved.Volumes;data.Apps=saved.Apps;data.Saved=saved.Saved;
                 data.Warnings=saved.Warnings;data.Whole=saved.Whole;
                 data.DurationMs=saved.DurationMs;data.DiscoveryOnly=saved.DiscoveryOnly;
@@ -293,8 +318,10 @@ namespace SpaceManager
                 {
                     using var db=Read();
                     RestorePublication(db,data);
-                    foreach(var v in data.Volumes)
+                    Snapshot recovering=null;
+                    for(int i=0;i<data.Volumes.Count;i++)
                     {
+                        var v=(recovering??data).Volumes[i];
                         long g=Head(db,v.Id);
                         if(g==0)
                         {
@@ -306,11 +333,21 @@ namespace SpaceManager
                             }
                             continue;
                         }
-                        long rev=db.Long("SELECT rev FROM scan WHERE g=$0",g);
+                        long rev=ScanRevision(db,v,g);
+                        if(rev<0 || AheadOf(v,g,rev))
+                        {
+                            v.NeedsCheck=true;
+                            v.IndexError=rev<0?"扫描批次不符，请重新核对":"索引早于上次快照，请重新核对";
+                            continue;
+                        }
                         if(g!=v.Generation || rev!=v.Revision)
                         {
                             var saved=Info.Read<Volume>(db.Text("SELECT doc FROM scan WHERE g=$0",g));
-                            if(saved.Id!=v.Id || saved.Generation!=g || saved.Revision!=rev)throw new InvalidDataException();
+                            if(!Store.ValidVolume(saved) || saved.Id!=v.Id || saved.Generation!=g ||
+                                saved.Revision!=rev || ScanRevision(db,saved,g)!=rev)throw new InvalidDataException();
+                            // 单卷核算同时改动卷和应用目录。仅在确有版本差时创建副本，全部核算成功后再换入。
+                            recovering??=data.Copy();
+                            v=recovering.Volumes[i];
                             v.IndexError=null;v.Generation=g;v.Revision=rev;v.Whole=true;v.SweepTime=saved.SweepTime;
                             v.Journal=saved.Journal;v.Cursor=saved.Cursor;
                             v.Packages=saved.Packages?.Copy();v.Changes=saved.Changes?.Copy();v.Footprint=saved.Footprint?.Copy();v.LastMeasuredUsed=saved.LastMeasuredUsed;v.LastMeasuredReserve=saved.LastMeasuredReserve;
@@ -318,12 +355,17 @@ namespace SpaceManager
                             v.LastFull=saved.LastFull;v.IndexRoot=saved.IndexRoot;v.RulesVersion=saved.RulesVersion;
                             v.ScanWorkers=saved.ScanWorkers;
                             v.LastScopeCount=saved.LastScopeCount;v.LastIncremental=saved.LastIncremental;
-                            Account(db,g,data,v,false);
+                            Account(db,g,recovering,v,false);
                         }
                         v.NeedsCheck=true;
                         v.CheckNote="需要补充核对";
                         v.ChangeCount=(int)db.Long("SELECT count(*) FROM dirty WHERE vol=$0",v.Id);
                         if(!Ntfs.Same(Ntfs.Root(v.IndexRoot),v.Root) && v.Online)v.IndexError="盘符已变更，请重新核对";
+                    }
+                    if(recovering!=null)
+                    {
+                        data.Volumes=recovering.Volumes;
+                        data.Apps=recovering.Apps;
                     }
                 }
                 else foreach(var v in data.Volumes.Where(x=>x.Generation!=0))v.IndexError="缺少索引，需重新核对";

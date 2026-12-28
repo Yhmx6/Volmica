@@ -64,7 +64,7 @@ namespace SpaceManager
                 // 手工更改图标或主题后，列表顺序可能完全相同，仍要更新当前可见的图片。
                 RefreshImages(null);
             }
-            finally{if(current==generation){Refresh.IsEnabled=true;Leaders.IsEnabled=true;}}
+            finally{if(current==generation){Refresh.IsEnabled=!host.History.Paused;Leaders.IsEnabled=true;}}
         }
         private void RefreshClick(object sender,RoutedEventArgs e)=>RefreshSystem();
         private void SearchChanged(object sender, TextChangedEventArgs e)
@@ -138,7 +138,7 @@ namespace SpaceManager
             Empty.Text = items.Count == 0 ? book.EmptyMessage : "没有匹配的记录";
             Empty.Help(failed ? book.Issue : items.Count == 0 ? "在应用里刷新登记或在详情中关联主程序。" : "试试其他名称或筛选条件。");
             LeaderHeader.Visibility = SpanNote.Visibility = Ui.Show(hasResults);
-            Retry.Visibility = Ui.Show(failed);
+            Retry.Visibility = Ui.Show(failed && !book.Paused);
             Current.Visibility = Ui.Show(!failed);
             SpanNote.Text = visible.Length.ToString("N0", Info.Display) + " 项";
             SpanNote.Help("前台时间可能包含空闲。容量取在线磁盘已核实的合计。缺少记录不代表从未使用。");
@@ -288,6 +288,7 @@ namespace SpaceManager
             if(host.Privacy.Owner(id))return;
             var record=host.History.Find(id);
             if(record!=null)Details(record);
+            else if(host.History.Paused)host.Toast(host.History.Issue,true);
             else host.Toast(host.GetPref(id).Excluded?"此应用的记录已在本程序中隐藏。":"Windows 未提供可明确匹配的记录。");
         }
         private void Details(HistoryItem item)

@@ -51,11 +51,11 @@ namespace SpaceManager
             DirectoryPath = Path.GetFullPath(directory);
             Directory.CreateDirectory(DirectoryPath);
             var mainFile=Path.Combine(DirectoryPath,"space.db");
-            bool existed=File.Exists(mainFile);
+            bool existed=Ntfs.CheckDatabasePath(mainFile);
             var con = new SqliteConnectionStringBuilder
             {
                 DataSource = mainFile,
-                Mode = SqliteOpenMode.ReadWriteCreate,
+                Mode = existed ? SqliteOpenMode.ReadWrite : SqliteOpenMode.ReadWriteCreate,
                 Pooling = false,
                 DefaultTimeout = 5
             };
@@ -63,8 +63,6 @@ namespace SpaceManager
             try
             {
                 db.Open();
-                db.CreateFunction<string,string,bool>("job_contains",
-                    (text,term)=>text.IndexOf(term,StringComparison.OrdinalIgnoreCase)>=0,isDeterministic:true);
                 SQLiteVersion = (string)Scalar("SELECT sqlite_version()");
                 var version=Convert.ToInt64(Scalar("PRAGMA user_version"), System.Globalization.CultureInfo.InvariantCulture);
                 Execute("PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON;");
@@ -81,6 +79,7 @@ namespace SpaceManager
                     UpgradeSource=prior;
                 }
                 Execute("PRAGMA busy_timeout=5000; PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA secure_delete=ON;");
+                // 当前格式重开时只核对已有结构。缺表仍由同一事务补齐，不为相同版本重复写文件头。
                 Transaction(tx => Execute(@"
 CREATE TABLE IF NOT EXISTS meta (k TEXT NOT NULL PRIMARY KEY, v TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS preferences (app TEXT PRIMARY KEY, doc TEXT NOT NULL);
@@ -94,7 +93,7 @@ CREATE TABLE IF NOT EXISTS cover (day TEXT NOT NULL, zone TEXT NOT NULL, recorde
 CREATE TABLE IF NOT EXISTS gaps (stamp INTEGER PRIMARY KEY, untilUtc INTEGER NOT NULL, reason TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS review_log (seq INTEGER PRIMARY KEY AUTOINCREMENT,vol TEXT NOT NULL,entity TEXT NOT NULL,doc TEXT NOT NULL);
 CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
-PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
+"+CollectionsSchema+RelationSchema+(version==4?"":"PRAGMA user_version=4;"),tx),deferred:version==4);
             }
             catch { db.Dispose(); throw; }
         }
@@ -160,11 +159,11 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
                     read(rows);
             }
         }
-        private void Transaction(Action<SqliteTransaction> action)
+        private void Transaction(Action<SqliteTransaction> action,bool deferred=false)
         {
             lock (gate)
             {
-                using var tx = db.BeginTransaction();
+                using var tx = db.BeginTransaction(deferred);
                 action(tx);
                 tx.Commit();
             }
@@ -186,14 +185,29 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         public void Toggle(string key, bool value) => Set(key, value ? "1" : "0");
         public long Number(string key, long fallback = 0) => long.TryParse(Get(key), out var v) ? v : fallback;
 
+        // 主库、发布副本和单卷恢复记录都会进入相同的界面。所有会转换为日期的读数都要先核对。
+        internal static bool ValidVolume(Volume v)
+        {
+            long max=DateTime.MaxValue.Ticks;
+            return v!=null && !string.IsNullOrEmpty(v.Id) && Ntfs.IsDrivePath(v.Root) &&
+                v.SweepTime<=max && v.HistoricalStamp<=max && v.LastSeen<=max &&
+                v.LastFull<=max && v.LastIncremental<=max &&
+                (v.Footprint==null || v.Footprint.At<=max) && (v.Changes==null || v.Changes.ComparedAt<=max) &&
+                v.Breakdown!=null && !v.Breakdown.Any(part=>part==null);
+        }
         internal static Snapshot DecodeSnapshot(string doc)
         {
             var snap = SnapshotJson.Read(doc);
             if (snap == null || snap.Apps == null || snap.Volumes == null || snap.Warnings == null ||
-               snap.Apps.Any(a => a == null || string.IsNullOrEmpty(a.Id) || string.IsNullOrEmpty(a.Name) || a.Roots == null ||
-                  a.Roots.Any(r => r == null || !Ntfs.IsDrivePath(r.Path) || r.Bytes < 0)) ||
+               snap.Saved==0 && snap.Volumes.Count==0 && snap.Apps.Count==0 &&
+                   !Info.Read<Dictionary<string,object>>(doc).ContainsKey("Volumes") ||
+               snap.Saved<0 || snap.Saved>DateTime.MaxValue.Ticks || snap.Warnings.Any(w=>w==null) ||
+               snap.Apps.Any(a => a == null || string.IsNullOrEmpty(a.Id) || string.IsNullOrEmpty(a.Name) || a.Roots == null || a.Keys==null ||
+                  a.Discovered>DateTime.MaxValue.Ticks ||
+                  a.Roots.Any(r => r == null || !Ntfs.IsDrivePath(r.Path) || r.Bytes < 0 || r.Scanned>DateTime.MaxValue.Ticks)) ||
                snap.Apps.GroupBy(a => a.Id, Info.CI).Any(g => g.Count() > 1) ||
-               snap.Volumes.Any(v => v == null || string.IsNullOrEmpty(v.Id) || !Ntfs.IsDrivePath(v.Root)))
+               snap.Volumes.Any(v => !ValidVolume(v)) ||
+               snap.Volumes.GroupBy(v=>v.Id,Info.CI).Any(g=>g.Count()>1))
                 throw new InvalidDataException("扫描快照缺失必要信息。");
             return snap;
         }
@@ -201,11 +215,14 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
         {
             lock (gate)
             {
-                string doc = Get("snapshot");
-                if (doc.Length == 0)
-                    return new Snapshot();
+                // 只有两条记录都不存在才是初次启动。空值、缺行或非文本都不能挤掉可恢复的上一份。
+                object raw=Scalar("SELECT v FROM meta WHERE k='snapshot'");
                 try
                 {
+                    if(raw==null && Scalar("SELECT 1 FROM meta WHERE k='previousSnapshot'")==null)
+                        return new Snapshot();
+                    if(raw is not string doc || string.IsNullOrWhiteSpace(doc))
+                        throw new InvalidDataException("本机快照内容缺失。");
                     return DecodeSnapshot(doc);
                 }
                 catch (Exception error) when (Discovery.Recoverable(error) || error is InvalidCastException)
@@ -241,21 +258,77 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
                 fallbackSnapshot = false;
             }
         }
+        private HashSet<string> damagedPreferences;
+        private bool unknownPreferenceOwner;
+        internal bool HasUnknownPreferenceOwner
+        {
+            get{lock(gate)return unknownPreferenceOwner;}
+        }
+        private static bool ValidPreferenceId(string id)=>!string.IsNullOrWhiteSpace(id) && id.IndexOf('\0')<0;
+        internal bool PreferenceDamaged(string id)
+        {
+            lock(gate)
+            {
+                if(damagedPreferences==null)Preferences();
+                return damagedPreferences.Contains(id);
+            }
+        }
+        internal bool HasDamagedPreferences
+        {
+            get{lock(gate)return unknownPreferenceOwner || damagedPreferences?.Count>0;}
+        }
+        private static Preference ReadPreference(string id,string doc)
+        {
+            if(string.IsNullOrEmpty(doc))return null;
+            try
+            {
+                var p=Info.Read<Preference>(doc);
+                return p!=null && p.Id==id && p.Folders!=null && p.Folders.All(Ntfs.IsDrivePath) &&
+                    p.Anchors?.Any(a=>a==null)!=true ? p:null;
+            }
+            catch(Exception e)when(Discovery.Recoverable(e) || e is InvalidCastException){return null;}
+        }
         public Dictionary<string, Preference> Preferences()
         {
-            var values = new Dictionary<string, Preference>(Info.CI);
-            Query("SELECT app,doc FROM preferences", r => values[r.GetString(0)] = Info.Read<Preference>(r.GetString(1)));
-            return values;
+            lock(gate)
+            {
+                var values=new Dictionary<string,Preference>(Info.CI);
+                var damaged=new HashSet<string>(Info.CI);
+                bool unknown=false;
+                Query("SELECT app,doc FROM preferences", r =>
+                {
+                    // 旧表允许 NULL 和二进制主键。强转文本或借用正文编号都可能误认另一款应用。
+                    string id=r.GetValue(0) as string;
+                    if(!ValidPreferenceId(id)){unknown=true;return;}
+                    var p=values.ContainsKey(id)?null:ReadPreference(id,r.GetValue(1) as string);
+                    if(p==null)
+                    {
+                        // 身份或内容无法核实，不借用其他应用的目录，也不自动打开使用历史。
+                        damaged.Add(id);
+                        p=new Preference{Id=id,Excluded=true};
+                    }
+                    values[id]=p;
+                });
+                damagedPreferences=damaged;
+                unknownPreferenceOwner=unknown;
+                return values;
+            }
         }
         public void SavePreference(Preference p)
         {
-            if (string.IsNullOrWhiteSpace(p.Id))
+            if (!ValidPreferenceId(p.Id))
                 throw new ArgumentException("未识别应用");
+            if(PreferenceDamaged(p.Id))throw new InvalidDataException("这条应用偏好异常，已保留原记录。请先核对备份。");
             p.BindAdded();
             p.Tags = string.Join("，", p.TagList);
             Execute("INSERT OR REPLACE INTO preferences(app,doc) VALUES($0,$1)", null, p.Id, Info.Json(p));
         }
-        public void RemovePreference(string id) => Execute("DELETE FROM preferences WHERE app=$0", null, id);
+        public void RemovePreference(string id)
+        {
+            if(!ValidPreferenceId(id))throw new ArgumentException("未识别应用");
+            if(PreferenceDamaged(id))throw new InvalidDataException("这条应用偏好异常，已保留原记录。请先核对备份。");
+            Execute("DELETE FROM preferences WHERE app=$0",null,id);
+        }
         public void Tag(string entity, string path, string text)
         {
             if (string.IsNullOrEmpty(entity))
@@ -358,7 +431,8 @@ PRAGMA user_version=4;"+CollectionsSchema+RelationSchema, tx));
                     return;
                 try
                 {
-                    Execute("PRAGMA wal_checkpoint(TRUNCATE)");
+                    // 旧读快照可能仍在结束。只回写当前可安全合并的页，其余已提交内容保留在 WAL。
+                    Execute("PRAGMA wal_checkpoint(PASSIVE)");
                 }
                 catch (SqliteException) { }
                 disposed = true;

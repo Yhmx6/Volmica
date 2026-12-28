@@ -102,6 +102,18 @@ internal static partial class Screens
                 legacy.Exec("DROP INDEX by_search_size; ALTER TABLE entry DROP COLUMN search_alias");
             }
         }
+        if(mode is "preference" or "prefowner")
+        {
+            Assert(db.DirectoryPath==store && Ntfs.SafeParents(store,out _),"synthetic preferences");
+            db.SavePreference(new Preference{Id="fixture-1",Tags="保留"});
+            using var con=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
+                DataSource=Path.Combine(store,"space.db"),Pooling=false,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWrite}.ToString());
+            con.Open();
+            using var cmd=con.CreateCommand();
+            cmd.CommandText=mode=="preference"?"INSERT INTO preferences(app,doc) VALUES('fixture-0','{')":
+                "INSERT INTO preferences(app,doc) VALUES(NULL,json_object('Id','fixture-1','Tags','无效'))";
+            cmd.ExecuteNonQuery();
+        }
         win=new MainWindow(db,true){ShowActivated=false,ShowInTaskbar=false};
         Check();
         Console.WriteLine("Prepared synthetic sample. IsTest="+win.IsTest);
@@ -148,6 +160,14 @@ internal static partial class Screens
             switch(mode)
             {
                 case "startup":break;
+                case "applist":AppList();break;
+                case "burst":JobBurst();break;
+                case "preference":PreferenceRecovery();break;
+                case "prefowner":UnknownPreferenceOwner();break;
+                case "busyexit":case "busycancel":
+                    ContendedWriter(mode);
+                    if(mode=="busyexit")return;
+                    break;
                 case "diagnostics":Diagnostics();break;
                 case "rapid":Rapid();break;
                 case "accelerate":Acceleration();break;
@@ -166,6 +186,211 @@ internal static partial class Screens
             Guard.Verify();win.Close();Pump(55);
         }
         finally{Guard.Verify();app.Shutdown();}
+    }
+    static void UnknownPreferenceOwner()
+    {
+        Check();
+        Assert(win.Db.HasUnknownPreferenceOwner && win.History.Paused && win.GetPref("fixture-1").Tags=="保留" &&
+            View.Map.Tiles.Count>0,"unknown owner, valid map and preferences");
+        int reads=0;
+        win.History.SetReaderForTest(()=>{reads++;return Task.FromResult(new HistoryRead());});
+        win.Width=480;win.Height=520;
+        win.Navigate(PageId.Stats);
+        var stats=(StatsView)win.ContentArea.Content;
+        Until(()=>stats.Empty.IsVisible && stats.Empty.IsArrangeValid,"visible pause");
+        Assert(stats.Empty.Text.Contains("暂停") && stats.Total.Text=="—" && !stats.Export.IsEnabled &&
+            !stats.Refresh.IsEnabled && !stats.Retry.IsVisible,"unknown counts, no export or retry");
+        win.Navigate(PageId.Apps);
+        Until(()=>win.Home.Rows.IsVisible && win.Home.Rows.Items.Count==60,"healthy applications available");
+        Assert(!win.Home.ReadUsage.IsEnabled && win.Home.UsageStatus.Text.Contains("暂停"),"paused on applications");
+        var pref=win.GetPref("fixture-1");
+        pref.Tags="能编辑";
+        win.WritePref(pref);
+        win.LoadHistory(true).GetAwaiter().GetResult();
+        Assert(reads==0 && win.History.Items.Count==0 && win.Db.Preferences()["fixture-1"].Tags=="能编辑",
+            "history stays paused without blocking healthy tags");
+        Console.WriteLine("PREFOWNER usable map, 60 apps, tags editable, no history read or export");
+    }
+    static void PreferenceRecovery()
+    {
+        Check();
+        Assert(win.Db.HasDamagedPreferences && !win.History.Paused && win.GetPref("fixture-0").Excluded &&
+            win.GetPref("fixture-1").Tags=="保留" && View.Map.Tiles.Count>0,"isolated preference fallback");
+        win.Width=480;win.Height=520;
+        win.InspectApp(win.Data.Get("fixture-0"));
+        Until(()=>win.Shade.IsVisible && win.Drawer.IsArrangeValid,"details");
+        Pump(150);
+        var sheet=(StackPanel)win.PaneContent.Content;
+        Assert(sheet.Children.OfType<TextBlock>().Any(x=>x.Text.Contains("暂停") || x.Text.Contains("偏好无法核实")),"details warning");
+        IEnumerable<T> Descendants<T>(DependencyObject element)
+        {
+            if(element is T value)yield return value;
+            foreach(var child in LogicalTreeHelper.GetChildren(element).OfType<DependencyObject>())
+                foreach(var descendant in Descendants<T>(child))yield return descendant;
+        }
+        var toggle=Descendants<CheckBox>(sheet).Single(x=>(string)x.Content=="显示使用记录");
+        Assert(!toggle.IsEnabled && toggle.IsChecked==false,"usage hidden");
+        Assert(!Descendants<Button>(sheet).Single(x=>x.Content as string=="保存").IsEnabled,"no preference edit");
+        win.Dismiss.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Until(()=>!win.Shade.IsVisible,"dismiss details");
+        win.Navigate(PageId.Settings);Pump(180);
+        Assert(Descendants<TextBlock>(win.ContentArea.Content).Any(x=>x.Text.Contains("部分应用偏好无法核实")),"settings fallback message");
+        var pref=win.GetPref("fixture-1");
+        pref.Tags="另一项可编辑";
+        win.WritePref(pref);
+        Assert(win.Db.Preferences()["fixture-1"].Tags==pref.Tags && win.Db.PreferenceDamaged("fixture-0"),"healthy preference");
+        Console.WriteLine("PREFERENCE damaged row isolated, usage off, writes disabled, other app remains editable");
+    }
+    static void AppList()
+    {
+        Check();
+        var home=win.Home;
+        Assert(win.Current==PageId.Home && View.Map.Tiles.Count>0 && !home.Rows.IsVisible,"full overview");
+        home.ChooseCategory(Kind.Game);
+        Until(()=>win.Current==PageId.Apps && home.Rows.IsVisible && home.SortBox.Items.Count==5,"direct category");
+        Assert((string)home.FilterBox.SelectedItem==Kind.Display(Kind.Game) && home.Rows.Items.Count==0,"game filter");
+        home.ChooseCategory(Kind.App);
+        Until(()=>home.Rows.Items.Count==60,"all applications");
+        home.SortBox.SelectedIndex=2;
+        home.FindBox.Text="本地应用 17";
+        Until(()=>home.Rows.Items.Count==1,"text filter");
+        Assert(((AppRow)home.Rows.Items[0]).Name=="本地应用 17","correct application");
+        win.Navigate(PageId.Home);Pump(150);
+        Assert(View.Map.Tiles.Count>0 && !home.Rows.IsVisible && !home.DriveScroll.IsVisible,"overview restored");
+        win.Navigate(PageId.Apps);Pump(180);
+        Assert(home.SortBox.SelectedIndex==2 && home.Rows.Items.Count==1 && home.FindBox.Text=="本地应用 17","list state retained");
+        home.FindBox.Clear();
+        Until(()=>home.Rows.Items.Count==60,"reset filter");
+        Console.WriteLine("APPLIST direct game=0 app=60 filtered=1 sort retained reset=60");
+    }
+    static void JobBurst()
+    {
+        Check();
+        Assert(win.Db.DirectoryPath==store && Ntfs.SafeParents(store,out _),"isolated jobs");
+        long stamp=638000000000000000L;
+        using(var con=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
+            DataSource=Path.Combine(store,"space.db"),Pooling=false,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWrite}.ToString()))
+        {
+            con.Open();
+            using var cmd=con.CreateCommand();
+            cmd.CommandText=@"WITH RECURSIVE s(n) AS (VALUES(1) UNION ALL SELECT n+1 FROM s WHERE n<12000)
+INSERT INTO jobs(id,stamp,state,doc) SELECT printf('demo-%05d',n),$0+n,
+ json_object('Id',printf('demo-%05d',n),'Stamp',$0+n,'Label',printf('sample-%05d.bin',n),'Summary','本机合成清单','Action','复制','Note','完成','Status','已完成','Finished',json('true'),'HasStage',json('false')),
+ json_object('Id',printf('demo-%05d',n),'Started',$0+n,'Items',json('[]'),'Finished',json('true'),'State','已完成') FROM s";
+            cmd.Parameters.AddWithValue("$0",stamp);
+            Assert(cmd.ExecuteNonQuery()==12000,"seed jobs");
+        }
+        var time=Stopwatch.StartNew();
+        Assert(!win.Db.HasUnresolvedJobs(),"completed jobs");
+        Console.WriteLine($"HISTORY all=12000 startupCheck={time.Elapsed.TotalMilliseconds:F2}");
+        win.Navigate(PageId.Jobs);
+        var jobs=(JobsView)win.ContentArea.Content;
+        Until(()=>jobs.UpToDate && jobs.Rows.Items.Count>=500,"job list");
+        Pump(250);
+        for(int i=0;i<3;i++)
+        {
+            Check();
+            proc.Refresh();
+            var before=proc.TotalProcessorTime;
+            string term="sample-"+(12000-i).ToString("D5");
+            time.Restart();
+            for(int j=1;j<=term.Length;j++)jobs.Find.Text=term.Substring(0,j);
+            var input=time.Elapsed.TotalMilliseconds;
+            Pump(40);
+            var last=time.Elapsed.TotalMilliseconds;
+            Assert(win.Db.Get("activeVolume")==win.Data.Volumes[0].Id,"store responsive");
+            double gap=time.Elapsed.TotalMilliseconds-last;
+            Until(()=>jobs.UpToDate && jobs.Rows.Items.Count==1,"latest search",30000);
+            Assert(((JobsView.JobLine)jobs.Rows.Items[0]).Title==term+".bin","last query");
+            var ready=time.Elapsed.TotalMilliseconds;
+            Pump(300);
+            var cpu=(proc.TotalProcessorTime-before).TotalMilliseconds;
+            Console.WriteLine($"BURST i={i} input={input:F2} store={gap:F2} visible={ready:F2} cpu={cpu:F2} result=1");
+            jobs.Find.Clear();
+            Until(()=>jobs.UpToDate && jobs.Rows.Items.Count>=500,"reset query",30000);
+            Pump(250);
+        }
+        jobs.Find.Text="not-found";
+        jobs.Status.SelectedIndex=1;
+        win.Navigate(PageId.Home);
+        win.Db.SaveJob(new WorkPlan{Id="pending",Finished=false,Note="synthetic",Items={new PlanItem{Source=@"X:\pending"}}});
+        win.Navigate(PageId.Jobs);jobs.Find.Clear();
+        Until(()=>jobs.UpToDate && jobs.Rows.Items.Count==1,"latest state",30000);
+        Assert(((JobsView.JobLine)jobs.Rows.Items[0]).Id=="pending","pending preserved");
+        Check();
+        Assert(win.Db.DirectoryPath==store && Ntfs.SafeParents(store,out _),"isolated history");
+        using(var con=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
+            DataSource=Path.Combine(store,"space.db"),Pooling=false,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWrite}.ToString()))
+        {
+            con.Open();
+            using var cmd=con.CreateCommand();
+            cmd.CommandText="UPDATE jobs SET id=NULL,stamp='bad' WHERE id='demo-00001'";
+            Assert(cmd.ExecuteNonQuery()==1,"one synthetic row");
+        }
+        jobs.Reload();
+        Until(()=>jobs.UpToDate && jobs.Rows.Items.Count==2,"damaged row and healthy task",30000);
+        var damaged=jobs.Rows.Items.Cast<JobsView.JobLine>().Single(j=>j.Id==null);
+        Assert(damaged.Attention && damaged.Day=="日期未知" && damaged.Warning.Contains("编号异常") &&
+            damaged.Title=="任务摘要异常","preserve unknown identity");
+        Check();
+        Console.WriteLine("HISTORY damaged identity isolated, date unknown, pending task still available");
+        Console.WriteLine("JOBS active filter, suspend, resume and appended review verified");
+    }
+    static void ContendedWriter(string mode)
+    {
+        Check();
+        var disk=win.Data.Volumes.Single();
+        Assert(Ntfs.Same(disk.IndexRoot,tree) && tree.Length>3 && Ntfs.VolumeAt(tree).Id==disk.Id,"isolated tree");
+        win.IsolateIndex(new Dictionary<string,string>{{disk.Id,tree}});
+        var feed=win.TestFeed(disk.Id);
+        Assert(feed.Listening && Ntfs.Same(feed.Root,tree),"bounded watcher");
+        feed.Acknowledge(feed.Epoch);
+        bool exit=mode=="busyexit";
+        if(exit)feed.Queue(Path.Combine(big,"queued.txt"));
+        using var held=new ManualResetEventSlim();
+        var index=win.Index;
+        var blocker=Task.Run(()=>
+        {
+            using var writer=index.Write();
+            writer.Begin();
+            held.Set();
+            Thread.Sleep(1400);
+        });
+        Assert(held.Wait(5000),"synthetic writer");
+        if(exit)
+        {
+            int closed=0;
+            win.Closed+=(s,e)=>closed++;
+            var timer=Stopwatch.StartNew();
+            win.ForceExit();
+            double returned=timer.Elapsed.TotalMilliseconds;
+            if(closed==0)win.ForceExit();
+            Until(()=>closed!=0,"deferred close");
+            Guard.Verify();
+            blocker.GetAwaiter().GetResult();
+            using var reopened=new Store(store);
+            var pending=new FileIndex(reopened).Pending(disk.Id);
+            Console.WriteLine($"BUSYEXIT returned={returned:F2} total={timer.Elapsed.TotalMilliseconds:F2} closed={closed} pending={pending.Length}");
+            Assert(closed==1 && pending.Any(path=>Ntfs.Same(path,big)) && reopened.Integrity()=="ok","persist before close");
+            Assert(returned<250,"UI blocked on exit");
+            return;
+        }
+        var task=win.RefreshAll();
+        Until(()=>win.Busy && win.CancelWork.IsVisible && win.CancelWork.IsEnabled,"active foreground");
+        Pump(160);
+        Check();
+        Assert(!task.IsCompleted && !blocker.IsCompleted,"busy sample");
+        var stop=Stopwatch.StartNew();
+        win.CancelWork.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+        Until(()=>task.IsCompleted && !win.Busy,"cancel pending writer");
+        double stopped=stop.Elapsed.TotalMilliseconds;
+        task.GetAwaiter().GetResult();
+        blocker.GetAwaiter().GetResult();
+        using var db=index.Read();
+        Console.WriteLine($"BUSYCANCEL stopped={stopped:F2} revision={win.Data.Drive(disk.Id).Revision}");
+        Assert(FileIndex.Head(db,disk.Id)==disk.Generation && db.Long("SELECT count(*) FROM scan")==1 &&
+            win.Db.ReadSnapshot().Drive(disk.Id).Revision==disk.Revision,"cancel left a late scan");
+        Assert(stopped<500,"cancel waited for unrelated writer");
     }
     static void Diagnostics()
     {
@@ -404,6 +629,44 @@ internal static partial class Screens
         var field=typeof(Icons).GetField("icons",BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);
         var count=(int)field.GetType().GetProperty("Count").GetValue(field);
         Assert(count<=512,"symbol cache after drain "+count);
+        // 同一会话浏览大量没有可信图标的对象，不能永久保存每一次空查找。
+        int CountOf(Type type,string name)
+        {
+            var cache=type.GetField(name,BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);
+            return (int)cache.GetType().GetProperty("Count").GetValue(cache);
+        }
+        int before=CountOf(typeof(MapPaint),"cache");
+        var custom=new MapFinish{Mode="color"};
+        for(int n=1;n<=4096;n++)
+        {
+            custom.Color="#"+(n*47).ToString("X6");
+            var brush=(SolidColorBrush)custom.Paper();
+            Assert(brush.IsFrozen && brush.Color==Color.FromRgb((byte)(n*47>>16),(byte)(n*47>>8),(byte)(n*47)),"changed color");
+        }
+        int added=CountOf(typeof(MapPaint),"cache")-before;
+        string focus="cache-test-899";
+        var kept=Icons.Ticket(focus);
+        for(int n=0;n<8192;n++)
+        {
+            if(n%256==0)Assert(Icons.Ticket(focus)==kept && Icons.InfoFor(focus)?.Decoded==true,"active report evicted");
+            string id="empty-source-"+n;
+            var ticket=Icons.Ticket(id);
+            Assert(Icons.Resolve(id,null).GetAwaiter().GetResult()==null && Icons.InfoFor(id)!=null,"empty artwork");
+            if(n%8==0)
+            {
+                Icons.InvalidateOne(id,false);
+                Assert(Icons.Ticket(id)!=ticket && Icons.InfoFor(id)==null,"invalidated report");
+            }
+        }
+        int reports=CountOf(typeof(Icons),"reports"),versions=CountOf(typeof(Icons),"versions");
+        Memory("bounded",true);
+        Console.WriteLine($"BOUNDS addedColors={added} reports={reports} versions={versions}");
+        Assert(added==0 && reports<=2048 && versions<=2048,"unbounded lookup state");
+        Assert(Icons.InfoFor("empty-source-1")==null && Icons.InfoFor("empty-source-8191")!=null,"old report retained");
+        Assert(Icons.Ticket(focus)==kept && Icons.InfoFor(focus)?.Decoded==true,"lost active request");
+        Icons.InvalidateOne(focus,false);
+        Assert(Icons.Ticket(focus)!=kept && Icons.InfoFor(focus)==null,"old ticket survived retry");
+        Assert(Icons.Resolve(focus,new[]{pin}).GetAwaiter().GetResult()!=null && Icons.InfoFor(focus)?.Decoded==true,"retry");
         Icons.Invalidate();ContentPreview.Reset();Memory("cache-reset",true);
     }
     static void Paper()

@@ -217,7 +217,12 @@ namespace SpaceManager
             }
             long version=done.Updated;
             Prefs = Db.Preferences();
-            History.Bind(Data,Prefs);
+            if(Db.HasUnknownPreferenceOwner)
+            {
+                History.PauseForUnknownOwner();
+                PublishHistory();
+            }
+            else History.Bind(Data,Prefs);
             if (views.TryGetValue(PageId.Files, out var files))
                 ((FilesView)files).Reload();
             if (Current is PageId.Jobs or PageId.Collections)

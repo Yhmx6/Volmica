@@ -11,8 +11,8 @@
     <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
     <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <Version>1.3.0-rc.2</Version>
-    <FileVersion>1.3.0.2</FileVersion>
+    <Version>1.3.0-rc.3</Version>
+    <FileVersion>1.3.0.3</FileVersion>
     <AssemblyVersion>1.3.0.0</AssemblyVersion>
     <Company>YHMX</Company>
     <Product>Volmica</Product>

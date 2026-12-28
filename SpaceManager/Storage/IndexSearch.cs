@@ -13,7 +13,8 @@ namespace SpaceManager
         // 不用精确匹配或前缀结果冒充全部子串结果。旧记录逐项核对。
         internal static string NameMatch(IndexSql db,string pattern,bool escape=true)
         {
-            if(pattern==null || !db.HasAlias)return "name_contains(e.name,$0)";
+            if(!db.HasAlias)return "legacy_contains(e.name)";
+            if(pattern==null)return "name_contains(e.name,$0)";
             string like=" LIKE "+pattern+(escape?@" ESCAPE '\'":"");
             return "CASE WHEN e.search_alias='' THEN e.name"+like+
                    " WHEN e.search_alias IS NULL THEN name_contains(e.name,$0) ELSE e.search_alias"+like+" END";
@@ -21,12 +22,20 @@ namespace SpaceManager
 
         internal AnalysisPage Search(NavFrame f,Snapshot snapshot,Dictionary<string,Preference> prefs,CancellationToken token,PrivateSpace privacy=null)
         {
+            token.ThrowIfCancellationRequested();
             var output=new AnalysisPage {Note="查找应用、游戏、项目、文件夹及文件。每项标注所在磁盘。"};
             string query=SearchText.Key(f.Query.Trim());
             if(query.Length==0)return output;
             if(f.Size<1 || f.Page<0)throw new ArgumentOutOfRangeException();
             searches.Wait(token);
-            try
+            try{ReadPage();}
+            finally{searches.Release();}
+            // 读事务和连接释放也可能耗时。全部收尾后再决定是否把这一页交给调用方。
+            Phase?.Invoke("search-closed");
+            token.ThrowIfCancellationRequested();
+            return output;
+
+            void ReadPage()
             {
                 var hits=SearchOrder.Objects(f,snapshot,prefs,privacy,query,token);
                 long offset=(long)f.Page*f.Size;
@@ -35,10 +44,11 @@ namespace SpaceManager
                 var disks=snapshot.Volumes.Where(v=>v.Generation>0 && v.IndexError==null)
                     .GroupBy(v=>v.Id,Info.CI).Select(group=>group.First()).ToArray();
                 token.ThrowIfCancellationRequested();
-                if(disks.Length==0)return output;
+                // 文件名不可能包含 NUL，不能让 SQLite 把查询截成前缀。
+                if(disks.Length==0 || query.IndexOf('\0')>=0)return;
                 using var db=new IndexSql(FileName,false,searchReader:true);
                 using var cancel=db.CancelOn(token);
-                db.EnableNameSearch();
+                db.EnableNameSearch(query);
                 var args=new List<object>{query,0,0};
                 string pattern=null;
                 if(db.HasAlias && query.Length<=4096)
@@ -112,9 +122,7 @@ SELECT h.vol,e.name,e.k,e.folder,ifnull(e.dir,p.dir),hit.amount,
                 output.Note="跨盘搜索 · "+hits.Count+" 个应用或分类对象，"+rows.ToString("N0")+" 个文件或目录。搜索结果按路径展示，不参与容量合计。";
                 output.CanAccelerate=!indexed || pattern!=null && db.UsedNameFallback;
                 if(output.CanAccelerate)output.Note+="可用“加速搜索”更新旧索引，无需重新扫描磁盘。";
-                return output;
             }
-            finally{searches.Release();}
         }
 
     }
