@@ -30,7 +30,53 @@ namespace SpaceManager
         private readonly Dictionary<PageId,WeakReference<FrameworkElement>> lastFocus=new Dictionary<PageId,WeakReference<FrameworkElement>>();
         private int visit;
 
-        private void InvalidatePages()=>fresh.Clear();
+        private void InvalidatePages()
+        {
+            fresh.Clear();
+            if(views.TryGetValue(PageId.Home,out var x))
+            {
+                var home=(HomeView)x;
+                home.Surface?.DropDriveCache();
+                home.DiscardWarmRows();
+                QueuePreparation();
+            }
+        }
+
+        // 只预建没有标题栏、没有后台任务的外壳。挂载、读数据和恢复焦点仍在真正导航时发生。
+        private readonly Dictionary<PageId,ISpaceView> warmViews=new Dictionary<PageId,ISpaceView>();
+        private static readonly PageId[] warmOrder={PageId.Files,PageId.Settings,PageId.Personalization,PageId.Collections};
+        private int warmStep,previewStep;
+        private ISpaceView TakeWarmView(PageId id)
+        {
+            if(!warmViews.TryGetValue(id,out var page))return null;
+            warmViews.Remove(id);
+            if(page is FilesView files)files.AttachCommands();
+            return page;
+        }
+        internal bool WarmNextPage()
+        {
+            if(shuttingDown || !initialized || !views.ContainsKey(PageId.Home))return false;
+            if(pendingPage!=null || pageArrival.Playing)return true;
+            if(warmStep<warmOrder.Length)
+            {
+                var id=warmOrder[warmStep++];
+                if(!views.ContainsKey(id))
+                {
+                    var view=warmViews[id]=id==PageId.Files?new FilesView(this,prepareOnly:true):BuildView(id);
+                    if(view is CollectionsView library)library.PrepareList();
+                }
+                return true;
+            }
+            if(previewStep<3 && warmViews.ContainsKey(PageId.Personalization) && MapStyle.Mode=="default")
+            {
+                var skin=(SkinKind)previewStep++;
+                bool dark=Appearance.Skin==skin?Desk.Dark:Appearance.PreferredDark(Db,skin);
+                SkinPreview.Draw(skin,dark,MapStyle);
+                return true;
+            }
+            if(warmViews.TryGetValue(PageId.Settings,out var settings) && ((SettingsView)settings).WarmGroup())return true;
+            return !views.ContainsKey(PageId.Apps) && Home.WarmRows();
+        }
         private void CheckPage(PageId id)
         {
             if(nav[(int)id].IsChecked==true)return;
@@ -127,7 +173,9 @@ namespace SpaceManager
                 case StatsView stats when reuse && History.Loaded && !History.Loading && stats.Refresh.IsEnabled:break;
                 case SettingsView _ when reuse:break;
                 case JobsView jobs when reuse && jobs.UpToDate:break;
-                case CollectionsView library when reuse && library.CanResume():break;
+                case CollectionsView library:
+                    if(!reuse || !library.CanResume())library.OpenPage();
+                    break;
                 default:view.Reload();break;
             }
             fresh.Add(id);

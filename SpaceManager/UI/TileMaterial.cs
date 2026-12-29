@@ -180,7 +180,7 @@ namespace SpaceManager
             if (Desk.Dark) return id%5==0?3:2;
             return (id%5) switch {0=>1,1 or 2=>2,_=>3};
         }
-        private void Material(DrawingContext dc,Rect r,double radius,double ppd,bool plain,
+        private void Material(DrawingContext dc,Rect r,double radius,double ppd,bool plain,bool floating,
             out SolidColorBrush primary,out SolidColorBrush secondary,out SolidColorBrush icon)
         {
             iconPlate=0;
@@ -250,11 +250,11 @@ namespace SpaceManager
             lens ??= new GlassLens();
             var colorLayer=GlassArt.Active && finish?.Opaque!=true && !Overview && !plain ? frost?.Pigment(Desk.Dark) : null;
             // 滚动分带已经在视口层折射底图，静态面板使用自己的坐标。密集总览共享不带采样缓存的矢量边缘。
-            var lightField=compact || CanvasOwner?.Expanded!=null?null:CanvasOwner?.Field;
+            var lightField=floating || compact || CanvasOwner?.Expanded!=null?null:CanvasOwner?.Field;
             var sample=Spot.Square;
             if(CanvasOwner!=null)sample.Offset(CanvasOwner.Region.Left,CanvasOwner.Region.Top);
             lens.Draw(dc,r,radius,ppd,pigment,sample,lightField,Overview,IsPressed,colorLayer,crystal,finish,compact,
-                CanvasOwner?.Resizing==true,CanvasOwner?.Expanded?.Projected==true);
+                CanvasOwner?.Resizing==true,floating || CanvasOwner?.Expanded?.Projected==true);
             if (colorLayer != null && frost.Ray(Desk.Dark) is Brush ray)
             {
                 dc.PushOpacity(strength*(finish?.Shine??100)*.01);

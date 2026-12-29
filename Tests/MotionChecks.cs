@@ -396,6 +396,22 @@ namespace SpaceManager.Tests
                     Clean();
                     win.SetSkin(SkinKind.Glass);
                     Pump(110);
+                    Require(board.Tiles.Any(view.CanHold), "玻璃主题的应用应能局部拿起");
+                    var lifted = FirstTile();
+                    var center = lifted.TranslatePoint(new Point(lifted.ActualWidth/2, lifted.ActualHeight/2), view);
+                    view.StartHold(lifted, center);
+                    var glass = view.Carry;
+                    Require(glass.Local && glass.Source==lifted && glass.Width==lifted.ActualWidth);
+                    glass.Move(center + new Vector(32, 0), 25);
+                    Require(glass.Return(25));
+                    var controller = glass.ReturnClock.Controller;
+                    controller.Pause();
+                    controller.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(16), TimeSeekOrigin.BeginTime);
+                    Require(glass.Center.X > center.X + 32, "快速松开未保留向右惯性");
+                    view.EndCarry(glass);
+                    Clean();
+                    win.SetSkin(SkinKind.Gilt);
+                    Pump(120);
                     Require(!board.Tiles.Any(view.CanHold));
                 });
             }

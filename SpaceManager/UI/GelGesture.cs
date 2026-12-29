@@ -9,15 +9,15 @@ namespace SpaceManager
         private bool LocalHold => Carry is { Local: true, Returning: false };
         private bool capturedHere;
 
-        // 汇总页的应用没有可投放的卷。这里只接收指针和释放，不构造拖放包。
+        // 汇总页没有可投放的卷。分类和应用只接收指针，不构造拖放包。
         private void ConnectLocalHold(SpaceTile tile)
         {
-            if (tile.Node.Leaf?.Category is not (Kind.App or Kind.Game)) return;
+            if (!tile.Overview && !Kind.Personal(tile.Node.Category)) return;
             tile.PreviewMouseLeftButtonDown += (s, e) =>
             {
                 if (e.ClickCount != 1 || !CanHold(tile)) return;
                 armed = tile;
-                down = e.GetPosition(this);
+                RecordPress(e.GetPosition(this));
             };
             tile.LostMouseCapture += (s, e) => { if (armed == tile) armed = null; };
             tile.PreviewMouseLeftButtonUp += (s, e) => { if (armed == tile) armed = null; };
@@ -32,28 +32,28 @@ namespace SpaceManager
                 if (!CanHold(tile) || !CaptureMouse()) return;
                 capturedHere = true;
                 e.Handled = true;
-                try { StartHold(tile, point); }
+                try { StartHold(tile, point, down); }
                 finally { if (!LocalHold) ReleaseHoldCapture(); }
             };
         }
 
         internal bool CanHold(SpaceTile tile) =>
-            GelPane.Active && IsCombined && !Searching && !Comparing && Analysis == null &&
-            !Map.Overview && !Host.Busy && !HasDrag && !Host.Shade.IsVisible && IsVisible &&
+            (GlassArt.Active || GelPane.Active) && IsCombined && !Searching && !Comparing && Analysis == null &&
+            !Host.Busy && !HasDrag && !Host.Shade.IsVisible && IsVisible &&
             tile is { IsVisible: true, Line: false } && !tile.Lifted && Map.IsAncestorOf(tile) &&
             tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21 &&
-            tile.Node.Leaf?.Category is Kind.App or Kind.Game;
+            (Map.Overview && tile.Overview || Kind.Personal(tile.Node.Category) && !tile.Node.IsGroup);
 
-        internal void StartHold(SpaceTile tile, Point pointer)
+        internal void StartHold(SpaceTile tile, Point pointer, Point? press = null)
         {
             if (!CanHold(tile)) return;
-            BeginCarry(tile, pointer, true);
+            BeginCarry(tile, pointer, true, press);
         }
 
-        private void BeginCarry(SpaceTile tile, Point p, bool local)
+        private void BeginCarry(SpaceTile tile, Point p, bool local, Point? press)
         {
             EndCarry(Carry);
-            Carry = new GelCarry(this, tile, local);
+            Carry = new GelCarry(this, tile, local, press);
             DragLayer.Children.Add(Carry);
             Carry.Move(p);
         }
@@ -102,6 +102,7 @@ namespace SpaceManager
             {
                 if (!LocalHold) return;
                 e.Handled = true;
+                Carry.Move(e.GetPosition(this));
                 ReturnCarry();
             };
             LostMouseCapture += (s, e) =>

@@ -55,6 +55,10 @@ CREATE INDEX IF NOT EXISTS by_member ON members(vol,entity);
             if(text.Length>80 || Info.Clean(text,80)!=text)throw new ArgumentException("请使用 1 至 80 个可显示的字符。");
             return text;
         }
+        private int collectionVersion;
+        internal int CollectionVersion=>Volatile.Read(ref collectionVersion);
+        private void CollectionsChanged()=>Interlocked.Increment(ref collectionVersion);
+
         internal List<CollectionInfo> Collections()
         {
             var result=new List<CollectionInfo>();
@@ -78,9 +82,13 @@ FROM collections c LEFT JOIN members m ON c.id=m.shelf GROUP BY c.id ORDER BY c.
                 else if(Execute("UPDATE collections SET name=$1,folded=$2,modified=$3 WHERE id=$0",null,id,name,folded,now)!=1)
                     throw new IOException("找不到这个合集，请刷新。");
             }
+            CollectionsChanged();
             return target;
         }
-        internal void Dissolve(string id)=>Execute("DELETE FROM collections WHERE id=$0",null,id);
+        internal void Dissolve(string id)
+        {
+            if(Execute("DELETE FROM collections WHERE id=$0",null,id)>0)CollectionsChanged();
+        }
 
         internal int AddMembers(string id,IEnumerable<CatalogEntry> input)
         {
@@ -99,6 +107,7 @@ VALUES($0,$1,$2,$3,$4,$5,$6) ON CONFLICT(shelf,vol,entity) DO NOTHING",tx,id,x.V
                 }
                 if(written>0)Execute("UPDATE collections SET modified=$0 WHERE id=$1",tx,at,id);
             });
+            if(written>0)CollectionsChanged();
             return written;
         }
         internal List<CollectionMember> Members(string id)
@@ -117,6 +126,7 @@ VALUES($0,$1,$2,$3,$4,$5,$6) ON CONFLICT(shelf,vol,entity) DO NOTHING",tx,id,x.V
                     count+=Execute("DELETE FROM members WHERE shelf=$0 AND vol=$1 AND entity=$2 AND added=$3",tx,id,m.Volume,m.Key,m.Added);
                 if(count>0)Execute("UPDATE collections SET modified=$0 WHERE id=$1",tx,DateTime.UtcNow.Ticks,id);
             });
+            if(count>0)CollectionsChanged();
             return count;
         }
         internal void RememberLocations(IEnumerable<CollectionMember> input)

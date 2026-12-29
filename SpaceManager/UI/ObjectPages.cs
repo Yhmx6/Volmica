@@ -11,6 +11,7 @@ namespace SpaceManager
     {
         private CancellationTokenSource objectRead;
         private string objectScope="";
+        private PrivateSpace objectPrivacy;
         private bool byLocation,waitingForPage;
         private long objectCount;
         internal bool LoadingObjects=>objectRead!=null;
@@ -25,7 +26,7 @@ namespace SpaceManager
         {
             waitingForPage=false;
             if(objectRead!=null){objectRead.Cancel();objectRead=null;}
-            if(Level==""){fitAll=false;objectScope="";scrollAnchor=0;objectCount=0;}
+            if(Level==""){fitAll=false;objectScope="";objectPrivacy=null;scrollAnchor=0;objectCount=0;}
         }
         private async void ShowObjects(DriveData data,bool motion)
         {
@@ -34,8 +35,10 @@ namespace SpaceManager
             var snapshot=Host.Data;
             var privacy=Host.Privacy;
             string scope=Selected,category=Level;
-            var disks=IsCombined?DriveData.Online(snapshot):new[]{Drive};
-            bool indexed=Host.Index.Exists && disks.All(v=>v!=null && v.IndexError==null && (v.Generation>0 ||
+            // 应用和游戏页完整来自内存。仅文件查询和项目封面需要探测磁盘上的索引。
+            bool needsIndex=Kind.ByFile(category) || category==Kind.Project;
+            var disks=needsIndex?(IsCombined?DriveData.Online(snapshot):new[]{Drive}):Array.Empty<Volume>();
+            bool indexed=needsIndex && Host.Index.Exists && disks.All(v=>v!=null && v.IndexError==null && (v.Generation>0 ||
                 !v.Breakdown.Any(b=>b.Kind==category && b.Bytes>0)));
             bool files=indexed && Kind.ByFile(category);
             if(Map.Group?.Name!=category || Map.Data?.Disk.Id!=scope)
@@ -45,7 +48,8 @@ namespace SpaceManager
             }
             bool direct=files && !byLocation;
             string frame=scope+"|"+category+"|"+direct;
-            bool same=frame==objectScope && Map.Group?.Name==category && Map.Data?.Disk.Id==scope;
+            // 只有隐私视图也相同时才允许保留上次的可操作内容等待查询。切换后先同步撤下旧方块。
+            bool same=privacy==objectPrivacy && frame==objectScope && Map.Group?.Name==category && Map.Data?.Disk.Id==scope;
             if(!same)scrollAnchor=0;
             else if(Map.Expanded!=null)
             {
@@ -54,15 +58,18 @@ namespace SpaceManager
                 rowFraction=Map.Expanded.TopFraction;
             }
             objectScope=frame;
+            objectPrivacy=privacy;
             bool hadFocus=Map.IsKeyboardFocusWithin;
             var group=data.Group(category);
             if(group==null)
             {
+                // 空分类只属于本次导航，不能污染下次概览。
+                data.Reusable=false;
                 group=SpaceNode.Group("section:"+category,category,Array.Empty<SpaceLeaf>());
                 data.Groups.Add(group);
             }
             var viewport=FirstViewport();
-            int readable=ReadableLimit(group,viewport);
+            int readable=fitAll?0:ReadableLimit(group,viewport);
             Map.Automatic=true;
             Map.ExpandedLayout=fitAll;
             Map.FitAll=fitAll;
@@ -83,7 +90,7 @@ namespace SpaceManager
                 if(!ready || rows.Length==0 || !hadFocus || patch || Host.Shade.IsVisible)return;
                 var next=Map.Tiles[Math.Min(rows.Length-1,scrollAnchor)];
                 Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>{
-                    if(next.IsLoaded && !Host.Shade.IsVisible && !Searching &&
+                    if(privacy==objectPrivacy && next.IsLoaded && Map.Tiles.Contains(next) && !Host.Shade.IsVisible && !Searching &&
                         (System.Windows.Input.Keyboard.FocusedElement==null || Map.IsKeyboardFocusWithin))next.Focus();
                 }));
             }

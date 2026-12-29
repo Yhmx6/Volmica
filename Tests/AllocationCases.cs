@@ -21,9 +21,9 @@ namespace SpaceManager.Tests
                 Eq(split.Personal,10600L);Eq(split.Visible,13000L);Eq(split.SystemFiles,2400L);Eq(split.OutsideFiles,1800L);Eq(split.Gap,3200L);
                 Eq(split.Visible+split.OutsideFiles+split.Gap,split.Used);Eq(split.Other,5000L);
                 Require(split.Complete && !split.Inconsistent);
-                Eq(UsageSplit.Comparable(1536L<<30,2048L<<30),"1536 GiB");
-                Eq(UsageSplit.Comparable(1L,2048L<<30),"<0.01 GiB");
-                Eq(UsageSplit.Comparable(0,2048L<<30),"0 GiB");
+                Eq(UsageSplit.Comparable(1536L<<30,2048L<<30),"1536 G");
+                Eq(UsageSplit.Comparable(1L,2048L<<30),"<0.01 G");
+                Eq(UsageSplit.Comparable(0,2048L<<30),"0 G");
                 b.Free=2700;var negative=new UsageSplit(new[]{b});
                 Require(negative.Inconsistent);Eq(negative.Gap,-100L);
                 Require(new UsageSplit(new[]{a,b}).Inconsistent,"不让其他卷的正差额掩盖矛盾");

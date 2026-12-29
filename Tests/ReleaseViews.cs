@@ -143,7 +143,7 @@ namespace SpaceManager.Tests
                     var before=selected.Free;
                     selected.Available=selected.Free=example.Free;ui.Reload();Pump(200);
                     win.ShowBalance(selected);Pump(160);
-                    Require(Descendants<TextBlock>(win.PaneContent).Any(t=>t.Text=="46.99 GiB"));
+                    Require(Descendants<TextBlock>(win.PaneContent).Any(t=>t.Text=="46.99 G"));
                     Shot(win.Frame,"gap-example");win.HideDrawer();
                     selected.Free=selected.Available=before;ui.Reload();Pump(100);
                     var negative=selected.Copy();negative.Measured=negative.Used+4096;
@@ -158,7 +158,7 @@ namespace SpaceManager.Tests
                     win.Width=1360;win.Height=720;ui.Level=Kind.Project;ui.Render(false);Pump(190);
                     var frame=new NavFrame{Volume=selected.Id,Generation=1,Category=Kind.Project,Owner="demo-海边的一天",Key="example",Label="海边的一天",
                         Path=@"E:\工作室\海边的一天",Bytes=Size(72.5),Size=11};
-                    var page=new AnalysisPage{Note=@"仅本分类计入 72.5 GiB  ·  E:\工作室\海边的一天"};
+                    var page=new AnalysisPage{Note=@"仅本分类计入 72.5 G  ·  E:\工作室\海边的一天"};
                     foreach(var (name,role,amount) in new[]{("原始素材","原始素材",41.2),("ProxyMedia","代理媒体",13.4),("CacheClip","渲染缓存",8.7),
                         ("成片","导出成品",5.4),("工程备份","工程备份",2.3),("音乐与音效","原始素材",1.36),("海边的一天.drp","工程文件",.14)})
                         page.Items.Add(new AnalysisRow{Volume=selected.Id,Name=name,Directory=!name.EndsWith(".drp"),Category=Kind.Project,Role=role,Bytes=Size(amount)});

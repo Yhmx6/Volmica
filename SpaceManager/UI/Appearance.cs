@@ -201,7 +201,9 @@ namespace SpaceManager
                 GlassArt.Apply(resources, dark);
                 resources["BoardPattern"] = BoardPattern(Brushes.Transparent,(Brush)resources["Hairline"]);
             }
-            resources["SegmentSurface"]=resources[GlassArt.Active?"ControlSurface":"Paper"];
+            resources["QuietInk"]=resources[GlassArt.Active?"Ink":"Sub"];
+            resources["SegmentSurface"]=GlassArt.Active?Brushes.Transparent:resources["Paper"];
+            resources["SegmentEdge"]=GlassArt.Active?Brushes.Transparent:resources["Edge"];
             resources["FileFace"]=resources[GlassArt.Active?"PanelSurface":"Paper"];
             resources["FileEdge"]=resources[GlassArt.Active?"PanelEdge":"Edge"];
             resources["GroupSurface"] = gel || gilt || SystemParameters.HighContrast ? resources["Paper"] :

@@ -11,6 +11,7 @@ namespace SpaceManager
         private readonly int w, h, cap, side, middle;
         private readonly bool strips;
         private readonly byte[] topPixels, bottomPixels, leftPixels, rightPixels;
+        internal int ByteCount=>strips?2*(topPixels.Length+leftPixels.Length):topPixels.Length;
 
         internal EdgeTexture(int width, int height, int inset, int depthCount)
         {

@@ -53,7 +53,7 @@ namespace SpaceManager
         internal BitmapSource Picture;
         internal bool HasPicture=>Mode=="picture" && Picture!=null;
         internal double Coating=>(100-Transparency)*.01;
-        internal double Veil=>HasPicture || Mode=="color" ? .08+FrostLevel*.0017:
+        internal double Veil=>HasPicture || Mode=="color" ? .025+FrostLevel*.0012:
             Mode is "sky" or "dawn" or "forest" ? FrostLevel*.0018:0;
         internal MapFinish Copy()=>(MapFinish)MemberwiseClone();
         internal static readonly (string Key,string Name)[] Backgrounds={
@@ -145,12 +145,13 @@ namespace SpaceManager
         private readonly Border veil=new Border();
         private readonly Border grain=new Border();
         private readonly Border readingVeil=new Border();
-        private readonly Border titleVeil=new Border { Height=156, VerticalAlignment=VerticalAlignment.Top };
+        private readonly Border titleVeil=new Border { Height=108, VerticalAlignment=VerticalAlignment.Top };
         private BitmapSource diffuse;
         private GlassField field;
         private Size sampled;
         private double blurAmount,scatter;
         private bool photoSource;
+        internal LightingCache Cache;
         private (string mode,string color,BitmapSource source,int blur,int frost,int transmission,bool header,bool dark,bool glass) applied;
         public MapBackdrop()
         {
@@ -189,11 +190,12 @@ namespace SpaceManager
             // 玻璃透明度只减弱板面着色和散射，底图及板间缝隙不跟着增白或变暗。
             veil.Background=FrostedPaper.At(Desk.Dark,100);
             veil.Opacity=finish.Veil;
-            // 仅浅色模式保留标题保护。深色壁纸和方块取光都不叠加顶部渐变。
-            bool protect=header && !Desk.Dark && (photo || finish.Mode=="color");
+            // 标题下保留局部对比度，尤其是亮色壁纸上的白色盘符。光学底片不重复采入这层保护。
+            bool protect=header && (photo || finish.Mode=="color");
             titleVeil.Visibility=Ui.Show(protect);
-            titleVeil.Background=protect ? Appearance.Gradient(90,(0,"#E0F6FAFF"),(.55,"#D8F6FAFF"),
-                (.66,"#ACF6FAFF"),(1,"#00F6FAFF")) : null;
+            titleVeil.Background=!protect?null:Desk.Dark
+                ? Appearance.Gradient(90,(0,"#AE0A1426"),(.43,"#9D0A1426"),(.76,"#830A1426"),(1,"#000A1426"))
+                : Appearance.Gradient(90,(0,"#BDF6FAFF"),(.43,"#B2F6FAFF"),(.76,"#BFF6FAFF"),(1,"#00F6FAFF"));
             photoSource=photo;
             diffuse=null;
         }
@@ -209,8 +211,18 @@ namespace SpaceManager
                 double scale=Math.Min(.58,Math.Min(768/ActualWidth,576/ActualHeight));
                 int w=Math.Max(4,(int)Math.Ceiling(ActualWidth*scale)),h=Math.Max(4,(int)Math.Ceiling(ActualHeight*scale));
                 var box=new Rect(0,0,w,h);
+                // 只有内置底图使用磁盘缓存，窗口截图、图标、私人壁纸和自选色均不进入缓存。
+                var key=Cache==null || photoSource ? null : LightingCache.Key(applied.mode,applied.dark,
+                    applied.frost,applied.transmission,w,h,scale);
+                GlassField Use(byte[] data)
+                {
+                    diffuse=BitmapSource.Create(w,h,96,96,PixelFormats.Pbgra32,null,data,w*4);
+                    diffuse.Freeze();
+                    return field=new GlassField(diffuse,RenderSize,.94+.055*scatter,data);
+                }
                 try
                 {
+                    if(key!=null && Cache.TryGet(key,w*h*4,out var cached))return Use(cached);
                     var plate=new DrawingVisual();
                     using(var dc=plate.RenderOpen())
                     {
@@ -224,8 +236,6 @@ namespace SpaceManager
                             dc.DrawRectangle(veil.Background,null,box);
                             dc.Pop();
                         }
-                        if(titleVeil.Visibility==Visibility.Visible && titleVeil.Background!=null)
-                            dc.DrawRectangle(titleVeil.Background,null,new Rect(0,0,w,Math.Min(h,titleVeil.Height*scale)));
                     }
                     var imageMap=new RenderTargetBitmap(w,h,96,96,PixelFormats.Pbgra32);
                     var spread=Math.Sqrt(blurAmount*blurAmount+Math.Pow(scatter,4)*324)*scale;
@@ -243,32 +253,17 @@ namespace SpaceManager
                         imageMap.Render(scene);
                     }
                     imageMap.Freeze();
-                    diffuse=photoSource ? Balance(imageMap,Desk.Dark) : imageMap;
-                    return field=new GlassField(diffuse,RenderSize,.86+.10*scatter);
+                    var pixels=new byte[w*h*4];
+                    imageMap.CopyPixels(pixels,w*4,0);
+                    Glass.Develop(pixels,Desk.Dark,photoSource);
+                    if(key!=null)Cache.Remember(key,pixels);
+                    return Use(pixels);
                 }
                 catch(Exception ex) when(ex is InvalidOperationException or ArgumentException or NotSupportedException or
                     System.Runtime.InteropServices.COMException){field=null;return null;}
             }
         }
 
-        // 照片只在极端明暗处局部压缩动态范围。同色相的阴影和高光保持层次，不覆盖整面灰幕。
-        private static BitmapSource Balance(BitmapSource source,bool dark)
-        {
-            int width=source.PixelWidth,height=source.PixelHeight;
-            var pixels=new byte[width*height*4];
-            source.CopyPixels(pixels,width*4,0);
-            int pivot=dark?0:255;
-            for(int i=0;i<pixels.Length;i+=4)
-            {
-                int y=(pixels[i]*19+pixels[i+1]*183+pixels[i+2]*54+128)>>8;
-                double k=Glass.Exposure(y,dark);
-                if(k>=1)continue;
-                for(int j=i;j<i+3;j++)pixels[j]=(byte)(pivot+(pixels[j]-pivot)*k+.5);
-            }
-            var photo=BitmapSource.Create(width,height,96,96,PixelFormats.Pbgra32,null,pixels,width*4);
-            photo.Freeze();
-            return photo;
-        }
         internal GlassField GetLighting(bool resizing)=>resizing && field!=null?field:Lighting;
     }
 
@@ -277,6 +272,7 @@ namespace SpaceManager
         internal MapFinish MapStyle { get; private set; }=new MapFinish();
         private async void RestoreMapStyle()
         {
+            Wallpaper.Cache=lightingCache;
             var saved=MapFinish.Read(Db.Get(MapFinish.Key));
             MapStyle=saved;
             RefreshBackdrop();

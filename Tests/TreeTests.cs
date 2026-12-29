@@ -35,7 +35,7 @@ namespace SpaceManager.Tests
                 var d=new Volume{Online=true,Total=1000,Free=219};
                 Eq(Desk.UsedRatio(d),.781);
                 Eq(Desk.Percent(0,0),"");Eq(Desk.Percent(null,5),"");
-                Eq(Desk.Amount(1L<<30),"1 GiB");Eq(Desk.Amount(1L<<40),"1 TiB");
+                Eq(Desk.Amount(1L<<30),"1 G");Eq(Desk.Amount(1L<<40),"1 T");
                 d.Online=false;Eq(Desk.UsedRatio(d),0d);
                 d.Total=0;d.Online=true;Eq(Desk.UsedRatio(d),0d);
                 var root=Dir("媒体分配");

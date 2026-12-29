@@ -113,6 +113,9 @@ namespace SpaceManager
         {
             Reveal.Stop();Slide.Stop();Zoom.Stop();
             StopObjectPage();
+            // 即便当前正在设置页，旧的滚动分带也不能继续加载或在返回时复用。
+            objectPrivacy=null;
+            Map.Expanded?.Stop();
             readingDirectory?.Cancel();
             positions.Clear();
             if(Analysis!=null && (Host.Privacy.Owner(Analysis.Owner,Analysis.Volume) ||

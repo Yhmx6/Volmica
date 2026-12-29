@@ -91,15 +91,12 @@ namespace SpaceManager
         {
             if(!button.IsEnabled || !button.IsVisible || Window.GetWindow(button) is not MainWindow win || !win.GlassMotion)
             {Reset(null,null);return;}
-            double from=Amount,to=over?(press?-.54:1):0;
+            double from=Amount,to=over?(press?1.25:.72):0;
             EndMotion();
             face.SetValue(AmountProperty,to);
             if(owner==null){owner=win;win.ResetToolbar+=Release;}
             if(Math.Abs(from-to)<.001){if(to==0)Release();return;}
-            var motion=new DoubleAnimation(from,to,TimeSpan.FromMilliseconds(press?82:over?178:148)){
-                EasingFunction=over && !press?(IEasingFunction)new BackEase{Amplitude=.26,EasingMode=EasingMode.EaseOut}
-                    :new CubicEase{EasingMode=EasingMode.EaseOut},FillBehavior=FillBehavior.Stop};
-            var next=clock=motion.CreateClock();
+            var next=clock=LiquidMotion.Spring(from,to,press?126:over?189:218,press?.07:.14);
             next.Completed+=(s,e)=>{
                 if(clock!=next)return;
                 if(to==0)Release();else EndMotion();
@@ -109,7 +106,7 @@ namespace SpaceManager
         internal double Draw(DrawingContext dc,double width,double height)
         {
             double value=Amount;
-            if(!GlassArt.Active || Math.Abs(value)<.001 || width<12 || height<12)return 1;
+            if(!GlassArt.Active || value<.001 || width<12 || height<12)return 1;
             var box=new Rect(2,1.7,width-4,height-3.4);
             double radius=Math.Min(box.Height,box.Width)*.5;
             dc.PushOpacity(Math.Min(1,Math.Abs(value)));
@@ -126,11 +123,11 @@ namespace SpaceManager
                 dc.DrawRoundedRectangle(sample,null,box,radius,radius);
                 dc.Pop();
             }
-            var film=MapPaint.Brush(value<0?"#25254C77":Desk.Dark?"#384F81AC":"#63FFFFFF");
+            var film=MapPaint.Brush(Desk.Dark?"#384F81AC":"#63FFFFFF");
             var edge=MapPaint.Brush(Desk.Dark?"#66C4EDFF":"#AFFCFFFF");
             dc.DrawRoundedRectangle(film,MapPaint.Outline(edge,.85),box,radius,radius);
             dc.Pop();
-            return 1+Math.Max(-.045,Math.Min(.08,value*.074));
+            return 1+Math.Min(.09,value*.069);
         }
     }
 

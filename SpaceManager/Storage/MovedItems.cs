@@ -121,6 +121,8 @@ namespace SpaceManager
 WHERE NOT EXISTS(SELECT 1 FROM review_log WHERE vol=$0 AND entity=$1)",tx,moved.Volume,moved.Key,Info.Json(moved));
                     }
                 });
+                folderTags=null;
+                CollectionsChanged();
             }
         }
     }

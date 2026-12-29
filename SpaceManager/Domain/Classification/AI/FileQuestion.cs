@@ -45,7 +45,7 @@ namespace SpaceManager
             else if(In("temp"))what="临时目录";
             AllowName=!string.IsNullOrEmpty(Name) && Name.Length<=180 && !Sensitive(Name) && !LocalClassifier.IsPrivateData(path) &&
                 !Regex.IsMatch(Name,@"(?i)(\.env($|\.)|\.pfx$|\.pem$|\.key$|\.kdbx$|\.p12$|password|token|secret|凭证|密钥|密码|id_rsa)");
-            var bucket=!size.HasValue?"未核算":size<1L<<20?"小于 1 MiB":size<100L<<20?"1–100 MiB":size<1L<<30?"100 MiB–1 GiB":size<10L<<30?"1–10 GiB":"10 GiB 以上";
+            var bucket=!size.HasValue?"未核算":size<1L<<20?"小于 1 MiB":size<100L<<20?"1–100 MiB":size<1L<<30?"100 MiB–1 G":size<10L<<30?"1–10 G":"10 G 以上";
             Summary=(folder?"文件夹":"文件，扩展名 "+safeExt)+"，大小 "+bucket+"。本机分类 "+safeKind+"，角色 "+known+
                 (what==""?"":"，位置特征 "+what)+"。";
             Explanation=LocalHint(what,known,folder,safeExt);

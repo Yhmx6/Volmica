@@ -64,7 +64,7 @@ namespace SpaceManager
             if(unknown) return Brush("#9BACC1");
             if(Node.Key.StartsWith("size:",StringComparison.Ordinal))
                 return Brush(Node.Name switch {
-                    "≥10 GiB"=>"#5569C3","1–10 GiB"=>"#3F9EB4","100 MiB–1 GiB"=>"#5A9C95",
+                    "≥10 G"=>"#5569C3","1–10 G"=>"#3F9EB4","100 MiB–1 G"=>"#5A9C95",
                     "10–100 MiB"=>"#B59355",_=>"#9C98C6"
                 });
             if(Node.IsGroup)

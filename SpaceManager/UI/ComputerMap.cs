@@ -89,8 +89,25 @@ namespace SpaceManager
     {
         internal const string EveryDisk="scope:all-online";
         internal bool IsCombined=>Selected==EveryDisk;
-        private DriveData ScopeData()=>(IsCombined?new DriveData(Host.Data,Host.Prefs):
-            Drive==null?null:new DriveData(Drive,Host.Data,Host.Prefs))?.VisibleTo(Host.Privacy);
+        private readonly DriveMapCache driveMaps=new DriveMapCache();
+        private DriveData ScopeData()
+        {
+            // 文件和项目页会把分页或封面写回行对象，不把这些临时结果放入可复用的地图。
+            if(!Searching && Level is "" or Kind.App or Kind.Game)
+                return driveMaps.Read(Host.Data,Host.Prefs,Host.Privacy,Selected);
+            return (IsCombined?new DriveData(Host.Data,Host.Prefs):
+                Drive==null?null:new DriveData(Drive,Host.Data,Host.Prefs))?.VisibleTo(Host.Privacy);
+        }
+        internal void DropDriveCache()
+        {
+            driveMaps.Clear();
+            Map.DropDriveLayers();
+        }
+        internal bool WarmNextDrive()
+        {
+            if(Host==null || Host.Busy || Slide.Playing || HasDrag || Searching || Comparing || Analysis!=null)return false;
+            return driveMaps.WarmNext(Host.Data,Host.Prefs,Host.Privacy,Selected);
+        }
         internal void RefreshScope()
         {
             if(IsCombined||Comparing)Host.RequestScan();
@@ -125,7 +142,7 @@ namespace SpaceManager
             bool unindexed=IsCombined?Host.Data.Volumes.Any(v=>v.Supported && v.Generation==0):d?.Supported==true && d.Generation==0;
             if(IsCombined && unindexed && section==null)
                 text="部分磁盘尚未扫描，当前仅显示已有读数。按 F5 查看扫描范围。";
-            bool warn=d?.Online==true && d.Total>0 && d.Available<d.Total/10 && Host.Db.Flag("lowSpaceHint");
+            bool warn=d?.Online==true && d.Total>0 && d.Available<d.Total/10 && Host.Db.LowSpaceHint;
             bool invalid=!IsCombined && d?.Online==true && (d.IndexError!=null || d.NeedsCheck || d.Total<=0);
             if(section==null && invalid)
                 text=d.IndexError!=null?"上次索引未完成，请重新扫描":d.Total<=0?"容量待核对":"读数可能已过时，请刷新";

@@ -82,6 +82,8 @@ namespace SpaceManager
         private void SettleDrivePage()
         {
             if(!CanResizeMap || waitingForPage || objectCount==0)return;
+            // 一屏总览的密度已固定，ShowObjects 已同步提交工具栏。随下一帧正常布局即可。
+            if(fitAll){refit.Stop();return;}
             Board.UpdateLayout();
             refit.Stop();
             RefitMode();

@@ -48,8 +48,10 @@ namespace SpaceManager
         internal static string Comparable(long? amount,long? total)
         {
             if(!amount.HasValue || total==null)return "未核实";
-            long scale=total>=1L<<30?1L<<30:total>=1L<<20?1L<<20:total>=1024?1024:1;
-            string suffix=scale==1L<<30?" GiB":scale==1L<<20?" MiB":scale==1024?" KiB":" B";
+            // 同份对账单沿用同一单位，最高用 G，避免小项被折算成零。
+            int power=total>=1L<<30?3:total>=1L<<20?2:total>=1024?1:0;
+            long scale=1L<<(10*power);
+            string suffix=" "+Info.ByteUnit(power);
             double value=(double)amount.Value/scale;
             if(value>0 && value<.01)return "<0.01"+suffix;
             if(value<0 && value>-.01)return "−<0.01"+suffix;

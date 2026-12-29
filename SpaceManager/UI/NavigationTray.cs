@@ -96,14 +96,18 @@ namespace SpaceManager
             PageLocation.Text = Current is PageId.Home or PageId.Settings or PageId.Personalization
                 ? "" : (string)nav[(int)Current].Content;
             PageLocation.Margin = new Thickness(HomeNav.Width + MoreNav.Width + 58, 0, 0, 0);
-            double center=immersive?Math.Min(Math.Max(0,NavigationSlot.Width+Rail.Margin.Left-Rail.Margin.Right),
-                Math.Max(0,ActualWidth-Rail.Margin.Left-Rail.Margin.Right-NavigationSlot.Width-375)):0;
+            // 盘签按窗口中心定位。先预留展开的导航、换组箭头、右侧命令和系统按钮。
+            double left=Rail.Margin.Left+NavigationSlot.Width, right=Rail.Margin.Right+VolumeScreen.ActionWidth(ActualWidth);
+            double reserve=VolumeScreen.AllWidth(ActualWidth)+3*VolumeScreen.TabWidth(ActualWidth)+70;
+            double room=Math.Max(0,ActualWidth-left-right-reserve-10);
+            double center=immersive?Math.Max(-room,Math.Min(room,left-right)):0;
             // 窄窗把页面工具移到标题栏下方，保留导航展开空间及三枚窗口按钮的原生命中区。
             bool secondRow=NarrowHeader;
             Grid.SetRow(PageBar,secondRow?1:0);
             Grid.SetColumn(PageBar,secondRow?0:1);
             Grid.SetColumnSpan(PageBar,secondRow?3:1);
-            PageBar.Margin=secondRow?new Thickness(0,0,Rail.Margin.Left-Rail.Margin.Right,0):new Thickness(5,0,5+center,0);
+            PageBar.Margin=secondRow?new Thickness(0,0,Rail.Margin.Left-Rail.Margin.Right,0):
+                new Thickness(5+Math.Max(0,-center),0,5+Math.Max(0,center),0);
             double target=navigationOpen?full:HomeNav.Width;
             double start=NavigationTray.Width;
             double opacity=NavigationTail.Opacity;

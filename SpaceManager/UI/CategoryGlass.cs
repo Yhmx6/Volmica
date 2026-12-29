@@ -36,17 +36,17 @@ namespace SpaceManager
             void Stop(double at,Color c)=>Body.GradientStops.Add(new GradientStop(c,at));
             if(dark)
             {
-                Stop(0,Mix(lit,accent,.34,88));
-                Stop(.29,Mix(center,accent,.31,64));
-                Stop(.62,Mix(depth,center,.28,61));
-                Stop(1,Mix(center,accent,.57,94));
+                Stop(0,Mix(lit,accent,.34,60));
+                Stop(.29,Mix(center,accent,.31,32));
+                Stop(.62,Mix(depth,center,.28,25));
+                Stop(1,Mix(center,accent,.57,67));
             }
             else
             {
-                Stop(0,Mix(accent,Colors.White,.62,49));
-                Stop(.37,Mix(accent,Colors.White,.39,44));
-                Stop(.69,Mix(accent,Colors.White,.27,49));
-                Stop(1,Mix(accent,Colors.White,.14,68));
+                Stop(0,Mix(accent,Colors.White,.42,36));
+                Stop(.37,Mix(accent,Colors.White,.26,18));
+                Stop(.69,Mix(accent,Colors.White,.16,22));
+                Stop(1,Mix(accent,Colors.White,.08,49));
             }
             Body.Freeze();
             var corner=new Point(.91,1.13);

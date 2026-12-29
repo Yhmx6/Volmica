@@ -66,7 +66,7 @@ namespace SpaceManager
             double w=picture.Width*ratio,h=picture.Height*ratio;
             dc.DrawImage(picture,new Rect(rect.X+(rect.Width-w)/2,rect.Y+(rect.Height-h)/2,w,h));
         }
-        private void PaintCover(DrawingContext dc,Rect r,double radius,bool active,double ppd)
+        private void PaintCover(DrawingContext dc,Rect r,double radius,bool active,double ppd,bool deform)
         {
             bool document=Node.Category==Kind.Docs;
             bool project=Node.Category==Kind.Project;
@@ -76,6 +76,7 @@ namespace SpaceManager
             bool caption=h>=42 && w>=53;
             bool amount=h>=61 && w>=74;
             double label=amount?(small?48:63):caption?32:0;
+            if(deform)dc.PushTransform(shell);
             var clip=new RectangleGeometry(r,radius,radius);
             dc.PushClip(clip);
             dc.DrawRectangle(Desk.Subtle,null,r);
@@ -107,6 +108,9 @@ namespace SpaceManager
                 }
             }
             if(active)dc.DrawRectangle(Brush("#15093774"),null,r);
+            dc.Pop();
+            if(deform)dc.Pop();
+            dc.PushClip(clip);
             if(w>=106 && h>=103)
             {
                 string type=project && Node.Leaf.Source is StoragePart part?Subject(part):visualEntry.Type;
@@ -129,7 +133,9 @@ namespace SpaceManager
                 }
             }
             dc.Pop();
+            if(deform)dc.PushTransform(shell);
             dc.DrawRoundedRectangle(null,Outline(active?Desk.Focus:Brush(Desk.Dark?"#66FFFFFF":"#26122240"),active?2:1),r,radius,radius);
+            if(deform)dc.Pop();
             if(active && w>8 && h>8)
             {
                 r.Inflate(-2,-2);

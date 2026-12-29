@@ -17,6 +17,14 @@ namespace SpaceManager
         private bool accepted;
         private bool HasDrag=>dragging!=null||MovingSelection!=null;
         private Point down;
+        private long pressedAt;
+        private void RecordPress(Point point)
+        {
+            down = point;
+            pressedAt = System.Diagnostics.Stopwatch.GetTimestamp();
+        }
+        internal double PressAge(Point? press) => !press.HasValue ? 0 :
+            (System.Diagnostics.Stopwatch.GetTimestamp() - pressedAt) * 1000d / System.Diagnostics.Stopwatch.Frequency;
         private MapButton hoverTab;
         private const string DragType="SpaceManager.Local.StorageTile";
         private Border ghost;
@@ -24,7 +32,11 @@ namespace SpaceManager
         private VisualBrush glassSource;
         private void Connect(SpaceTile tile)
         {
-            if(tile.Node.Name==Kind.System && tile.Node.IsGroup || tile.Node.Leaf?.Category==Kind.System)return;
+            if(tile.Node.Name==Kind.System && tile.Node.IsGroup || tile.Node.Leaf?.Category==Kind.System)
+            {
+                if(IsCombined && tile.Overview)ConnectLocalHold(tile);
+                return;
+            }
             if(tile.Node.Leaf?.App is AppRow row)
             {
                 tile.PreviewMouseRightButtonDown+=(s,e)=>{Home.ShowApplicationMenu(tile.Node.Leaf.App); e.Handled=true;};
@@ -50,7 +62,7 @@ namespace SpaceManager
         {
             button.PreviewMouseLeftButtonDown+=(s,e)=>{
                 armed=e.ClickCount==1?button:null;
-                down=e.GetPosition(this);
+                RecordPress(e.GetPosition(this));
             };
             button.PreviewMouseLeftButtonUp+=(s,e)=>armed=null;
             button.PreviewMouseMove+=(s,e)=>
@@ -65,8 +77,8 @@ namespace SpaceManager
                 {
                     armed=null;
                     Mouse.Capture(null);
-                    if(intent!=null)ShowMoveLift(intent,tile,e.GetPosition(this));
-                    else ShowLift(tile,e.GetPosition(this));
+                    if(intent!=null)ShowMoveLift(intent,tile,e.GetPosition(this),down);
+                    else ShowLift(tile,e.GetPosition(this),down);
                     DragDrop.DoDragDrop(this,CreateDragData(),intent==null?DragDropEffects.Link:DragDropEffects.Move);
                 }
                 catch(System.Runtime.InteropServices.COMException){Host.Toast("拖动未完成，未创建操作。",true);}
@@ -103,18 +115,18 @@ namespace SpaceManager
                 menu.Items.Add(entry);
             }
         }
-        internal void ShowMoveLift(MapSelection item,SpaceTile tile,Point p)
+        internal void ShowMoveLift(MapSelection item,SpaceTile tile,Point p,Point? press=null)
         {
             MovingSelection=item;
-            ShowLift(tile,p);
+            ShowLift(tile,p,press);
         }
-        internal void ShowLift(SpaceTile tile,Point p)
+        internal void ShowLift(SpaceTile tile,Point p,Point? press=null)
         {
             EndCarry(Carry);
             dragging=tile;
-            if (GelPane.Active && tile != null && !tile.Line && tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21)
+            if ((GelPane.Active || GlassArt.Active) && tile != null && !tile.Line && tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21)
             {
-                BeginCarry(tile, p, false);
+                BeginCarry(tile, p, false, press);
                 UpdateLiftTargets();
                 return;
             }

@@ -7,6 +7,7 @@ namespace SpaceManager
 {
     internal sealed partial class DriveData
     {
+        internal bool Reusable;
         public readonly Volume Disk;
         public readonly List<SpaceNode> Groups = new List<SpaceNode>();
         public readonly List<SpaceLeaf> Applications = new List<SpaceLeaf>();

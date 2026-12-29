@@ -132,15 +132,15 @@ namespace SpaceManager
             if(shuttingDown || closeAfter || IsTest && isolatedRoots==null || !Idle())return;
             await WaitForSilent();
             if (shuttingDown || closeAfter || Busy) return;
-            var initial=Data.Copy();
-            var prefs=Prefs.ToDictionary(x=>x.Key,x=>x.Value.Copy(),Info.CI);
-            var targets=initial.Volumes.Where(v=>v.Supported && v.Generation>0 && v.IndexError==null &&
-                (!upgrade || !(v.RulesVersion??"").StartsWith(LocalClassifier.Edition+"-",StringComparison.Ordinal))).Select(v=>v.Id).ToArray();
+            // 普通重开时规则通常没有变化，不为一次空检查在 UI 线程复制整份应用、资源和偏好。
+            var targets=StartupState.ClassificationTargets(Data,upgrade);
             if(targets.Length==0)
             {
                 if(!upgrade)Toast("当前没有可用的索引，请先扫描磁盘。");
                 return;
             }
+            var initial=Data.Copy();
+            var prefs=Prefs.ToDictionary(x=>x.Key,x=>x.Value.Copy(),Info.CI);
             var failed=new List<string>();
             long confirmed=0;
             var outcome=await Run("用已有索引重新分类",(ct,progress)=>
@@ -229,7 +229,8 @@ namespace SpaceManager
             {
                 request.Outcome=RefreshOutcome.Failed;
                 using var cancelled=ct.Register(()=>request.Outcome=RefreshOutcome.Cancelled);
-                var discovered = !IsTest && request.Manual ? Discovery.Discover(before,prefs,ct,p) : before.Copy();
+                // 自动补查只从独立的 before 取卷号。仅手动核对需要第二份登记结果参与合并。
+                var discovered = request.Manual ? (IsTest ? before.Copy() : Discovery.Discover(before,prefs,ct,p)) : before;
                 var snap=before;
                 var registered = !IsTest && request.Manual ? PackageCatalog.Current(ct) : null;
                 var targets = discovered.Volumes.Where(request.Covers).Select(v=>v.Id).Distinct(Info.CI).ToArray();

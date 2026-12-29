@@ -65,7 +65,9 @@ namespace SpaceManager
             {
                 EasingFunction = new SineEase { EasingMode = EasingMode.EaseInOut }
             };
-            var next=view.motion=move.CreateClock();
+            var next=view.motion=host.GlassMotion
+                ? LiquidMotion.Spring(from,to,130+100*Math.Abs(to-from),.052)
+                : move.CreateClock();
             next.Completed+=(s,args)=>{if(view.motion==next)view.Settle();};
             view.ApplyAnimationClock(PositionProperty,next,HandoffBehavior.SnapshotAndReplace);
             previous?.Controller?.Remove();
@@ -74,7 +76,7 @@ namespace SpaceManager
         protected override void OnRender(DrawingContext dc)
         {
             bool contrast = SystemParameters.HighContrast;
-            double t = Position;
+            double t = Math.Max(0,Math.Min(1,Position));
             var track = new Rect(0, 0, ActualWidth, ActualHeight);
             double r = track.Height * .5;
             var off = contrast ? SystemColors.WindowBrush : MapPaint.Brush(Desk.Dark ? "#515258" : "#BABDC5");
@@ -88,12 +90,13 @@ namespace SpaceManager
                 dc.DrawRoundedRectangle(on, border, track, r, r);
                 dc.Pop();
             }
-            double height = track.Height - 5, width = height + (Pressed ? 4 : GlassArt.Active?3.8*Math.Sin(Math.PI*t):0);
-            var cap = new Rect(2.5 + t * (track.Width - width - 5), 2.5, width, height);
+            double opening=GlassArt.Active?Math.Max(Pressed?1:0,Math.Sin(Math.PI*t)):0;
+            double height = track.Height - 5 + 2.8*opening, width = height + (GlassArt.Active?4.5*opening:Pressed?4:0);
+            var cap = new Rect(2.5 + Position * (track.Width - width - 5), (track.Height-height)/2, width, height);
             if(GlassArt.Active)
             {
                 LiquidFace.Draw(dc,new Rect(.5,.5,track.Width-1,track.Height-1),r,false,Pressed);
-                GlassKnob.Draw(dc,cap,Pressed,false);
+                GlassKnob.Draw(dc,cap,opening>.16,false);
                 return;
             }
             if (!contrast)

@@ -112,7 +112,9 @@ namespace SpaceManager
             var line = new FormattedText(text ?? "", Info.Display, FlowDirection.LeftToRight,
                 face ?? Body, size, ink, ppd) { TextAlignment = TextAlignment.Center };
             int split = text?.LastIndexOf(' ') ?? -1;
-            if (size >= 14 && split > 0 && text.Length - split <= 4 && text.EndsWith("B", StringComparison.Ordinal))
+            if (size >= 14 && split > 0 && text.Length - split <= 4 &&
+                (text.EndsWith("B", StringComparison.Ordinal) || text.EndsWith(" G", StringComparison.Ordinal) ||
+                 text.EndsWith(" T", StringComparison.Ordinal)))
             {
                 int count = text.Length - split - 1;
                 line.SetFontSize(Math.Max(11.5, size * .64), split + 1, count);
@@ -204,11 +206,11 @@ namespace SpaceManager
             ToolTipService.SetShowDuration(this, 30000);
             RenderOptions.SetBitmapScalingMode(this, BitmapScalingMode.HighQuality);
         }
-        public void Describe(string name, string info)
+        public void Describe(string name, string info, bool showTip = true)
         {
             AutomationProperties.SetName(this, name);
             AutomationProperties.SetHelpText(this, info);
-            ToolTip = info;
+            ToolTip = showTip ? info : null;
         }
         protected override void OnRender(DrawingContext dc)
         {

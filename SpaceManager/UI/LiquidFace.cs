@@ -116,6 +116,13 @@ namespace SpaceManager
             InvalidateVisual();
         }
 
+        internal static void Coat(DrawingContext dc,Geometry lens)
+        {
+            var material=Desk.Dark?Dark:Light;
+            dc.DrawGeometry(material.Film,material.Lip,lens);
+            dc.DrawGeometry(null,material.Focus,lens);
+        }
+
         internal static void Draw(DrawingContext dc,Rect r,double radius,bool clear,bool pressed)
         {
             if(!GlassArt.Active || r.Width<9 || r.Height<9)return;
@@ -137,11 +144,14 @@ namespace SpaceManager
             base.OnRender(dc);
             if(!GlassArt.Active || !IsEnabled || ActualWidth<10 || ActualHeight<10)return;
             bool clear=Background==null || Background is SolidColorBrush solid && solid.Color.A==0;
-            // 胶囊内共用最外层玻璃，悬停和按下时才单独显出命中区。
-            if(clear && !Pressed && (SharedSurface || Ui.Parent<GlassTray>(this)!=null))return;
+            // 透明按钮保留原命中面与键盘焦点框，指向或按下时才出现局部反光。
+            if(clear && !Pressed && !IsMouseOver)return;
             var area=new Rect(.65,.65,ActualWidth-1.3,ActualHeight-1.3);
             double radius=Math.Min(CornerRadius.TopLeft,Math.Min(area.Width,area.Height)*.5);
+            bool idle=!IsMouseOver && !Pressed;
+            if(idle)dc.PushOpacity(.38);
             Draw(dc,area,radius,clear,Pressed);
+            if(idle)dc.Pop();
             if(!Pressed && IsMouseOver)light?.Draw(dc,area,radius);
         }
     }

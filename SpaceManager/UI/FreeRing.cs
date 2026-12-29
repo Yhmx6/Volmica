@@ -10,6 +10,13 @@ namespace SpaceManager
     {
         internal static void Draw(DrawingContext dc,Point center,double radius,double used)
         {
+            // 仅镜像环及其渐变、端点。圆心文字和按钮命中区保持正向。
+            dc.PushTransform(new ScaleTransform(-1,1,center.X,center.Y));
+            try { DrawRing(dc,center,radius,used); }
+            finally { dc.Pop(); }
+        }
+        private static void DrawRing(DrawingContext dc,Point center,double radius,double used)
+        {
             double fraction=Math.Min(1,Math.Max(0,used));
             bool gel=Appearance.Skin==SkinKind.Gel, gilt=Appearance.Skin==SkinKind.Gilt;
             bool dark=Desk.Dark;

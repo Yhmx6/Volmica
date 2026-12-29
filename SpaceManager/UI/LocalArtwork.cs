@@ -125,6 +125,12 @@ namespace SpaceManager
         }
         private void RefreshArtwork(HashSet<string> owners)
         {
+            if(views.TryGetValue(PageId.Home,out var view))
+            {
+                var home=(HomeView)view;
+                home.Surface?.Map.DropDriveLayers();
+                home.DiscardWarmRows();
+            }
             fresh.Remove(PageId.Home);
             fresh.Remove(PageId.Apps);
             fresh.Remove(PageId.Stats);

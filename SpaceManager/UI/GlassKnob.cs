@@ -1,18 +1,135 @@
 using System;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Controls.Primitives;
+using System.Windows.Input;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 
 namespace SpaceManager
 {
+    // 原生滑块处理键盘、辅助功能和把手拖放。从轨道按下时也可直接继续拖动。
+    internal sealed class FinishSlider : Slider
+    {
+        private Track track;
+        private GlassKnob lens;
+        public override void OnApplyTemplate()
+        {
+            base.OnApplyTemplate();
+            track = GetTemplateChild("PART_Track") as Track;
+            lens = null;
+        }
+
+        protected override void OnPreviewMouseLeftButtonDown(MouseButtonEventArgs e)
+        {
+            bool follow = GlassArt.Active && IsMoveToPointEnabled && !e.Handled && track != null &&
+                Ui.Parent<Thumb>(e.OriginalSource as DependencyObject) == null;
+            base.OnPreviewMouseLeftButtonDown(e);
+            if (follow && e.Handled && IsEnabled && IsVisible) CaptureMouse();
+        }
+
+        protected override void OnPreviewMouseMove(MouseEventArgs e)
+        {
+            base.OnPreviewMouseMove(e);
+            if (!IsMouseCaptured) return;
+            if (e.LeftButton != MouseButtonState.Pressed) { ReleaseMouseCapture(); return; }
+            if (track == null) return;
+            Follow(e.GetPosition(track));
+            e.Handled = true;
+        }
+
+        internal void Follow(Point pointer)
+        {
+            double v = track.ValueFromPoint(pointer);
+            if (double.IsNaN(v) || double.IsInfinity(v)) return;
+            if (IsSnapToTickEnabled && TickFrequency > 0)
+                v = Minimum + Math.Round((v - Minimum) / TickFrequency, MidpointRounding.AwayFromZero) * TickFrequency;
+            SetCurrentValue(ValueProperty, Math.Max(Minimum, Math.Min(Maximum, v)));
+        }
+
+        protected override void OnPreviewMouseLeftButtonUp(MouseButtonEventArgs e)
+        {
+            if (IsMouseCaptured) { ReleaseMouseCapture(); e.Handled = true; }
+            base.OnPreviewMouseLeftButtonUp(e);
+        }
+
+        protected override void OnValueChanged(double oldValue, double newValue)
+        {
+            base.OnValueChanged(oldValue,newValue);
+            if (!IsLoaded || !IsVisible || Maximum <= Minimum || track?.Thumb == null) return;
+            lens ??= Ui.FindChild<GlassKnob>(track.Thumb);
+            if (lens?.Held == true) lens.Moved((newValue-oldValue) * (track.ActualWidth-track.Thumb.ActualWidth) / (Maximum-Minimum));
+        }
+    }
+
     // 滑块与开关复用同一颗透镜。局部折光、上缘亮点、接触阴影只作用于把手。
     public sealed class GlassKnob : FrameworkElement
     {
         public static readonly DependencyProperty HeldProperty=DependencyProperty.Register(
-            nameof(Held),typeof(bool),typeof(GlassKnob),new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender));
+            nameof(Held),typeof(bool),typeof(GlassKnob),new FrameworkPropertyMetadata(false,FrameworkPropertyMetadataOptions.AffectsRender,
+                (obj,e)=>((GlassKnob)obj).OpenLens()));
         public static readonly DependencyProperty RingProperty=DependencyProperty.Register(
             nameof(Ring),typeof(Brush),typeof(GlassKnob),new FrameworkPropertyMetadata(null,FrameworkPropertyMetadataOptions.AffectsRender));
         public bool Held { get=>(bool)GetValue(HeldProperty); set=>SetValue(HeldProperty,value); }
         public Brush Ring { get=>(Brush)GetValue(RingProperty); set=>SetValue(RingProperty,value); }
+
+        private static readonly DependencyProperty ApertureProperty=DependencyProperty.Register(
+            "Aperture",typeof(double),typeof(GlassKnob),new FrameworkPropertyMetadata(0d,FrameworkPropertyMetadataOptions.AffectsRender));
+        private static readonly DependencyProperty SpeedProperty=DependencyProperty.Register(
+            "Speed",typeof(double),typeof(GlassKnob),new FrameworkPropertyMetadata(0d,FrameworkPropertyMetadataOptions.AffectsRender));
+        private AnimationClock motion;
+        private long previous;
+        private MainWindow owner;
+        internal double Aperture => (double)GetValue(ApertureProperty);
+
+        public GlassKnob()
+        {
+            Unloaded+=(s,e)=>Settle();
+            IsVisibleChanged+=(s,e)=>{if(!IsVisible)Settle();};
+            IsEnabledChanged+=(s,e)=>{if(!IsEnabled)Settle();};
+        }
+
+        internal void Moved(double distance)
+        {
+            if(Window.GetWindow(this) is not MainWindow window || !window.GlassMotion)return;
+            long now=System.Diagnostics.Stopwatch.GetTimestamp();
+            double ms=Math.Max(6,(now-previous)*1000d/System.Diagnostics.Stopwatch.Frequency);
+            previous=now;
+            double stretch=Math.Tanh(distance/ms*.77);
+            var movement=new DoubleAnimationUsingKeyFrames{FillBehavior=FillBehavior.Stop};
+            movement.KeyFrames.Add(new LinearDoubleKeyFrame((double)GetValue(SpeedProperty),KeyTime.FromTimeSpan(TimeSpan.Zero)));
+            movement.KeyFrames.Add(new LinearDoubleKeyFrame(stretch,KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(24))));
+            movement.KeyFrames.Add(new EasingDoubleKeyFrame(0,KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(166)),
+                new SineEase{EasingMode=EasingMode.EaseInOut}));
+            BeginAnimation(SpeedProperty,movement,HandoffBehavior.SnapshotAndReplace);
+        }
+
+        private void Settle()
+        {
+            if(!Held || !IsVisible || !IsEnabled || owner?.GlassMotion!=true)BeginAnimation(SpeedProperty,null);
+            if(owner!=null)owner.ResetToolbar-=Settle;
+            owner=null;
+            var old=motion;
+            motion=null;
+            SetValue(ApertureProperty,Held && IsVisible && IsEnabled ? 1d : 0d);
+            ApplyAnimationClock(ApertureProperty,null);
+            old?.Controller?.Remove();
+        }
+
+        private void OpenLens()
+        {
+            if(!IsVisible || !IsEnabled || Window.GetWindow(this) is not MainWindow window || !window.GlassMotion)
+            { Settle(); return; }
+            if(Held)previous=System.Diagnostics.Stopwatch.GetTimestamp();
+            if(owner==null){owner=window;owner.ResetToolbar+=Settle;}
+            var old=motion;
+            double from=Aperture;
+            SetValue(ApertureProperty,from);
+            var next=motion=LiquidMotion.Spring(from,Held?1:0,Held?172:246,Held?.07:.085);
+            next.Completed+=(s,e)=>{if(motion==next)Settle();};
+            ApplyAnimationClock(ApertureProperty,next,HandoffBehavior.SnapshotAndReplace);
+            old?.Controller?.Remove();
+        }
 
         private static readonly Brush shell=Appearance.Gradient(85,(0,"#F0FFFFFF"),(.15,"#A4FFFFFF"),
             (.42,"#82F3F9FF"),(.66,"#50C1E2FF"),(.89,"#9EDCF1FF"),(1,"#F4FFFFFF"));
@@ -80,10 +197,17 @@ namespace SpaceManager
             double r=Math.Min(ActualHeight,ActualWidth)*.5;
             if(r<5)return;
             var box=new Rect(new Point(),RenderSize);
-            box.Inflate(Held?-1.4:-2.6,Held?-2:-2.6);
-            if(GlassArt.Active)Draw(dc,box,Held,true,Ring);
+            if(GlassArt.Active)
+            {
+                // 放大的是绘制边界。原生 Thumb 仍按轨道的实际位置取值，反向时不用等待动画。
+                double flow=(double)GetValue(SpeedProperty)*Aperture;
+                box.Inflate(-2.3+9.4*Aperture+3.6*Math.Abs(flow),-2.3+3.2*Aperture-1.3*Math.Abs(flow));
+                box.Offset(-flow*1.7,0);
+                Draw(dc,box,Held || Aperture>.3,true,Ring);
+            }
             else
             {
+                box.Inflate(Held?-1.4:-2.6,Held?-2:-2.6);
                 var color=SystemParameters.HighContrast?SystemColors.WindowTextBrush:Brushes.White;
                 dc.DrawRoundedRectangle(color,MapPaint.Outline(Ring??Desk.Line,Held?2:1),box,r,r);
             }

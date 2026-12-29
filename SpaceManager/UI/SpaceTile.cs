@@ -246,6 +246,10 @@ namespace SpaceManager
             Write(dc,FileLabel,w-amount,h/2,amount-8,w>=300?13:11.7,Desk.Ink,px,Strong,TextAlignment.Right);
             dc.DrawLine(Outline(Desk.Line,.8),new Point(5,h-.5),new Point(w-4,h-.5));
         }
+        // 受力时轮廓可能越过布局边界，仍由原槽位接收点击。
+        protected override HitTestResult HitTestCore(PointHitTestParameters parameters) =>
+            new Rect(RenderSize).Contains(parameters.HitPoint) ? base.HitTestCore(parameters) : null;
+
         private void DrawTile(DrawingContext dc, double width, double height, double ppd)
         {
             MarkBounds=Rect.Empty;

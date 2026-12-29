@@ -76,7 +76,9 @@ namespace SpaceManager.Tests
                     Require(win.NavigationIsland.IsAncestorOf(win.MoreNav) && win.NavigationIsland.IsAncestorOf(view.BackButton));
                     Require(win.MoreNav.IsHitTestVisible && !win.PersonalNav.IsVisible);
                     Require(view.FilesButton.IsVisible && !win.SetNav.IsVisible && !win.NavigationTail.IsHitTestVisible,"收起状态 "+view.FilesButton.IsVisible+" / "+win.SetNav.IsVisible+" / "+win.NavigationTail.IsHitTestVisible);
-                    Require(!win.ActionsTray.IsVisible,"地图上不应保留空的右栏");
+                    Require(win.ActionsTray.IsVisible && win.ActionsTray.IsAncestorOf(view.CompareButton) &&
+                        win.ActionsTray.IsAncestorOf(view.RefreshButton) && view.Actions.Children.Count==2,
+                        "右侧工具组只保留比较和扫描");
                     Require(win.FindName("Shortcuts")==null && win.FindName("KeepLink")==null && win.FindName("CleanNav")==null);
                     Require(home.FindName("Split")==null && home.FindName("All")==null && home.FindName("Single")==null);
                     Require(typeof(MainWindow).Assembly.GetType("SpaceManager.CleanView")==null &&
@@ -107,6 +109,21 @@ namespace SpaceManager.Tests
                     controls[2].Value=controls[3].Value=100;
                     var draft=Descendants<MapFinishSample>(win.PaneContent).Single().Draft;
                     Require(draft.Opaque && draft.TintPercent==100 && draft!=original);
+                    var tabs=Descendants<RadioButton>(win.PaneContent).Where(b=>b.GroupName=="PaperGroup").ToList();
+                    Eq(tabs.Count,2);
+                    var area=Descendants<FinishPreview>(win.PaneContent).Single();
+                    foreach(string tab in new[]{"自定义","预设","自定义"})
+                    {
+                        tabs.Single(b=>AutomationProperties.GetName(b)==tab).IsChecked=true;
+                        Pump(75);
+                        var choices=Descendants<Button>(win.PaneContent).Where(b=>b.IsVisible).ToList();
+                        if(tab=="自定义")
+                            Require(choices.Select(AutomationProperties.GetName).SequenceEqual(new[]{"选择纯色","选择图片"}));
+                        else Eq(choices.Count,4);
+                        Require(area.IsVisible && area.ActualHeight>=36 && controls[0].IsVisible==(tab=="自定义" && draft.HasPicture));
+                        Require(draft.Opaque && draft.TintPercent==100 && win.MapStyle==original);
+                        Require(win.PaneFoot.IsVisible && Descendants<Button>(win.PaneFoot).Count(b=>b.IsVisible)==3);
+                    }
                     win.HideDrawer();Require(win.MapStyle==original);
                     win.SaveMapStyle(restored);
                     Require(win.Db.Get(MapFinish.Key)==Info.Json(restored));

@@ -5,6 +5,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using System.Collections.Generic;
 using static SpaceManager.MapPaint;
 
 namespace SpaceManager
@@ -38,18 +39,16 @@ namespace SpaceManager
                 (0,dark?"#8AE4EFFB":"#F7FFFFFF"),(.22,dark?"#3BDBF0FF":"#AFFFFFFF"),
                 (.47,dark?"#12637691":"#237182A5"),(.64,dark?"#263E526A":"#19355E8C"),
                 (.90,dark?"#3D9AADC5":"#69EBF8FF"),(1,dark?"#88EFF9FF":"#F6FFFFFF"));
-            colors["ControlSurface"]=Appearance.Gradient(81,
-                (0,dark?"#636880A0":"#A6FFFFFF"),(.48,dark?"#43384961":"#63F8FCFF"),
-                (1,dark?"#5D2C435B":"#6BE2ECF9"));
+            colors["ControlSurface"]=Appearance.Gradient(86,
+                (0,dark?"#48475D77":"#7EFFFFFF"),(1,dark?"#3B2F455C":"#59F1F7FF"));
             colors["DialogSurface"]=Appearance.Gradient(60,
                 (0,dark?"#CB39485D":"#DCFFFFFF"),(.45,dark?"#BF19263C":"#D5F9FBFF"),
                 (1,dark?"#CE222B43":"#CFEAF1FC"));
             colors["MenuSurface"]=Appearance.Gradient(67,
                 (0,dark?"#F1334359":"#F4FFFFFF"),(.44,dark?"#F11B2538":"#F5F9FCFF"),
                 (1,dark?"#F1232D41":"#F0EAF3FE"));
-            colors["ActionSurface"]=Appearance.Gradient(87,
-                (0,"#F5137FFF"),(.45,"#FB046AE1"),(1,"#FB075AC5"));
-            colors["ActionEdge"]=Appearance.Gradient(66,(0,"#75D9F0FF"),(1,"#4E1C4B8A"));
+            colors["ActionSurface"]=Appearance.Gradient(90,(0,"#0C70DD"),(1,"#0760CD"));
+            colors["ActionEdge"]=Brushes.Transparent;
             colors["ActionStripe"] = Brushes.Transparent;
             colors["MeterFill"]=Appearance.Gradient(0,(0,dark?"#578CFF":"#1C5AC2"),
                 (.62,dark?"#42DFFF":"#0079AF"),(1,dark?"#6AFFD9":"#00776B"));
@@ -324,15 +323,28 @@ namespace SpaceManager
         private readonly BitmapSource photo;
         private readonly Size size;
         private readonly double softness;
+        // 同一底片、同一取样原点下复用已冻结的边缘纹理。随底片释放，不跨壁纸取样。
+        private readonly Dictionary<(Rect,double,double,Color,bool,bool),ImageSource> edges=new();
+        private int edgeBytes;
+        internal bool TryEdge((Rect,double,double,Color,bool,bool) key,out ImageSource texture)=>
+            edges.TryGetValue(key,out texture);
+        internal void KeepEdge((Rect,double,double,Color,bool,bool) key,ImageSource texture,int bytes)
+        {
+            const int budget=4*1024*1024;
+            if(bytes>budget || !texture.IsFrozen)return;
+            if(edges.Count>=48 || edgeBytes+bytes>budget){edges.Clear();edgeBytes=0;}
+            edges[key]=texture;
+            edgeBytes+=bytes;
+        }
 
-        internal GlassField(BitmapSource bitmap,Size board,double opacity)
+        internal GlassField(BitmapSource bitmap,Size board,double opacity,byte[] developed=null)
         {
             size=board;
             photo=bitmap;
             width=bitmap.PixelWidth;
             height=bitmap.PixelHeight;
-            pixels=new byte[width*height*4];
-            bitmap.CopyPixels(pixels,width*4,0);
+            pixels=developed??new byte[width*height*4];
+            if(developed==null)bitmap.CopyPixels(pixels,width*4,0);
             sx=width/board.Width;
             sy=height/board.Height;
             softness=opacity;
@@ -354,7 +366,7 @@ namespace SpaceManager
         internal Rect Region(Rect area)=>new Rect((area.X+offset.X)/size.Width,(area.Y+offset.Y)/size.Height,
             area.Width/size.Width,area.Height/size.Height);
         // 同一位置的底图透过玻璃后有轻微放大，临近边缘再叠加曲面折射。
-        internal const double Magnification=1.049,Shoulder=1.174;
+        internal const double Magnification=1.018,Shoulder=1.185;
         internal Brush Surface(Rect area,double magnification=Magnification)
         {
             var box=area;
@@ -363,7 +375,7 @@ namespace SpaceManager
             slice.Freeze();
             return slice;
         }
-        internal void Project(DrawingContext dc,Rect r,Point origin,TranslateTransform body,TranslateTransform edge,double shine)
+        internal void Project(DrawingContext dc,Rect r,Point origin,TranslateTransform body,TranslateTransform edge,double shine,bool lifted=false)
         {
             if(r.Width<5 || r.Height<5)return;
             Brush Image(TranslateTransform move,double scale,double alpha)
@@ -374,7 +386,8 @@ namespace SpaceManager
                     Stretch=Stretch.Fill,Transform=move,Opacity=alpha};
             }
             double radius=GlassArt.Corner(r);
-            dc.DrawRoundedRectangle(Image(body,Magnification,softness),null,r,radius,radius);
+            // 浮起时透过的是底图，避免邻居的字形与拿起的名称叠在一起。
+            dc.DrawRoundedRectangle(Image(body,Magnification,lifted?1:softness),null,r,radius,radius);
             if(r.Width<28 || r.Height<28 || shine==0)return;
             double inset=Math.Min(2,Math.Min(r.Height,r.Width)*.033);
             r.Inflate(-inset,-inset);
@@ -451,7 +464,7 @@ namespace SpaceManager
                 var clear=Color.FromArgb(0,paper.R,paper.G,paper.B);
                 var middle=new Point(.5,.61);
                 var guard=new RadialGradientBrush(paper,clear){Center=middle,GradientOrigin=middle,RadiusX=.88,RadiusY=.90};
-                guard.GradientStops.Add(new GradientStop(paper,.57));
+                guard.GradientStops.Add(new GradientStop(paper,.67));
                 guard.Freeze();
                 Guard=new Strength(guard);
                 Contact=new Pen(Appearance.Gradient(90,(0,"#00061327"),(.46,"#00061327"),
@@ -467,14 +480,14 @@ namespace SpaceManager
                     pen.Freeze();
                     return pen;
                 }
-                Mirror=Metal(1.03,
+                Mirror=Metal(.79,
                     (0,"#B7E6FCFF","#C8F8FFFF"),(.043,"#FCFFFFFF","#FFFFFFFF"),
                     (.09,"#D7FDFFFF","#F3FFFFFF"),(.19,"#5BDAE9FE","#A9FFFFFF"),
                     (.28,"#38678CAA","#3B587288"),(.36,"#21ABBDD4","#292E526F"),
                     (.50,"#5DE1F4FF","#C8FFFFFF"),(.58,"#157592B2","#20597592"),
                     (.72,"#1D415572","#21194C7A"),(.80,"#38ACC2DF","#6C89A2C7"),
                     (.94,"#B5FEFFFF","#F4FFFFFF"),(1,"#E9FFFFFF","#FFFFFFFF"));
-                Contour=Metal(.84,(0,"#47214460","#54456987"),(.13,"#22102337","#21506986"),
+                Contour=Metal(.64,(0,"#47214460","#54456987"),(.13,"#22102337","#21506986"),
                     (.28,"#060E1F41","#0944617D"),(.54,"#18030E1F","#1D3C4D61"),
                     (.71,"#0F07142B","#0B193259"),(.88,"#2F091021","#2828405A"),
                     (1,"#380B1424","#3921445D"));
@@ -546,7 +559,7 @@ namespace SpaceManager
             // 磨砂程度与染色分开。减少色彩浓度时，背景的柔光仍能透过。
             if(!opaque && optical && frost>0)
             {
-                var fog=finishLight.Scatter.At(frost*frost*(crystal!=null?.50:large?.58:.67));
+                var fog=finishLight.Scatter.At(frost*frost*(crystal!=null?.29:large?.36:.44));
                 dc.DrawRoundedRectangle(fog,null,r,radius,radius);
             }
             bool dye=!opaque && finish!=null && finish.Tint!=100;
@@ -581,7 +594,12 @@ namespace SpaceManager
                     washKey = kind;
                 }
                 dc.DrawRoundedRectangle(wash, null, r, radius, radius);
-                if(pigment!=null)dc.DrawRoundedRectangle(pigment,null,r,radius,radius);
+                if(pigment!=null)
+                {
+                    if(finish?.HasPicture==true)dc.PushOpacity(.55);
+                    dc.DrawRoundedRectangle(pigment,null,r,radius,radius);
+                    if(finish?.HasPicture==true)dc.Pop();
+                }
             }
             if(changed)face=(area,field,crystal);
             if(dye)dc.Pop();
@@ -698,16 +716,18 @@ namespace SpaceManager
         private static ImageSource Rasterize(Rect rect, double radius, double scale, Color tint,
             bool dark, GlassField field, bool crystal)
         {
+            var key=(rect,radius,scale,tint,dark,crystal);
+            if(field!=null && field.TryEdge(key,out var cached))return cached;
             int w = Math.Max(1,(int)Math.Round(rect.Width*scale));
             int h = Math.Max(1,(int)Math.Round(rect.Height*scale));
             double pixel = 1/scale, shortSide = Math.Min(w,h)*pixel;
-            double band = Math.Min(6.2,2.24+shortSide*.022);
+            double band = Math.Min(4.1,1.82+shortSide*.016);
             double curvature = Math.Min(radius*scale,.5*Math.Min(w,h));
             double cx = w*.5, cy = h*.5;
             int depthCount = Math.Min(Math.Min(w, h) / 2, (int)Math.Ceiling(band * scale));
             int inset = (int)Math.Ceiling(Math.Max(curvature, depthCount));
             var pixels = new EdgeTexture(w,h,inset,depthCount);
-            double displacement=Math.Min(27,shortSide*.14);
+            double displacement=Math.Min(32,shortSide*.18);
             double strength=(.45+.55*Sat((shortSide-14)/69))*(dark?1:1.08);
             double u0=rect.Left+pixel*.5,v0=rect.Top+pixel*.5;
             void Pixel(int x,int y,double nx,double ny,in Light light,in Profile p)
@@ -715,18 +735,28 @@ namespace SpaceManager
                 double red=0,green=0,blue=0;
                 double through=field==null?0:p.bend*(.98+.14*light.corner);
                 if(through>.005)
-                    field.Sample(u0+x*pixel+(cx-x-.5)*pixel*(1-1/GlassField.Magnification)-nx*p.ray,
-                        v0+y*pixel+(cy-y-.5)*pixel*(1-1/GlassField.Magnification)-ny*p.ray,out blue,out green,out red);
+                {
+                    double u=u0+x*pixel+(cx-x-.5)*pixel*(1-1/GlassField.Magnification)-nx*p.ray;
+                    double v=v0+y*pixel+(cy-y-.5)*pixel*(1-1/GlassField.Magnification)-ny*p.ray;
+                    field.Sample(u,v,out blue,out green,out red);
+                    // 色散只在有折射的薄边分离采样，中央与图标文字完全不拆色。
+                    double shift=Math.Min(1.05,p.ray*.055);
+                    if(shift>.12 && through>.2)
+                    {
+                        field.Sample(u+nx*shift,v+ny*shift,out blue,out _,out _);
+                        field.Sample(u-nx*shift,v-ny*shift,out _,out _,out red);
+                    }
+                }
                 else through=0;
                 double mirror=p.outer*(.026+.40*light.mirror)+p.focus*(.07+.47*light.caustic+.51*light.spark);
                 double silver=p.outer*(1-light.mirror)*(dark?.11:.065);
-                double shade=(p.outer*.055+p.contrast*(dark?.38:.31))*light.shade;
+                double shade=(p.outer*.04+p.contrast*(dark?.27:.21))*light.shade;
                 double caustic=p.focus*(.09+.25*light.caustic)*(crystal?.71:.43);
                 double reflected=mirror+silver+shade+caustic;
                 through*=1-.83*Sat(reflected);
                 double power=through+reflected;
                 if(power<=.001)return;
-                double split=16*p.prism*light.prism*light.spark;
+                double split=7*p.prism*light.prism*light.spark;
                 double white=255*mirror;
                 double alpha=p.edge*Sat(strength*power);
                 pixels.Set(x,y,
@@ -785,7 +815,9 @@ namespace SpaceManager
                     Pixel(x,y,nx,ny,lamp,p);
                 }
             }
-            return pixels.Freeze();
+            var frozen=pixels.Freeze();
+            field?.KeepEdge(key,frozen,pixels.ByteCount);
+            return frozen;
         }
     }
 }

@@ -110,6 +110,7 @@ namespace SpaceManager
         }
         internal void ThemeChanged()
         {
+            Map.DropDriveLayers();
             EndResize();
             Zoom.Stop();
             EndCarry(Carry);
@@ -117,7 +118,7 @@ namespace SpaceManager
             Slide.Stop();
             Reveal.Stop();
             Board.Background=Host?.Wallpaper.Visibility==Visibility.Visible ? Brushes.Transparent : Desk.Paper;
-            // 自定义壁纸不再覆盖深色标题渐变，路径文字沿用窗口符号的局部阴影。
+            // 自定义壁纸上的路径文字沿用窗口符号的局部阴影。
             Trail.Effect=MapCaption.Effect=Host?.WindowButtons.Effect;
             foreach(var label in Trail.Children.OfType<TextBlock>())
                 if(ReferenceEquals(label.Foreground,Usage.Foreground))label.Foreground=Desk.Dim;
@@ -210,10 +211,10 @@ namespace SpaceManager
             bool slide=fromTab && !HasDrag && Slide.Prepare(id);
             try
             {
-                Host.Db.Set("activeVolume",id);
                 Selected=id;Level=category;tail=false;
                 ReloadMap(category=="" && !slide);
                 if(category!="")SettleDrivePage();
+                Host.RememberVolume(id);
                 if(slide)Slide.Start();
                 else if(!returning && !fromTab)Host.FadeView(Space);
             }

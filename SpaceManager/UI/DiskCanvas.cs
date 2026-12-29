@@ -112,7 +112,7 @@ namespace SpaceManager
             DropTarget.Visibility=Visibility.Collapsed;
             DropTarget.AllowDrop=true;
             freeInfo.Focusable=true;
-            freeInfo.Describe("磁盘用量","查看用量与核对状态");
+            freeInfo.Describe("磁盘用量","查看用量与核对状态",showTip:false);
             freeInfo.Click+=(s,e)=>Reconcile?.Invoke();
             freeInfo.Draw=PaintFree;
             OtherUsed.Draw=PaintOther;
@@ -128,6 +128,7 @@ namespace SpaceManager
             if(tail && Group!=null)
                 Remainder=DriveData.Visible(Group,Limit(RenderSize)).LastOrDefault(x=>x.Key=="tail");
             motion=animate;
+            if(!motion && attached?.Matches(this)==true && CanKeepLayer() && Layer==attached.Panel)return;
             Recompose(RenderSize);
         }
         internal void ShowPage(DriveData data,string level,SpaceLeaf[] rows,string note,bool animate,bool patch)
@@ -135,6 +136,8 @@ namespace SpaceManager
             PageObjects=rows;
             PageNote=note;
             if(!patch){Bind(data,level,false,null,"",animate);return;}
+            if(attached?.Matches(this)==true && data==Data && Group==data.Group(level))return;
+            attached=null;
             Data=data;Group=data.Group(level);
             for(int i=0;i<rows.Length;i++)
             {
@@ -206,11 +209,13 @@ namespace SpaceManager
                 {
                     Data = next;
                     Group = group;
+                    attached=null;
+                    var split=Overview?next.Split:null;
                     foreach (var tile in Tiles)
                     {
                         var updated = byKey[tile.Node.Key];
-                        tile.UpdateNode(updated, Group?.Bytes ?? (next.Split.Used??0));
-                        DescribeTile(tile, updated);
+                        tile.UpdateNode(updated, Group?.Bytes ?? (split?.Used??0));
+                        DescribeTile(tile, updated,split);
                     }
                     Layer.SyncNodes();
                     DescribeFree();
@@ -223,7 +228,7 @@ namespace SpaceManager
             Bind(next, level, Remainder != null, null, "", false);
             if (Lines != null) Lines.Move(page - Lines.Page);
         }
-        private void DescribeTile(SpaceTile tile, SpaceNode n)
+        private void DescribeTile(SpaceTile tile, SpaceNode n,UsageSplit split=null)
         {
             string hint = tile.BaseHint;
             if(n.Leaf?.Source is OneScreenLayout.Overflow)hint="点击从剩余项目开始滚动浏览";
@@ -231,8 +236,9 @@ namespace SpaceManager
             if (Overview)
             {
                 string action = n.Name == Kind.Residual && !Data.Classified ? "建立文件索引，核对本盘" : "点击查看明细";
-                if(n.Name==Kind.System)action="只读查看系统文件与已核实的预留空间"+(Data.Split.MissingReserve>0?"。部分预留量暂未取得。":"");
-                string percent=Data.Split.Used.HasValue?Desk.Percent(n.Bytes,Data.Split.Used)+"（占已用空间）":"整卷用量待核实";
+                split??=Data.Split;
+                if(n.Name==Kind.System)action="只读查看系统文件与已核实的预留空间"+(split.MissingReserve>0?"。部分预留量暂未取得。":"");
+                string percent=split.Used.HasValue?Desk.Percent(n.Bytes,split.Used)+"（占已用空间）":"整卷用量待核实";
                 hint = Kind.Display(n.Name) + "   " + tile.CardValue + "   " + percent + "\n" + action;
             }
             else
@@ -246,11 +252,12 @@ namespace SpaceManager
         {
             if(Overview && Data!=null)
             {
-                long basis=Data.Split.Used??0;
+                var split=Data.Split;
+                long basis=split.Used??0;
                 foreach(var t in Tiles)
                 {
                     if(t.Basis==basis)continue;
-                    t.UpdateNode(t.Node,basis);DescribeTile(t,t.Node);
+                    t.UpdateNode(t.Node,basis);DescribeTile(t,t.Node,split);
                 }
             }
             DescribeFree();
@@ -262,6 +269,7 @@ namespace SpaceManager
         {
             Expanded?.Stop();Expanded=null;
             Layer?.Stop();
+            ParkLayer();
             Children.Clear();
             Tiles.Clear();
             Layer=null;
@@ -274,14 +282,15 @@ namespace SpaceManager
                 Children.Add(Lines);
                 Lines.Fit(Math.Max(2,view.Height));
             }
-            else if (Data!=null)
+            else if (Data!=null && !RestoreLayer())
             {
+                var split=Overview?Data.Split:null;
                 var nodes=Group==null?Data.Primary:PageObjects!=null?
                     PageObjects.Select(SpaceNode.One).ToList():DriveData.Visible(Group,shown);
                 foreach(var n in nodes)
                 {
-                    var tile=new SpaceTile(n,Desk.Focus,false,false){Overview=Overview,Basis=Group?.Bytes??(Data.Split.Used??0)};
-                    DescribeTile(tile,n);
+                    var tile=new SpaceTile(n,Desk.Focus,false,false){Overview=Overview,Basis=Group?.Bytes??(split?.Used??0)};
+                    DescribeTile(tile,n,split);
                     Tiles.Add(tile);
                     Attach(tile);
                 }
@@ -289,8 +298,9 @@ namespace SpaceManager
                 {
                     foreach(var t in Tiles.Where(v=>v.Node.Name==Kind.Residual)) t.Inspectable = Data.Disk.Supported;
                 }
-                Layer=new PileLayer(Tiles,motion){Overview=Overview,Comparison=CategoryOnly,Automatic=PageObjects!=null && Automatic,
-                    Dense=PageObjects!=null && (Automatic||ExpandedLayout),Gap=GapFor(view.Width)};
+                Layer=CreateLayer();
+                Layer.Overview=Overview;Layer.Comparison=CategoryOnly;Layer.Automatic=PageObjects!=null && Automatic;
+                Layer.Dense=PageObjects!=null && (Automatic||ExpandedLayout);Layer.Gap=GapFor(view.Width);
                 Children.Add(Layer);
             }
             motion=false;
@@ -421,7 +431,7 @@ namespace SpaceManager
             reading=active?new CapacityReading(Data.SourceDisks):default;
             freeInfo.Describe(active?reading.Title+"，"+reading.Account:"磁盘用量",active?
                 (reading.Known?"彩色表示已用，底轨表示剩余。":"整盘用量未知，仅显示账户可用量。")+
-                "\n"+reading.Account+"，总容量 "+Desk.Amount(reading.Total)+"。\n点击查看用量与核对状态。":"查看用量与核对状态");
+                "\n"+reading.Account+"，总容量 "+Desk.Amount(reading.Total)+"。\n点击查看用量与核对状态。":"查看用量与核对状态",showTip:false);
             freeInfo.InvalidateVisual();
         }
 

@@ -74,6 +74,8 @@ namespace SpaceManager.Tests
                     Math.Abs(map.Free.Width-map.Free.Height)<.01 && map.Region.Left>=map.Free.Right-.01);
                 Require(map.freeInfo.Focusable && name.Contains(Desk.Amount(disk.Available)) &&
                     name.Contains(Desk.Percent(disk.Available, disk.Total)), name);
+                Require(map.freeInfo.ToolTip == null && AutomationProperties.GetHelpText(map.freeInfo).Contains("核对状态"),
+                    "容量环只保留辅助说明");
                 try
                 {
                     var results = map.Data.Applications.Take(1).ToList();
@@ -297,6 +299,9 @@ namespace SpaceManager.Tests
             {
                 window.Navigate(PageId.Settings);
                 Pump(220);
+                var categories = Descendants<RadioButton>(window.ContentArea)
+                    .Where(b => b.GroupName == "SettingsCategories").ToDictionary(AutomationProperties.GetAutomationId);
+                Require(categories.Count == 6);
                 var switches = Descendants<System.Windows.Controls.CheckBox>(window.ContentArea)
                     .Where(b => !string.IsNullOrEmpty(AutomationProperties.GetAutomationId(b)))
                     .ToDictionary(AutomationProperties.GetAutomationId);
@@ -306,6 +311,15 @@ namespace SpaceManager.Tests
                     bool invert = key == "disableMotion" || key == "pauseSpaceHistory";
                     bool Read() => window.Db.Flag(key, key == "detailReferences" || key == "watchIndex");
                     var box = switches[key];
+                    var page = key switch
+                    {
+                        "scanStartup" or "historyTrayOnClose" or "disableMotion" or "expertView" => SettingsPage.General,
+                        "serialScan" or "watchIndex" => SettingsPage.Scan,
+                        _ => SettingsPage.Space
+                    };
+                    categories["settings." + page].IsChecked = true;
+                    Pump(50);
+                    Require(box.IsVisible, key + " 不在指定分类内");
                     bool original = Read();
                     var track = Ui.FindChild<SwitchTrack>(box);
                     Require(track != null && box.IsChecked == (original != invert) && track.On == box.IsChecked, key + " 初始状态不符");

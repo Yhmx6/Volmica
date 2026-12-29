@@ -42,7 +42,7 @@ namespace SpaceManager
                 };
                 tabs.Children.Add(tab);
             }
-            var switcher=new Border{Style=Ui.Style("SegmentBox"),Child=tabs,Padding=new Thickness(2)};
+            var switcher=new Border{Style=Ui.Style("SegmentBox"),Child=SelectionRail.Group(tabs),Padding=new Thickness(2)};
             Ui.Pair(on.Gap(0,0,-13,22),switcher).Gap(0,6).AddTo(body);
             for(int i=0;i<panes.Length;i++)
             {

@@ -30,7 +30,15 @@ namespace SpaceManager
                         foreach(var method in type.GetMethods(flags))
                         {
                             if(watch.ElapsedMilliseconds>205)return;
-                            // 主窗口还包含文件操作、设置等入口，首屏只准备总览与布局。
+                            // 分部类还包含搜索、目录分析、应用列表和文件操作。先按名字过滤，
+                            // 不为非首屏方法读取 IL 或挤占地图排版、材质绘制的预编译时间。
+                            if(type==typeof(HomeView) && method.Name is not
+                                ("ApplySizes" or "Reload" or "SetupLiveView" or "RefreshDriveNumbers"))continue;
+                            if(type==typeof(VolumeScreen) && method.Name is not
+                                ("Attach" or "BuildControls" or "ThemeChanged" or "ReloadMap" or "BuildTabs" or
+                                 "UpdateAllDisks" or "DescribeScan" or "ResizeTabs" or "DrawDisk" or "DrawFiles" or
+                                 "Render" or "ScopeData" or "UpdateTrail" or "UpdateCaption" or "UpdateUsage" or
+                                 "UpdateGlass" or "OnFrostLayout" or "ArrangeOverride" or "RefreshNumbers"))continue;
                             if(type==typeof(MainWindow) && method.Name is not
                                 ("Adapt" or "WindowSized" or "Navigate" or "UseCanvas" or "ConfigureDesktopFrame" or
                                  "PresentPage" or "FitNavigation" or "StyleNavigation" or "OnSourceInitialized"))continue;

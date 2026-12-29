@@ -114,7 +114,7 @@ namespace SpaceManager
             }
             compareColumns=Mode(true,"竖排比较",ToolSymbol.Columns);
             compareRows=Mode(false,"横排比较",ToolSymbol.Rows);
-            Trail.Children.Add(new Border{Style=Ui.Style("SegmentBox"),Padding=new Thickness(2),Child=strip});
+            Trail.Children.Add(new Border{Style=Ui.Style("SegmentBox"),Padding=new Thickness(2),Child=SelectionRail.Group(strip)});
         }
         private double ComparisonHeading=>Math.Max(134,Math.Min(184,ActualWidth*.165));
         private void FitComparison()

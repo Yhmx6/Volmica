@@ -100,6 +100,78 @@ namespace SpaceManager.Tests
                 disk.Online=true;disk.Generation=0;Require(DriveData.ComparisonPart(disk,empty,200)==null);
                 disk.Generation=1;disk.IndexError="演示";Require(DriveData.ComparisonPart(disk,one,200)==null);
             });
+            Case("VM11 • 松手带速度、停住卸力、反向和长距离回程", () =>
+            {
+                var flick = new Flick(new Point(0, 0), 0);
+                flick.Track(new Point(30, 0), 20);
+                var quick = flick.Velocity(26);
+                var still = flick.Velocity(125);
+                Require(quick.X > 1000 && still.Length == 0);
+                var drag = new Vector(50, 0);
+                Require(Flick.Return(drag, quick, 16).X > 50 && Flick.Return(drag, still, 16).X < 50);
+                flick.Track(new Point(5, 0), 37);
+                Require(flick.Velocity(40).X < 0);
+                foreach (var offset in new[] { drag, new Vector(-55, 42), new Vector(1730, -680) })
+                foreach (var speed in new[] { quick, still, new Vector(-2100, 780) })
+                {
+                    Require(Flick.Return(offset, speed, 0) == offset);
+                    for (int ms = 0; ms < GelCarry.DurationMs; ms++)
+                    {
+                        var p = Flick.Return(offset, speed, ms);
+                        Require(Vector.Multiply(p, offset) / offset.Length >= -7.001);
+                    }
+                    Require(Flick.Return(offset, speed, GelCarry.DurationMs - 1).Length < .25);
+                    Require(Flick.Return(offset, speed, GelCarry.DurationMs).Length == 0);
+                }
+            });
+            Case("VM12 • 左右扫过与擦肩判定，邻块轻压后回弹复位", () =>
+            {
+                var a = new Rect(50, 5, 80, 50);
+                var right = new Rect(136, 5, 25, 48);
+                var left = new Rect(8, 5, 37, 48);
+                var forward = new Vector(1, 0);
+                var next = new Rect(190, 5, 80, 50);
+                Require(TileImpulse.Crossing(a, next, right, forward) == 1);
+                Require(TileImpulse.Crossing(a, next, left, forward) == 0);
+                Require(TileImpulse.Crossing(a, new Rect(14, 5, 80, 50), left, -forward) == 1);
+                Require(TileImpulse.Crossing(a, next, new Rect(136, 54, 30, 51), forward) == 0);
+                Require(TileImpulse.Crossing(a, new Rect(53, 5, 80, 50), right, forward) == 0);
+                foreach (var size in new[] { new Size(22, 22), new Size(80, 49), new Size(600, 330) })
+                foreach (var direction in new[] { forward, -forward, new Vector(0, 1), new Vector(0, -1) })
+                {
+                    var p = new Point(direction.X < 0 ? size.Width : 0, direction.Y < 0 ? size.Height : 0);
+                    double Movement(int ms) => Vector.Multiply(TileImpulse.Deform(size, direction, 1, ms).Transform(p) - p, direction);
+                    Require(Movement(0)==0 && Movement(36)>0 && Movement(112)<0 && Movement(305)==0);
+                    for (int ms = 0; ms <= 305; ms++) Require(Math.Abs(Movement(ms)) < 4.1);
+                }
+            });
+            Case("VM13 • 选中透镜支持中途折返，边缘保持在轨道内", () =>
+            {
+                var start = new Rect(.6, .55, 83.8, 30.9);
+                var end = new Rect(189, .55, 49, 30.9);
+                var turn = SelectionRail.Lens(start, end, .4, 239, true);
+                Require(SelectionRail.Lens(turn, start, 0, 239, true)==turn);
+                Require(SelectionRail.Lens(turn, start, 1, 239, true)==start);
+                for (int i = 0; i <= 100; i++)
+                {
+                    var p = SelectionRail.Lens(start, end, i/100d, 239, true);
+                    Require(p.Left>=0 && p.Right<=239.001 && p.Top>=0 && p.Bottom<32);
+                }
+            });
+            Case("VM14 • 设置侧栏纵向滑动有延展，折返和收尾保持在分类区域内", () =>
+            {
+                var first = new Rect(.65, .55, 190.7, 42.9);
+                var last = new Rect(.65, 220.55, 190.7, 42.9);
+                Rect Move(Rect a, Rect b, double t) => SelectionRail.Lens(a, b, t, 192, true, 264);
+                var turn = Move(first, last, .48);
+                Require(turn.Height > 50 && turn.Width < first.Width);
+                Require(Move(turn, first, 0) == turn && Move(turn, first, 1) == first);
+                for (int i = 0; i <= 100; i++)
+                {
+                    foreach (var r in new[] { Move(first, last, i / 100d), Move(turn, first, i / 100d) })
+                        Require(r.Left >= 0 && r.Right <= 192.001 && r.Top >= 0 && r.Bottom <= 264.001);
+                }
+            });
             Case("VM04 • 切盘与选中底色同步，短距离折返不超出整段行程",()=>{
                 double prior=0;
                 for(int i=0;i<=500;i++)

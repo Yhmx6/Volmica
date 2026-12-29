@@ -206,7 +206,8 @@ namespace SpaceManager
             }
             return items;
         }
-        public static Volume VolumeAt(string path)
+        // 浏览目录只需要两次独立的卷标识核对。完整扫描、移动及容量界面仍获取实际读数。
+        internal static (string Id,string Root,string Format,string Label) VolumeIdentity(string path)
         {
             string root = Root(path);
             if (root.Length == 0 || !LocalDrive(root))
@@ -218,12 +219,19 @@ namespace SpaceManager
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             if (!GetVolumeNameForVolumeMountPointW(root, guid, 128))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
+            var id=guid.ToString().TrimEnd('\\')+"-"+serial.ToString("X8",System.Globalization.CultureInfo.InvariantCulture);
+            return (id,root,fs.ToString(),label.ToString());
+        }
+        public static Volume VolumeAt(string path)
+        {
+            var identity=VolumeIdentity(path);
+            string root=identity.Root;
             if (!GetDiskFreeSpaceExW(root, out long available, out long total, out long free))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             long cluster = GetDiskFreeSpaceW(root, out var sectors, out var sectorSize, out _, out _) ? (long)sectors * sectorSize : 0;
             var result = new Volume
             {
-                Id = guid.ToString().TrimEnd('\\') + "-" + serial.ToString("X8", System.Globalization.CultureInfo.InvariantCulture),
+                Id = identity.Id,
                 Root = root,
                 Online = true,
                 Removable = GetDriveTypeW(root) == 2,
@@ -231,8 +239,8 @@ namespace SpaceManager
                 Free = free,
                 Available = available,
                 Cluster = cluster,
-                Format = fs.ToString(),
-                Label = Info.Clean(label.ToString()),
+                Format = identity.Format,
+                Label = Info.Clean(identity.Label),
                 LastSeen = DateTime.UtcNow.Ticks
             };
             DiskReading.Refresh(result);

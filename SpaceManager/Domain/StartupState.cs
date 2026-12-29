@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Threading.Tasks;
 
 namespace SpaceManager
@@ -12,13 +13,22 @@ namespace SpaceManager
         internal readonly Dictionary<string,Preference> Preferences;
         internal readonly bool UnresolvedJobs;
 
-        internal StartupState(Store store,FileIndex index)
+        internal readonly bool DrivesApplied;
+
+        internal static string[] ClassificationTargets(Snapshot snapshot,bool upgrade) =>
+            snapshot.Volumes.Where(v=>v.Supported && v.Generation>0 && v.IndexError==null &&
+                (!upgrade || !(v.RulesVersion??"").StartsWith(LocalClassifier.Edition+"-",StringComparison.Ordinal)))
+                .Select(v=>v.Id).ToArray();
+
+        internal StartupState(Store store,FileIndex index,StartupVolumes drives=null)
         {
             Data=store.ReadSnapshot();
             index.Restore(Data);
             Privacy=PrivateSpace.Read(store.Get(PrivateSpace.Setting),Data);
             Preferences=store.Preferences();
             UnresolvedJobs=store.HasUnresolvedJobs();
+            // 与原顺序一致，先按原快照建立隐私过滤，再合并卷状态。磁盘若尚未返回，不等待。
+            DrivesApplied=drives?.ApplyOrDefer(Data)==true;
         }
     }
 

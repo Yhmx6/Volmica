@@ -10,19 +10,21 @@ using System.Windows.Media.Imaging;
 namespace SpaceManager
 {
     // 切盘只平移内容。盘签、命令栏和背景始终固定，所有方块仍按最终尺寸排版。
-    internal sealed class DriveSlide
+    internal sealed partial class DriveSlide
     {
         private readonly VolumeScreen screen;
         private readonly Image previous=new Image { Stretch=Stretch.Fill, IsHitTestVisible=false, Focusable=false };
         private readonly TranslateTransform incoming=new TranslateTransform(), outgoing=new TranslateTransform();
-        private readonly Stopwatch elapsed=new Stopwatch();
+        private TimeSpan? startFrame,lastFrame;
         private int direction;
         private string origin;
         private int frameDepth;
         private double distance=1;
         internal double TravelTime { get; private set; }=Travel;
         private bool active;
-        private readonly List<(MatrixTransform transform,double x,Size size)> contacts=new List<(MatrixTransform,double,Size)>();
+        private readonly List<MovingTile> arriving=new List<MovingTile>();
+        private List<MovingTile> leaving;
+        private Dictionary<(string key,Rect slot),Matrix> returning;
         internal bool Playing=>active;
 
         internal DriveSlide(VolumeScreen owner)
@@ -75,9 +77,15 @@ namespace SpaceManager
                 string source=active && !reverse && Math.Abs(incoming.X)>1 ? null : screen.Selected;
                 FrameworkElement layer=reverse ? map : screen.Space;
                 int depth=active && !reverse ? frameDepth+1 : 1;
-                ImageSource frame=depth<=4 ? MapFrame.Record(layer) : null;
-                if(frame==null){frame=Rasterize(layer,size,reverse);depth=0;}
+                // 重新转向第三页时保留完整的合成帧，避免把已在动的旧方块再变换一次。
+                var prior=new List<MovingTile>();
+                ImageSource frame=depth>4?null:active && !reverse?MapFrame.Record(layer):
+                    MapFrame.Depart(layer, tile=>CaptureTile(tile,prior));
+                if(frame==null){prior.Clear();frame=Rasterize(layer,size,reverse);depth=0;}
+                var poses=reverse ? SavePositions(leaving) : null;
                 Stop();
+                leaving=prior;
+                returning=poses;
                 frameDepth=depth;
                 distance=left;
                 origin=source;
@@ -130,19 +138,22 @@ namespace SpaceManager
         internal void Start()
         {
             if(!active)return;
-            elapsed.Restart();
+            startFrame=lastFrame=null;
             CompositionTarget.Rendering-=Frame;
             CompositionTarget.Rendering+=Frame;
         }
 
-        // 新旧画面始终相接。前程平滑加速，抵达时留出一段短促的回弹时间。
-        internal const double Travel=280;
+        // 盘签和页面共用主行程，页面到位后只让方块继续回弹。
+        internal const double Travel=312;
         private sealed class SlideEase : IEasingFunction
         {
             public double Ease(double normalizedTime) => Progress(normalizedTime * Travel);
         }
         internal static readonly IEasingFunction Ease = new SlideEase();
-        private const double FirstImpact=206, Spread=32, Settle=112;
+        // 提前 10 ms 开始挤压，给更大幅度的回程留出时间，保持切盘与收尾节奏。
+        private const double FirstImpact=232, Spread=48;
+        private const double Compress=34, Recoil=110, Relax=80;
+        private const double Settle=Compress+Recoil+Relax;
         internal const double Duration=FirstImpact+Spread+Settle;
         internal static double ForDistance(double fraction) =>
             Math.Max(112, Travel*Math.Sqrt(Math.Max(0,Math.Min(1,fraction))));
@@ -151,22 +162,56 @@ namespace SpaceManager
             double t=Math.Max(0,Math.Min(1,ms/Travel));
             return t*t*(3-2*t);
         }
-        internal static Matrix Contact(double ms,int sign,double position,double width,double height,double strength=1)
+        private static (double press, double rebound) ContactWeights(double elapsed)
         {
-            double p=(ms-FirstImpact-Spread*(sign>0?position:1-position))/Settle;
-            if(p<=0 || p>=1 || width<1 || height<1)return Matrix.Identity;
-            // 靠前一列先受力，后一列再跟上。横向的压缩量受可见缝隙限制。
-            double wave=Math.Sin(2*Math.PI*p)*(1-p)*(1-p)*strength;
-            double push=wave*Math.Min(5,width*.049);
+            if(elapsed<Compress)
+            {
+                double t=elapsed/Compress;
+                return (t*t*(3-2*t),0);
+            }
+            if(elapsed<Compress+Recoil)
+            {
+                // 两端速度为零。中间有更长的匀速区，峰值为平均速度的 1.25 倍。
+                double x=2*(elapsed-Compress)/Recoil-1;
+                double t=.5+x*(5-x*x*x*x)/8;
+                return (1-t,t);
+            }
+            double u=(elapsed-Compress-Recoil)/Relax;
+            return (0,(1-u)*(1-u)*(1+2*u-6*u*u));
+        }
+
+        internal static Matrix Contact(double ms,int sign,double position,double width,double height,
+            double strength=1,double edgeSpace=double.PositiveInfinity,
+            double returnSpace=double.PositiveInfinity,double gap=0)
+        {
+            double elapsed=ms-FirstImpact-Spread*(sign>0?position:1-position);
+            if(elapsed<=0 || elapsed>=Settle || width<1 || height<1)return Matrix.Identity;
+            var (press,rebound)=ContactWeights(elapsed);
+
+            // 前冲时挤压腾出空间，回弹时先保证位移，再用剩余边距拉伸。
+            // 在时间曲线之前限制两端的振幅，避免撞到边界后停在峰值上。
+            double squeeze=Math.Min(3.8,width*.019);
+            double inset=squeeze*Math.Max(0,1-gap/width);
+            double forward=Math.Min(Math.Min(7.45,width*.078),Math.Max(0,edgeSpace-.3)+inset);
+            double room=Math.Max(0,returnSpace-.3);
+            double back=Math.Min(Math.Min(3.85,width*.048),room);
+            double stretch=Math.Min(Math.Min(.75,width*.008),room-back);
+            double dx=(back*rebound-forward*press)*strength;
+            double sx=1+2*(stretch*rebound-squeeze*press)*strength/width;
+            double sy=1+(press-.48*rebound)*strength*Math.Min(.016,1.6/height);
             var pose=Matrix.Identity;
-            pose.ScaleAt(1-push/width,1+wave*Math.Min(.021,2/height),width*.5,height*.5);
-            pose.Translate(-sign*push*.55,0);
+            pose.ScaleAt(sx,sy,width*.5,height*.5);
+            pose.Translate(sign*dx,0);
             return pose;
         }
         private void Frame(object sender,EventArgs e)
         {
-            // 内容切换和盘签都已提交。首轮布局计入行程，避免低频回调额外延长尾段。
-            double ms=elapsed.Elapsed.TotalMilliseconds*Travel/TravelTime;
+            // 与盘签一样从首个合成帧计时。布局慢时不跳过起步，同一帧只提交一次矩阵。
+            var now=((RenderingEventArgs)e).RenderingTime;
+            if(now==lastFrame)return;
+            lastFrame=now;
+            startFrame??=now;
+            double ms=(now-startFrame.Value).TotalMilliseconds*Travel/TravelTime;
             if(!active || ms>=Duration || !screen.Space.IsVisible){Stop();return;}
             Pose(ms);
         }
@@ -176,35 +221,17 @@ namespace SpaceManager
             double span=direction*screen.Space.ActualWidth;
             incoming.X=span*distance*(1-Progress(ms));
             outgoing.X=incoming.X-span;
-            if(ms<FirstImpact && contacts.Count==0)return;
-            // 滚动浏览由不同分带承载，只对已排在视口里的方块施加回弹。
-            if(contacts.Count==0)
-            {
-                var map=screen.Map;
-                foreach(var tile in map.Tiles)
-                {
-                    if(tile.Parent is not PileLayer panel || panel.Playing || panel.ActualWidth<=0 ||
-                       tile.RenderTransform is not MatrixTransform transform || transform.IsFrozen || !transform.Matrix.IsIdentity)continue;
-                    var slot=tile.Spot.Slot;
-                    if(slot.Width<1 || slot.Height<1)continue;
-                    if(map.Expanded!=null)
-                    {
-                        double y=Canvas.GetTop(panel)+slot.Top-map.Expanded.VerticalOffset;
-                        if(y>=map.Region.Height || y+slot.Height<=0)continue;
-                    }
-                    double x=(slot.Left+slot.Width*.5)/panel.ActualWidth;
-                    contacts.Add((transform,Math.Max(0,Math.Min(1,x)),slot.Size));
-                }
-            }
-            foreach(var (transform,x,size) in contacts)
-                if(!transform.IsFrozen)transform.Matrix=Contact(ms,direction,x,size.Width,size.Height,Math.Sqrt(distance));
+            if(arriving.Count==0)CollectArrivals();
+            double strength=Math.Sqrt(distance);
+            foreach(var tile in leaving)tile.Pose(ms,direction,strength,false);
+            foreach(var tile in arriving)tile.Pose(ms,direction,strength,true);
         }
         internal void Stop()
         {
             if(!active)return;
             active=false;
             CompositionTarget.Rendering-=Frame;
-            elapsed.Stop();
+            startFrame=lastFrame=null;
             origin=null;
             distance=1;
             TravelTime=Travel;
@@ -212,9 +239,10 @@ namespace SpaceManager
             screen.Map.Sliding=false;
             previous.Source=null;
             frameDepth=0;
-            foreach(var entry in contacts)
-                if(!entry.transform.IsFrozen)entry.transform.Matrix=Matrix.Identity;
-            contacts.Clear();
+            leaving=null;
+            returning=null;
+            foreach(var tile in arriving)tile.Reset();
+            arriving.Clear();
         }
     }
 }

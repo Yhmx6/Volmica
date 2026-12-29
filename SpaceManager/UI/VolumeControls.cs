@@ -21,23 +21,27 @@ namespace SpaceManager
             {
                 bool scan=b==RefreshButton;
                 bool compare=b==CompareButton;
-                if ((scan || compare) && GelPane.Active)
-                    GelPane.Draw(dc, new Rect(.5, .5, w - 1, h - 1), h / 2, new Point(Host.ActualWidth * .65, 0));
-                else if((scan || compare) && GlassArt.Active)
+                // 同一组工具共享一片玻璃，悬停、焦点或比较模式才显出当前按钮。
+                bool chosen=compare && Comparing;
+                if(chosen || b.IsKeyboardFocused || b.IsMouseOver || b.IsPressed)
                 {
-                    ToolbarGlass.Frame(dc,new Size(w,h),(Brush)Host.FindResource("BarSurface"),px,h*.5);
+                    var fill=b.IsPressed?Ui.Color("Mint"):chosen?(Brush)Host.FindResource("NavSelected"):Ui.Color("Hover");
+                    double radius=Appearance.Skin==SkinKind.Gilt?0:h*.5;
+                    dc.DrawRoundedRectangle(fill,b.IsKeyboardFocused?Outline(Desk.Focus,1.5):null,
+                        new Rect(1,1,w-2,h-2),radius,radius);
                 }
-                if(b.IsKeyboardFocused||b.IsMouseOver)
-                    dc.DrawRoundedRectangle(Ui.Color("Hover"),b.IsKeyboardFocused?Outline(Desk.Focus,1.5):null,
-                        new Rect(1,1,w-2,h-2),h*.5,h*.5);
                 bool raised=b.Magnify(dc,w,h);
                 var color=b.IsMouseOver?Desk.Focus:Desk.Ink;
                 if(scan && (GlassArt.Active || GelPane.Active) && scanPending || compare && Comparing)color=Desk.Focus;
-                double edge = Math.Min(20, w * .68);
-                if(compare && w>70)
+                double edge = Math.Min(scan || compare ? 18 : 20, w * .68);
+                if(compare && w>=64)
                 {
-                    ToolGlyph.Draw(dc, symbol, 18, h/2, b.IsPressed && !raised?15:17, color);
-                    Write(dc,Comparing?"退出比较":"分盘比较",31,h/2,w-36,13,color,px,Body);
+                    if(Comparing)Write(dc,"退出比较",1,h/2,w-2,13,color,px,Body,TextAlignment.Center);
+                    else
+                    {
+                        ToolGlyph.Draw(dc, symbol, 18, h/2, b.IsPressed && !raised?15:17, color);
+                        Write(dc,"比较",32,h/2,w-36,13,color,px,Body);
+                    }
                 }
                 else ToolGlyph.Draw(dc, symbol, w / 2, h / 2, b.IsPressed && !raised ? edge * .88 : edge, color);
                 if(raised)dc.Pop();
@@ -78,6 +82,7 @@ namespace SpaceManager
             Host.MapBackSlot.Children.Add(BackButton);
             CompareButton=Tool(Actions,"分盘比较",ToolSymbol.Columns,ToggleComparison,34);
             RefreshButton=Tool(Actions,"扫描磁盘   F5",ToolSymbol.Scan,RefreshScope,34);
+            Host.Header(PageId.Home, Actions, true);
             var scanMenu=RefreshButton.ContextMenu=new ContextMenu();
             scanMenu.Opened+=(s,e)=>{
                 scanMenu.Items.Clear();
@@ -115,6 +120,12 @@ namespace SpaceManager
             AllDisks.Click+=OpenComputer;
             AllDisks.Draw=(dc,w,h,p)=>DrawDisk(dc,AllDisks,null,w,h,p);
             AllSlot.Children.Add(AllDisks);
+            DiskContainer.DiskAt = point =>
+            {
+                bool Hit(MapButton button) => button.IsVisible && button.IsEnabled &&
+                    new Rect(button.TranslatePoint(new Point(), DiskContainer), button.RenderSize).Contains(point);
+                return Hit(AllDisks) ? AllDisks : DiskTabs.Children.OfType<MapButton>().FirstOrDefault(Hit);
+            };
             InstallDiskMenu(AllDisks,EveryDisk);
             Map.ContextMenu=new ContextMenu();
             Map.ContextMenuOpening+=(s,e)=>{
@@ -152,11 +163,14 @@ namespace SpaceManager
                 arrow.Width=tight?23:26;
                 arrow.Margin=tight?new Thickness():new Thickness(2,0,2,0);
             }
-            CompareButton.Width=width>=980?94:34;
-            CompareButton.Margin=RefreshButton.Margin=tight?new Thickness():new Thickness(2,0,2,0);
+            CompareButton.Width=CompareWidth(width);
+            RefreshButton.Width=36;
+            CompareButton.Margin=RefreshButton.Margin=new Thickness();
             Segment.Width=n*unit;
             Segment.Visibility=Ui.Show(n>0);
         }
+        private static double CompareWidth(double width)=>width>=880?68:36;
+        internal static double ActionWidth(double width)=>CompareWidth(width)+36+8;
         internal static double TabWidth(double width)=>width<700?28:width<820?35:width<880?40:width<1120?46:51;
         internal static double AllWidth(double width)=>width<700?42:width<820?50:width<880?72:85;
         private long allTotal,allAvailable,allUsed;
@@ -267,7 +281,7 @@ namespace SpaceManager
             double radius=gilt?0:GlassArt.Active?16:15;
             bool on=hover || selected;
             Brush ink = d?.Online == false && !(on && gilt) ? Desk.Dim :
-                on && (gilt || GelPane.Active) && !SystemParameters.HighContrast ? (Brush)Host.FindResource("NavInk") : Desk.Ink;
+                on && !SystemParameters.HighContrast ? (Brush)Host.FindResource("NavInk") : Desk.Ink;
             bool drawSelection = hover || catalogSelection == true;
             Brush fill = drawSelection ? (Brush)Host.FindResource("NavSelected") :
                 !selected && button.IsMouseOver ? Ui.Color("Hover") : null;
@@ -295,9 +309,7 @@ namespace SpaceManager
             {
                 if(GlassArt.Active && on)
                 {
-                    var halo=track;halo.Inflate(.55,1);
-                    dc.DrawRoundedRectangle(Brush(Desk.Dark?"#284DB6FF":"#20528FFF"),null,halo,2.5,2.5);
-                    dc.DrawRoundedRectangle(Brush(Desk.Dark?"#72D8FF":"#0872C7"),null,track,1,1);
+                    dc.DrawRoundedRectangle(Brush(Desk.Dark?"#88D9FF":"#0865CA"),null,track,1,1);
                 }
                 else if (GelPane.Active)
                 {

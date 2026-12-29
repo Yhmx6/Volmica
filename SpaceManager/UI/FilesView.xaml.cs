@@ -133,13 +133,11 @@ namespace SpaceManager
         private bool armed, draggingNow, initialized, reading;
         private List<FileRow> Selected() => Listing.SelectedItems.Cast<FileRow>().ToList();
         internal string DirectoryPath => current;
-        internal FilesView(MainWindow owner)
+        internal FilesView(MainWindow owner,bool prepareOnly=false)
         {
             host = owner;
             InitializeComponent();
             WheelMotion.Attach(Listing);
-            host.Header(PageId.Files,ViewStrip);
-            host.Header(PageId.Files,FileActions,true);
             SetupSelection();
             Ui.AlignHeader(Listing, FileColumns);
             Listing.SizeChanged+=(s,e)=>QueueCardFit();
@@ -148,16 +146,28 @@ namespace SpaceManager
             Order.ItemsSource = new[] { "文件夹优先", "大小降序", "最近修改", "名称升序", "名称降序", "大小升序", "最早修改", "按扩展名" };
             Order.SelectedIndex = 0;
             searchDelay.Tick += (s, e) => { searchDelay.Stop(); FilterFiles(); if(!reading)host.ShowResults(Listing); };
-            initialized = true;
+            if(!prepareOnly)AttachCommands();
+        }
+        internal void AttachCommands()
+        {
+            if(initialized)return;
+            host.Header(PageId.Files,ViewStrip);
+            host.Header(PageId.Files,FileActions,true);
             // 旧版 fileMap 不再作为可选布局，已有卡片偏好仍会保留。
             if (host.Db.Flag("tiles",false))
                 TileMode.IsChecked = true;
             else ListMode.IsChecked = true;
+            initialized=true;
+            ApplyViewMode(false);
         }
         private void ViewMode(object sender, RoutedEventArgs e)
         {
             if (!initialized)
                 return;
+            ApplyViewMode(true);
+        }
+        private void ApplyViewMode(bool save)
+        {
             FinishPick(true);
             bool tile = TileMode.IsChecked == true;
             FileColumns.Visibility = Ui.Show(!tile);
@@ -165,7 +175,7 @@ namespace SpaceManager
             Listing.ItemTemplate = tile ? (DataTemplate)FindResource("TileTemplate") : lineTemplate;
             Listing.ItemsPanel = tile ? (ItemsPanelTemplate)FindResource("TilePanel") : lines;
             Listing.Padding = tile ? new Thickness(7, 7, 6, 4) : new Thickness(0);
-            host.Db.Toggle("tiles", tile);
+            if(save)host.Db.Toggle("tiles", tile);
             if(IsVisible && !reading && Listing.Items.Count>0)host.FadeView(Listing);
             if(tile)QueueCardFit();
             if (Listing.SelectedItem != null)
@@ -266,7 +276,7 @@ namespace SpaceManager
                 contextFolder=contextScope=targetPath=targetKey="";
                 UpdateIntro();
             }
-            source.Clear();Listing.ItemsSource=null;
+            source=new List<FileRow>();Listing.ItemsSource=null;
         }
         public void Reload()
         {
@@ -282,7 +292,7 @@ namespace SpaceManager
                 loading?.Cancel();
                 current = currentId = currentKey = Address.Text = "";
                 Up.IsEnabled=false;Prev.IsEnabled=target.FromHome;
-                source.Clear();
+                source=new List<FileRow>();
                 Listing.ItemsSource = null;
                 if(target.List) ListMode.IsChecked = true;
                 Search.Clear();
@@ -308,17 +318,25 @@ namespace SpaceManager
         private async void RestoreFolder(int ticket)
         {
             var first=host.Data.Volumes.FirstOrDefault(v=>v.Supported);
-            string last=host.Db.Get("lastFolder"),volume=host.Db.Get("lastFolderVolume");
-            bool candidate=!string.IsNullOrWhiteSpace(last) && !host.Privacy.Path(volume,last);
+            var visibility=host.Privacy;
             reading=true;
             ShowNote("正在读取目录…");
-            // 上次浏览的卷可能已断开。只在线程池核对路径和卷，不带入资料库、控件或可变快照。
-            bool valid=candidate && await Task.Run(()=>
+            // 使用导航时的隐私视图，不在界面线程等待偏好写入或卷连接。
+            var db=host.Db;
+            var (last,volume,valid)=await Task.Run(()=>
             {
-                try{return Ntfs.VolumeAt(last).Id==volume && Ntfs.SafeParents(last,out _) && Directory.Exists(last);}
-                catch(Exception ex) when(Discovery.Recoverable(ex)){return false;}
+                try
+                {
+                    string path=db.Get("lastFolder"),id=db.Get("lastFolderVolume");
+                    bool usable=!string.IsNullOrWhiteSpace(path) && !visibility.Path(id,path) &&
+                        Ntfs.VolumeIdentity(path).Id==id && Ntfs.SafeParents(path,out _) && Directory.Exists(path);
+                    return (path,id,usable);
+                }
+                catch(Exception ex) when(Discovery.Recoverable(ex) || ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+                {return ("","",false);}
             });
             if(ticket!=folderVisit)return;
+            if(visibility!=host.Privacy){RestoreFolder(ticket);return;}
             reading=false;
             if(valid)_=GoAsync(last,false,0,volume);
             else if(first!=null)_=GoAsync(first.Root,false,0,first.Id);
@@ -490,7 +508,6 @@ namespace SpaceManager
             var selected=same ? new HashSet<string>(Selected().Where(x=>!string.IsNullOrEmpty(x.Identity)).Select(x=>x.Identity+"|"+x.Name),Info.CI) : new HashSet<string>();
             unavailable=false;
             var policy = new FilePolicy(host.Data, host.Db.DirectoryPath);
-            var tags = host.Db.TaggedFiles().ToDictionary(x => x.Entity, Info.CI);
             reading = true;
             Listing.IsEnabled = false;
             if(!quiet)
@@ -503,20 +520,25 @@ namespace SpaceManager
             try
             {
                 var visibility=host.Privacy;
-                var result = await Task.Run(() =>
+                // 只对比发布后不再改动的行字段。换目录或隐私变化时换掉列表，避免并发清空。
+                var priorRows=quiet?source:null;
+                Task<(string volume,List<FileRow> input,List<FileLabel> relocated,string folderKey,
+                    IReadOnlyDictionary<string,(string Path,string Tag)> tags,bool unchanged)> ReadDirectory()=>Task.Run(() =>
                 {
                     if (!Ntfs.SafeParents(normalized, out string why))
                         throw new IOException(why);
                     if (!Directory.Exists(normalized))
                         throw new IOException("找不到此文件夹");
-                    var v = Ntfs.VolumeAt(normalized);
-                    if (!v.Supported)
+                    var v = Ntfs.VolumeIdentity(normalized);
+                    if (!Info.CI.Equals(v.Format,"NTFS"))
                         throw new IOException("仅支持浏览本机 NTFS 卷。");
                     if ((expectedVolume!=null && v.Id!=expectedVolume) || (same && oldId != "" && v.Id != oldId))
                         throw new IOException("原盘已离线，当前盘符指向另一卷。请重新选择磁盘。");
                     var folderKey=Ntfs.Fact(normalized).TagKey;
                     if(visibility.Path(v.Id,normalized,folderKey))throw new IOException("此位置已在本程序中隐藏。");
                     if (!string.IsNullOrEmpty(expectedKey) && expectedKey!=folderKey) throw new IOException("目录已被替换，请重新选择位置。");
+                    token.ThrowIfCancellationRequested();
+                    var tags = host.Db.FolderTags();
                     var input = new List<FileRow>();
                     var relocated = new List<FileLabel>();
                     var protectedThis = policy.ProtectedReason(normalized, true) != "";
@@ -565,15 +587,43 @@ namespace SpaceManager
                         }
                         if(!item.Indirect || !visibility.Path(v.Id,row.Path))input.Add(row);
                     }
-                    if(Ntfs.VolumeAt(normalized).Id!=v.Id || Ntfs.Fact(normalized).TagKey!=folderKey) throw new IOException("读取期间目录已变化。");
-                    return (v, input, relocated,folderKey);
-                }, token);
-                if (token.IsCancellationRequested || loading != cts)
-                    return;
-                if(quiet && source.Count==result.input.Count && source.Zip(result.input,(a,b)=>
-                    a.Identity==b.Identity && a.Path==b.Path && a.Tags==b.Tags && a.Stamp==b.Stamp &&
-                    a.Length==b.Length && a.Marker==b.Marker && a.Folder==b.Folder && a.Link==b.Link &&
-                    a.Protected==b.Protected && a.Preview?.Changed==b.Preview?.Changed).All(equal=>equal))
+                    var end=Ntfs.VolumeIdentity(normalized);
+                    if(end.Id!=v.Id || !Info.CI.Equals(end.Format,"NTFS") || Ntfs.Fact(normalized).TagKey!=folderKey)
+                        throw new IOException("读取期间目录已变化。");
+                    bool unchanged=priorRows!=null && priorRows.Count==input.Count;
+                    for(int i=0;unchanged && i<input.Count;i++)
+                    {
+                        token.ThrowIfCancellationRequested();
+                        var a=priorRows[i];
+                        var b=input[i];
+                        unchanged=a.Identity==b.Identity && a.Path==b.Path && a.Tags==b.Tags && a.Stamp==b.Stamp &&
+                            a.Length==b.Length && a.Marker==b.Marker && a.Folder==b.Folder && a.Link==b.Link &&
+                            a.Protected==b.Protected && a.Preview?.Changed==b.Preview?.Changed;
+                    }
+                    return (v.Id,input,relocated,folderKey,tags,unchanged);
+                },token);
+                var result=await ReadDirectory();
+                if(token.IsCancellationRequested || loading!=cts)return;
+                // 后台增量发布也会重建隐私视图。仅在本次访问中重试，不发布旧视图的行。
+                int retries=0;
+                while(visibility!=host.Privacy || !host.Db.TagsCurrent(result.tags))
+                {
+                    if(visibility!=host.Privacy)
+                    {
+                        visibility=host.Privacy;
+                        priorRows=null;
+                        source=new List<FileRow>();
+                        Listing.ItemsSource=null;
+                        Listing.Visibility=Visibility.Hidden;
+                        ShowNote("正在读取目录…");
+                    }
+                    if(++retries>2)throw new IOException("读取期间视图多次变化，请刷新。");
+                    result=await ReadDirectory();
+                    if(token.IsCancellationRequested || loading!=cts)return;
+                    if(visibility==host.Privacy && !host.Db.TagsCurrent(result.tags))
+                        throw new IOException("读取期间文件标签已变化，请刷新。");
+                }
+                if(result.unchanged && ReferenceEquals(priorRows,source))
                 {
                     reading=false;
                     Listing.IsEnabled=true;
@@ -595,7 +645,7 @@ namespace SpaceManager
                 searchDelay.Stop();
                 if(restore!=null)Order.SelectedIndex=restore.Order;
                 current = normalized;
-                currentId = result.v.Id;
+                currentId = result.volume;
                 currentKey = result.folderKey;
                 Address.Text = normalized;
                 Address.ToolTip = normalized;
@@ -610,11 +660,7 @@ namespace SpaceManager
                 else if(!string.IsNullOrEmpty(targetPath) && Ntfs.Same(normalized,contextFolder))
                     host.Toast("未找到原文件，位置或身份可能已变化。没有自动选择同名文件。",true);
                 host.Db.ObserveTagLocations(result.relocated);
-                if (!host.IsTest)
-                {
-                    host.Db.Set("lastFolderVolume", currentId);
-                    host.Db.Set("lastFolder", normalized);
-                }
+                if(!host.IsTest && (!same || oldId!=currentId))host.RememberFolder(currentId,normalized);
                 reading = false;
                 Listing.IsEnabled = true;
                 FilterFiles();
@@ -643,7 +689,7 @@ namespace SpaceManager
                     }
                     else
                     {
-                        source.Clear();
+                        source=new List<FileRow>();
                         Listing.ItemsSource = null;
                         ShowNote(Info.ShortError(e) + "\n可以从上面的快捷位置重新选择。");
                     }

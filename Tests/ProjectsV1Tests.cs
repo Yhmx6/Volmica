@@ -144,7 +144,7 @@ namespace SpaceManager.Tests
                             Require(list.Items.Count==2 && list.ActualHeight>100);
                             Eq(Descendants<ComboBox>(preview).Single().Items.Count,3);
                             var labels=Descendants<TextBlock>(preview).Select(x=>x.Text).ToArray();
-                            Require(labels.Any(t=>t.Contains("峰值")) && labels.Any(t=>t.Contains("约余 155 GiB")));
+                            Require(labels.Any(t=>t.Contains("峰值")) && labels.Any(t=>t.Contains("约余 155 G")));
                             if(size.Item1>1000)Shot((FrameworkElement)preview.Content,"show-move");
                             else Shot((FrameworkElement)preview.Content,"show-move-small");
                         }

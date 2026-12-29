@@ -120,6 +120,26 @@ namespace SpaceManager
         private TextBlock choosing;
         private readonly DockPanel detail=new DockPanel();
         private readonly Grid content=new Grid();
+        private readonly Grid body=new Grid();
+        private readonly StackPanel readingList=new StackPanel { HorizontalAlignment=HorizontalAlignment.Center, VerticalAlignment=VerticalAlignment.Center, Visibility=Visibility.Collapsed };
+        private int listVersion=-1;
+        private (int version,List<CollectionInfo> rows,string selected) prepared;
+        private bool requested;
+        // 空闲时只准备清单与计数，不加载成员或路径。真正访问仍然核对本实例版本。
+        internal async void PrepareList()
+        {
+            int version=host.Db.CollectionVersion;
+            try
+            {
+                var db=host.Db;
+                var result=await Task.Run(()=>(version,db.Collections(),db.Get("selectedCollection")));
+                if(!requested && version==db.CollectionVersion)prepared=result;
+            }
+            catch(Exception ex) when(Discovery.Recoverable(ex) || ex is InvalidOperationException or Microsoft.Data.Sqlite.SqliteException)
+            {
+                // 预取失败不影响导航。实际访问时仍走可重试的正常查询。
+            }
+        }
         private readonly TextBlock summary=LibraryUi.Trimmed("",13,"Dim");
         private TextBlock count, warning;
         private StackPanel matchInfo;
@@ -148,7 +168,7 @@ namespace SpaceManager
             var root=new Grid();Content=root;
             var shelfTools=new DockPanel();
             var create=LibraryUi.Tool(ToolSymbol.Add,"新建合集","新建合集",()=>host.NameShelf(null,Activate));
-            var body=new Grid().AddTo(root);
+            body.AddTo(root);
             body.ColumnDefinitions.Add(left);
             body.ColumnDefinitions.Add(new ColumnDefinition());
             var side=new DockPanel();
@@ -164,6 +184,7 @@ namespace SpaceManager
             mainPane=LibraryUi.Bordered(detail,15).AddTo(body);
             Grid.SetColumn(mainPane,1);
             start.AddTo(root);
+            readingList.AddTo(root);
             new EmptyArt { Subject=EmptySubject.Collection, Width=82, Height=82 }.Gap(0,10).AddTo(start);
             Ui.Text("还没有合集","SectionTitle","Ink",17).AddTo(start);
             Ui.Btn("新建合集",()=>host.NameShelf(null,Activate),"Primary",ToolSymbol.Add).Gap(16).AddTo(start);
@@ -175,6 +196,7 @@ namespace SpaceManager
         }
         private void Adapt()
         {
+            if(readingList.Visibility==Visibility.Visible)return;
             bool blank=list.Count==0;
             bool browse=Compact && showShelves;
             start.Visibility=Ui.Show(blank);
@@ -196,6 +218,7 @@ namespace SpaceManager
         }
         public void FocusSearch()
         {
+            if(readingList.Visibility==Visibility.Visible)return;
             if(list.Count==0){start.Children.OfType<Button>().First().Focus();return;}
             var box=(Compact && showShelves) || !memberSearch.IsVisible ? filter : find;
             if(!box.IsVisible && back?.IsVisible==true){Browse();return;}
@@ -206,9 +229,58 @@ namespace SpaceManager
         internal bool CanResume()
         {
             if(Loading || Selected?.Count>0 && members.Count==0)return false;
-            // 成员的卷、路径和身份由快照及索引决定，单独核对本机合集清单的增删改。
-            var current=host.Db.Collections();
-            return list.Select(x=>(x.Id,x.Changed,x.Count,x.Name)).SequenceEqual(current.Select(x=>(x.Id,x.Changed,x.Count,x.Name)));
+            return listVersion==host.Db.CollectionVersion && readingList.Visibility!=Visibility.Visible;
+        }
+        // 热返回只看版本。发生增删改时在后台统计，不展示失效的旧成员或旧操作。
+        internal async void OpenPage()
+        {
+            Stop();
+            var version=host.Db.CollectionVersion;
+            requested=true;
+            var warm=prepared;
+            prepared=default;
+            if(warm.rows!=null && warm.version==version)
+            {
+                list=warm.rows;
+                listVersion=version;
+                active??=warm.selected;
+                ShowList();
+                return;
+            }
+            if(listVersion==version && readingList.Visibility!=Visibility.Visible)
+            {
+                ShowSelection();Adapt();return;
+            }
+            using var source=loading=new CancellationTokenSource();
+            start.Visibility=body.Visibility=Visibility.Collapsed;
+            readingList.Children.Clear();
+            LibraryUi.Trimmed("正在读取合集…",13,"Dim").AddTo(readingList);
+            readingList.Visibility=Visibility.Visible;
+            try
+            {
+                var result=await Task.Run(()=>
+                {
+                    var shelves=host.Db.Collections();
+                    source.Token.ThrowIfCancellationRequested();
+                    return (shelves,selected:host.Db.Get("selectedCollection"));
+                },source.Token);
+                if(loading!=source || host.Current!=PageId.Collections)return;
+                loading=null;
+                if(version!=host.Db.CollectionVersion){OpenPage();return;}
+                list=result.shelves;
+                listVersion=version;
+                active??=result.selected;
+                ShowList();
+            }
+            catch(OperationCanceledException)when(source.IsCancellationRequested){}
+            catch(Exception error)
+            {
+                if(loading!=source || host.Current!=PageId.Collections)return;
+                readingList.Children.Clear();
+                Ui.Explanation("无法读取合集。"+Info.ShortError(error),"Body","Ochre").AddTo(readingList);
+                Ui.Btn("重试",OpenPage,"Flat").Gap(12).AddTo(readingList);
+            }
+            finally{if(loading==source)loading=null;}
         }
         internal void Activate(string id)
         {
@@ -218,8 +290,17 @@ namespace SpaceManager
         {
             if(host.Current!=PageId.Collections)return;
             Stop();
+            var version=host.Db.CollectionVersion;
             list=host.Db.Collections();
+            listVersion=version;
             active??=host.Db.Get("selectedCollection");
+            ShowList();
+        }
+        private void ShowList()
+        {
+            readingList.Visibility=Visibility.Collapsed;
+            readingList.Children.Clear();
+            body.Visibility=Visibility.Visible;
             if(Selected==null)active=list.FirstOrDefault()?.Id;
             summary.Text=list.Count+" 个合集";
             summary.ToolTip="跨盘访问原件，不复制文件";
@@ -307,7 +388,7 @@ namespace SpaceManager
                     return result;
                 },source.Token);
                 if(loading!=source || host.Current!=PageId.Collections || active!=chosen.Id)return;
-                if(data!=host.Data){Reload();return;}
+                if(data!=host.Data || listVersion!=host.Db.CollectionVersion){OpenPage();return;}
                 loading=null;BindMembers(next);
             }
             catch(OperationCanceledException){}

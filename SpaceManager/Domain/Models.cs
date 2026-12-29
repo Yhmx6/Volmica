@@ -26,20 +26,27 @@ namespace SpaceManager
             using var hash = SHA256.Create();
             return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(value.ToUpperInvariant())), 0, 16).Replace("-", "").ToLowerInvariant();
         }
-        public static string Bytes(long? length, int digits = 1)
+        // 地图和详情共用 1024 进制，分别保留原有的精度和未知值文案。
+        private static readonly string[] byteUnits = { "B", "KiB", "MiB", "G", "T", "PiB", "EiB" };
+        internal static string ByteUnit(int power) => byteUnits[power];
+        internal static (double value, int power) ScaleBytes(long length)
         {
-            if (!length.HasValue)
-                return "未核实";
-            var n = (double)length.Value;
-            var units = new[] { "B", "KiB", "MiB", "GiB", "TiB", "PiB", "EiB" };
+            double n = length;
             int i = 0;
-            while (Math.Abs(n) >= 1024 && i < units.Length - 1)
+            while (Math.Abs(n) >= 1024 && i < byteUnits.Length - 1)
             {
                 n /= 1024;
                 i++;
             }
+            return (n, i);
+        }
+        public static string Bytes(long? length, int digits = 1)
+        {
+            if (!length.HasValue)
+                return "未核实";
+            var (n, i) = ScaleBytes(length.Value);
             string fmt = i == 0 ? "N0" : (digits > 1 ? "0.##" : "0.#");
-            return n.ToString(fmt, CultureInfo.InvariantCulture) + " " + units[i];
+            return n.ToString(fmt, CultureInfo.InvariantCulture) + " " + ByteUnit(i);
         }
         public static string Signed(long b) => (b > 0 ? "+" : "") + Bytes(b);
         public static string Duration(long ms)

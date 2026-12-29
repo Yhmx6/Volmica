@@ -69,6 +69,9 @@ namespace SpaceManager.Tests
             }
             if (args.Length == 1 && args[0] == "map-data-only")
             {
+                RunId=Guid.NewGuid().ToString("N");
+                Root=Path.Combine(Environment.CurrentDirectory,"qa-samples","map-"+RunId);
+                Directory.CreateDirectory(Root);
                 Case("BR01 • Volmica 程序标识与旧版资料目录",()=>{
                     var assembly=typeof(MainWindow).Assembly;
                     var info=FileVersionInfo.GetVersionInfo(assembly.Location);
@@ -99,6 +102,10 @@ namespace SpaceManager.Tests
                 LibraryScrollChecks();
                 ComparisonDataChecks();
                 DriveSlideChecks();
+                DriveCacheChecks();
+                PageCacheChecks();
+                StartupCacheChecks();
+                SessionCacheChecks();
                 VisualMotionChecks();
                 GlassOpticsChecks();
                 PrivateSpaceChecks();
@@ -114,6 +121,22 @@ namespace SpaceManager.Tests
                     v.Free=80;v.Capacity=new DiskCapacity{CallerOnly=true};
                     Require(!new CapacityReading(new[]{v,new Volume{Online=true,Total=2400,Free=38}}).Known);
                     v.Online=false;Require(!new CapacityReading(new[]{v}).Known);
+                });
+                Case("CAP02 • G 和 T 沿用二进制换算，小容量、未知值及对账精度不变",()=>
+                {
+                    const long g=1L<<30, t=1L<<40;
+                    Eq(Info.Bytes(g),"1 G");Eq(Info.Bytes(t),"1 T");
+                    Eq(Info.Bytes(g+g/2,2),"1.5 G");Eq(Info.Signed(g),"+1 G");
+                    Eq(Info.Bytes(-t),"-1 T");Eq(Info.Bytes(0),"0 B");
+                    Eq(Info.Bytes(1024),"1 KiB");Eq(Info.Bytes(1L<<20),"1 MiB");
+                    Eq(Info.Bytes(null),"未核实");Eq(Desk.Amount(null),"待核实");
+                    Eq(Desk.Amount(-g),"0 B");Eq(Desk.Amount(g),"1 G");Eq(Desk.Amount(t),"1 T");
+                    Eq(Desk.Amount(t+t/4),"1.25 T");Eq(Desk.Amount(1L<<50),"1 PiB");
+                    Eq(UsageSplit.Comparable(3*t/2,2*t),"1536 G");
+                    Eq(UsageSplit.Comparable(1,t),"<0.01 G");Eq(UsageSplit.Comparable(-1,t),"−<0.01 G");
+                    var v=new Volume{Online=true,Total=2*t,Free=16*g,Available=15*g};
+                    var r=new CapacityReading(new[]{v});
+                    Require(r.Title.Contains("1.98 T") && r.Title.Contains("16 G") && r.Account.Contains("15 G"));
                 });
                 Case("NB07 • 无窗口读取外观配置，损坏时回到默认",()=>
                 {

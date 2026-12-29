@@ -49,7 +49,7 @@ namespace SpaceManager
         internal static readonly string[] Products={"WeGame","Steam","DaVinci Resolve","QQMusic","Visual Studio Code","Microsoft Edge","Google Chrome","Blender",
             ProductCatalog.Brown,ProductCatalog.Music,ProductCatalog.Hyper,ProductCatalog.Nte,ProductCatalog.Silver,ProductCatalog.Endfield,ProductCatalog.Arknights,
             ProductCatalog.MiHoYo,ProductCatalog.Zenless,ProductCatalog.Genshin,ProductCatalog.StarRail};
-        private static readonly string[] Size={"<1MiB","1-10MiB","10-100MiB","100MiB-1GiB","1-10GiB","10-50GiB","50-100GiB",">=100GiB"};
+        private static readonly string[] Size={"<1MiB","1-10MiB","10-100MiB","100MiB-1G","1-10G","10-50G","50-100G",">=100G"};
         private static readonly string[] Count={"1-9","10-99","100-999","1000-9999","10000-99999","100000+"};
         private static string Band(long n)=>Count[n<10?0:n<100?1:n<1000?2:n<10000?3:n<100000?4:5];
         private static string BandSize(long n)=>Size[n<1048576?0:n<10485760?1:n<104857600?2:n<(1L<<30)?3:n<(10L<<30)?4:n<(50L<<30)?5:n<(100L<<30)?6:7];

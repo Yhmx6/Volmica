@@ -123,7 +123,7 @@
  </Style>
  <Style x:Key="Quiet" TargetType="Button" BasedOn="{StaticResource Flat}">
   <Setter Property="Background" Value="Transparent"/><Setter Property="BorderBrush" Value="Transparent"/>
-  <Setter Property="Padding" Value="8,4"/><Setter Property="MinHeight" Value="30"/><Setter Property="Foreground" Value="{DynamicResource Sub}"/>
+  <Setter Property="Padding" Value="8,4"/><Setter Property="MinHeight" Value="30"/><Setter Property="Foreground" Value="{DynamicResource QuietInk}"/>
  </Style>
  <Style x:Key="ToolIcon" TargetType="Button" BasedOn="{StaticResource Quiet}">
   <Setter Property="Width" Value="35"/><Setter Property="Height" Value="32"/>
@@ -191,7 +191,7 @@
    <ControlTemplate.Triggers>
     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Surface" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
     <Trigger Property="IsChecked" Value="True">
-     <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SegmentSurface}"/><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Edge}"/>
+     <Setter TargetName="Surface" Property="Background" Value="{DynamicResource SegmentSurface}"/><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource SegmentEdge}"/>
      <Setter Property="Foreground" Value="{DynamicResource Green}"/><Setter Property="FontWeight" Value="SemiBold"/>
     </Trigger>
     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Surface" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
@@ -280,6 +280,36 @@
    </ControlTemplate.Triggers>
   </ControlTemplate></Setter.Value></Setter>
  </Style>
+ <Style x:Key="SettingsCategory" TargetType="RadioButton">
+  <Setter Property="Cursor" Value="Hand"/>
+  <Setter Property="Foreground" Value="{DynamicResource Ink}"/>
+  <Setter Property="FontSize" Value="14"/>
+  <Setter Property="Template">
+   <Setter.Value><ControlTemplate TargetType="RadioButton">
+    <Border x:Name="Item" Background="Transparent" BorderBrush="Transparent" BorderThickness="1.5"
+            CornerRadius="{DynamicResource RailInset}" Padding="{TemplateBinding Padding}">
+     <ContentPresenter HorizontalAlignment="{TemplateBinding HorizontalContentAlignment}" VerticalAlignment="Center"/>
+    </Border>
+    <ControlTemplate.Triggers>
+     <Trigger Property="IsMouseOver" Value="True"><Setter TargetName="Item" Property="Background" Value="{DynamicResource Hover}"/></Trigger>
+     <Trigger Property="IsChecked" Value="True">
+      <Setter TargetName="Item" Property="Background" Value="{DynamicResource SegmentSurface}"/>
+      <Setter TargetName="Item" Property="BorderBrush" Value="{DynamicResource SegmentEdge}"/>
+      <Setter Property="Foreground" Value="{DynamicResource Accent}"/>
+      <Setter Property="FontWeight" Value="SemiBold"/>
+     </Trigger>
+     <Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="Item" Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+    </ControlTemplate.Triggers>
+   </ControlTemplate></Setter.Value>
+  </Setter>
+ </Style>
+ <DataTemplate x:Key="SettingCaption">
+  <StackPanel Margin="0,6">
+   <TextBlock Text="{Binding}" TextWrapping="Wrap"/>
+   <TextBlock Text="{Binding Tag,RelativeSource={RelativeSource AncestorType=CheckBox}}" Visibility="{DynamicResource SettingsHint}"
+              FontSize="12.5" Foreground="{DynamicResource Sub}" TextWrapping="Wrap" Margin="0,3,0,0"/>
+  </StackPanel>
+ </DataTemplate>
  <Style x:Key="PreferenceToggle" TargetType="CheckBox">
   <Setter Property="Foreground" Value="{DynamicResource Ink}"/><Setter Property="Cursor" Value="Hand"/>
   <Setter Property="Margin" Value="0"/><Setter Property="FontSize" Value="14.5"/><Setter Property="MinHeight" Value="48"/>
@@ -533,7 +563,8 @@
         <Thumb.Template>
          <ControlTemplate TargetType="Thumb">
           <Grid Background="Transparent">
-           <local:GlassKnob Ring="{TemplateBinding BorderBrush}" Held="{TemplateBinding IsDragging}" IsHitTestVisible="False"/>
+           <local:GlassKnob Ring="{TemplateBinding BorderBrush}" IsHitTestVisible="False"
+                            Held="{Binding IsMouseCaptureWithin, RelativeSource={RelativeSource AncestorType={x:Type Slider}}}"/>
           </Grid>
           <ControlTemplate.Triggers>
            <Trigger Property="IsMouseOver" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>

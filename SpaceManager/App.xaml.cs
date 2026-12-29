@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Security.Principal;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Threading;
 
@@ -13,7 +14,8 @@ namespace SpaceManager
         private bool owned;
         private EventWaitHandle activation;
         private RegisteredWaitHandle listener;
-        protected override void OnStartup(StartupEventArgs e)
+        private Store openingStore;
+        protected override async void OnStartup(StartupEventArgs e)
         {
             base.OnStartup(e);
             if (!DesktopWindows.CanStart(DesktopWindows.Current, Environment.Is64BitProcess))
@@ -40,8 +42,11 @@ namespace SpaceManager
             var trace=SupportSummary.Begin(LogArea.App);
             try
             {
-                var store = new Store(Info.DefaultData);
-                var main = new MainWindow(store);
+                // 单实例检查通过后，卷枚举、数据库打开和首屏方法预热互不等待。
+                var drives=new StartupVolumes(Ntfs.Drives);
+                FirstView.Prepare();
+                openingStore=await Task.Run(()=>new Store(Info.DefaultData));
+                var main=await SpaceManager.MainWindow.OpenAsync(openingStore,drives);
                 if (Array.Exists(e.Args, a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase)))
                 {
                     main.ShowActivated = false;
@@ -55,6 +60,7 @@ namespace SpaceManager
                         Dispatcher.BeginInvoke(new Action(main.Reveal));
                 }, null, Timeout.Infinite, false);
                 main.Show();
+                openingStore=null; // 窗口已接管，启动异常则在应用退出、窗口关闭后释放。
                 trace.End();
             }
             catch (Exception ex)
@@ -91,6 +97,7 @@ namespace SpaceManager
         }
         protected override void OnExit(ExitEventArgs e)
         {
+            openingStore?.Dispose();
             listener?.Unregister(null);
             activation?.Dispose();
             if (owned)

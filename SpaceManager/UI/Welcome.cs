@@ -15,7 +15,7 @@ namespace SpaceManager
         private System.Collections.Generic.Dictionary<string,string> welcomeRoots;
         internal bool OfferWelcome()
         {
-            if(Db.Flag("startedLocal5") || Db.Flag("offeredIndex3") || Data.Volumes.Any(v=>v.Generation>0))return false;
+            if(Data.Volumes.Any(v=>v.Generation>0) || Db.Flag("startedLocal5") || Db.Flag("offeredIndex3"))return false;
             LoadWelcomeDrives();
             WelcomeCard.Capture(ContentArea);
             Rail.IsEnabled=ContentArea.IsEnabled=false;

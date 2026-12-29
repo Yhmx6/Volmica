@@ -5,7 +5,7 @@
   <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition/></Grid.RowDefinitions>
   <local:FrostLayer x:Name="Diffused" Grid.RowSpan="2"/>
   <Grid x:Name="TitleStrip" HorizontalAlignment="Center" VerticalAlignment="Center" Height="38" shell:WindowChrome.IsHitTestVisibleInChrome="True">
-   <Grid.ColumnDefinitions><ColumnDefinition Width="0"/><ColumnDefinition Width="Auto"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
+   <Grid.ColumnDefinitions><ColumnDefinition Width="0"/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
    <Button Name="BackButton" ToolTip="返回上一个位置   Alt + ←" AutomationProperties.Name="返回" Style="{StaticResource Quiet}" Width="32" Height="32" MinHeight="0" Padding="0" Margin="0,0,4,0" Click="BackClicked" Visibility="Collapsed"><local:ToolbarLens Width="30" Height="30"><local:ToolGlyph Symbol="Back" Width="21" Height="21"/></local:ToolbarLens></Button>
    <local:GlassTray Grid.Column="1" Style="{DynamicResource RailGroup}">
    <local:SelectionRail x:Name="DiskContainer" HorizontalAlignment="Left" Height="32">
@@ -18,7 +18,8 @@
     <StackPanel x:Name="NextGroup" Grid.Column="3" VerticalAlignment="Center"/>
    </local:SelectionRail>
    </local:GlassTray>
-   <StackPanel Name="Actions" Grid.Column="2" Margin="3,0,0,0" Orientation="Horizontal" VerticalAlignment="Center"/>
+   <!-- 工具键保留 34 DIP 命中高度，和 32 DIP 盘签共用等高的外框。 -->
+   <StackPanel Name="Actions" Margin="0,-1" Orientation="Horizontal" VerticalAlignment="Center"/>
   </Grid>
   <Grid x:Name="AddressLine" Margin="14,0,14,4" MinHeight="30">
    <Grid.Style>
@@ -76,7 +77,19 @@
     <StackPanel x:Name="PageStrip" Orientation="Horizontal" Grid.Column="1" VerticalAlignment="Center"
                 Visibility="{Binding Visibility,ElementName=SpaceTools}">
      <StackPanel Name="DensityTools" Visibility="Collapsed" Orientation="Horizontal" Margin="6,0,0,0" VerticalAlignment="Center">
-      <Button Name="ExpandAll" Click="ToggleExpanded" Content="一屏总览" Margin="3,0,0,0" Style="{StaticResource Quiet}" MinWidth="86" MinHeight="34" Padding="12,4" FontSize="13"/>
+      <Button Name="ExpandAll" Click="ToggleExpanded" Content="一屏总览" Margin="3,0,0,0" Style="{StaticResource Quiet}" MinWidth="86" MinHeight="34" Padding="7,4" FontSize="13">
+       <Button.ContentTemplate>
+        <DataTemplate>
+         <StackPanel Orientation="Horizontal">
+          <local:ToolGlyph x:Name="Mode" Width="16" Height="16" Symbol="Fit" Margin="0,0,5,0"/>
+          <TextBlock Text="{Binding}" VerticalAlignment="Center"/>
+         </StackPanel>
+         <DataTemplate.Triggers>
+          <DataTrigger Binding="{Binding}" Value="滚动浏览"><Setter TargetName="Mode" Property="Symbol" Value="Rows"/></DataTrigger>
+         </DataTemplate.Triggers>
+        </DataTemplate>
+       </Button.ContentTemplate>
+      </Button>
      </StackPanel>
     </StackPanel>
   </Grid>

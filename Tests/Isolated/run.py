@@ -12,7 +12,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1]
-CASES = 'startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper busyexit busycancel applist burst preference prefowner'.split()
+CASES = 'startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper busyexit busycancel applist burst preference prefowner exitdrive privatepage'.split()
 
 
 def require(value, reason):

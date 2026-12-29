@@ -106,6 +106,28 @@ namespace SpaceManager.Tests
                 Require(Frost.DominantColor(new byte[]{100,0,0,0})==null);
                 Require(Frost.DarkInk(teal) && Frost.DarkInk(white) && !Frost.DarkInk(black));
             });
+            Case("GL08 • 透射底图保留中性色，扩展色差且不剪断明暗层次", () =>
+            {
+                foreach (bool dark in new[] { true, false })
+                {
+                    var color = new byte[] { 126, 115, 86, 255 };
+                    Glass.Develop(color, dark, false);
+                    Require(color[0]-color[2]==56 && color[3]==255);
+                    var pixels = new byte[256 * 4];
+                    for (int i=0; i<256; i++)
+                    {
+                        pixels[i*4]=pixels[i*4+1]=pixels[i*4+2]=(byte)i;
+                        pixels[i*4+3]=255;
+                    }
+                    Glass.Develop(pixels, dark, true);
+                    for (int i=0; i<pixels.Length; i+=4)
+                    {
+                        Require(pixels[i]==pixels[i+1] && pixels[i]==pixels[i+2] && pixels[i+3]==255);
+                        Require(i==0 || pixels[i]>=pixels[i-4]);
+                        Require(dark ? pixels[i]<=105 : pixels[i]>=154);
+                    }
+                }
+            });
             Case("GL07 • 八个分类的满档配色独立，深浅模式均保留文字对比度",()=>
             {
                 foreach(bool dark in new[]{false,true})

@@ -125,6 +125,7 @@ namespace SpaceManager
         }
         internal void HistoryUpdated()
         {
+            DiscardWarmRows();
             if(!Software)return;
             UpdateHistoryStatus();
             bool reorder=false;
@@ -259,19 +260,52 @@ namespace SpaceManager
             int index=host.Data.Volumes.FindIndex(d=>d.Id==ActiveVolume);
             if(index>=0)firstDrive=index/3*3;
         }
+        // 仅为第一次进入应用页准备已登记项。分片运行，不取图、不查盘，只用内存中的使用记录。
+        // 目录归属、排序和历史以实际打开时的快照为准。未做完时也可以消费已完成的前缀。
+        private readonly List<(Installed app,AppRow row)> warmRows=new List<(Installed,AppRow)>();
+        internal void DiscardWarmRows()=>warmRows.Clear();
+        internal bool WarmRows()
+        {
+            if(FilterBox.ItemsSource==null){PrepareList();return true;}
+            if(host.History==null || ActiveVolume!="" || Limit!=Kind.App)return false;
+            var apps=host.Data.Apps;
+            int count=Math.Min(apps.Count,512);
+            var clock=System.Diagnostics.Stopwatch.StartNew();
+            for(int i=0;i<16 && warmRows.Count<count;i++)
+            {
+                var app=apps[warmRows.Count];
+                warmRows.Add((app,RegisteredRow(app,"",Kind.App)));
+                if(clock.Elapsed.TotalMilliseconds>=2)break;
+            }
+            return warmRows.Count<count;
+        }
+        private AppRow RegisteredRow(Installed app,string volume,string category)
+        {
+            if(!app.On(volume) || host.Privacy.Owner(app.Id))return null;
+            host.Prefs.TryGetValue(app.Id,out var pref);
+            var purpose=AppPurpose.Resolve(app,pref);
+            return purpose.Name==category
+                ? new AppRow(app,host.Data,pref,volume,host.History.Find(app.Id),host.History.Loaded,purpose)
+                : null;
+        }
+
         private List<AppRow> For(string volume)
         {
             string category=Limit;
             var rows=new List<AppRow>();
             var known=new HashSet<string>(host.Data.Apps.Select(a=>a.Id),Info.CI);
             if(Software)
-                foreach(var app in host.Data.Apps.Where(a=>a.On(volume) && !host.Privacy.Owner(a.Id)))
+            {
+                bool prepared=volume=="" && category==Kind.App;
+                for(int i=0;i<host.Data.Apps.Count;i++)
                 {
-                    host.Prefs.TryGetValue(app.Id,out var pref);
-                    var purpose=AppPurpose.Resolve(app,pref);
-                    if(purpose.Name==category)
-                        rows.Add(new AppRow(app,host.Data,pref,volume,host.History.Find(app.Id),host.History.Loaded,purpose));
+                    var app=host.Data.Apps[i];
+                    var row=prepared && i<warmRows.Count && warmRows[i].app==app
+                        ? warmRows[i].row : RegisteredRow(app,volume,category);
+                    if(row!=null)rows.Add(row);
                 }
+            }
+            DiscardWarmRows();
             // 扫描识别但没有卸载登记的应用和游戏也要在管理页可见。仅有文件归属的对象不进入使用统计。
             foreach(var disk in host.Data.Volumes.Where(d=>volume==""?d.Online:d.Id==volume))
             {

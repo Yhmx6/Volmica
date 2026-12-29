@@ -62,7 +62,7 @@ namespace SpaceManager
             if(shuttingDown || !Idle())return;
             var sample=Data;
             var panel=new StackPanel();
-            var min=new ComboBox{Width=130,ItemsSource=new[]{"至少 100 MiB","至少 1 GiB","全部大小"},SelectedIndex=threshold};
+            var min=new ComboBox{Width=130,ItemsSource=new[]{"至少 100 MiB","至少 1 G","全部大小"},SelectedIndex=threshold};
             var mode=new ComboBox{Width=130,ItemsSource=new[]{"只看缺失","共用图标","待核实","查看全部"},SelectedIndex=filter};
             AutomationProperties.SetName(min,"图标核对大小");AutomationProperties.SetName(mode,"图标核对结果");
             var query=new TextBox{MinWidth=110,MinHeight=32,VerticalContentAlignment=VerticalAlignment.Center,ToolTip="按应用或游戏名称查找"};

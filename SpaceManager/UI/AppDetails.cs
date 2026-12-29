@@ -103,7 +103,7 @@ namespace SpaceManager
             var guide = new StackPanel();
             Ui.Text("磁盘已用来自 Windows 的整卷读数。应用实测只汇总可归属的已分配字节，硬链接去重，跨应用引用单列。", "Body", "Sub", 13).AddTo(guide);
             Ui.Text("在线索引合计只包含有有效索引的磁盘。个人文件、系统元数据、快照、访问限制以及扫描期间的写入都可能产生差额。差额不代表可释放空间。", "Body", "Sub", 13).Gap(8).AddTo(guide);
-            Ui.Text("扫描器只读文件属性，不沿联接重复计算。“≥”表示还有不可读取或离线的部分。登记估计仅供参考。1 GiB 为 1024³ 字节。", "Body", "Sub", 13).Gap(8).AddTo(guide);
+            Ui.Text("扫描器只读文件属性，不沿联接重复计算。“≥”表示还有不可读取或离线的部分。登记估计仅供参考。1 G 为 1024³ 字节，1 T 为 1024 G。", "Body", "Sub", 13).Gap(8).AddTo(guide);
             Ui.Disclosure("计量口径与差额", guide).Gap(14, 0, -6, -6).AddTo(content);
             var bottom = Ui.Row(Ui.Btn("返回", HideDrawer), Ui.Btn("重新扫描应用", async () => { if (!Idle()) return; HideDrawer(); await Scan(); }, "Primary").Gap(0, 0, 10));
             bottom.HorizontalAlignment = HorizontalAlignment.Right;
@@ -217,7 +217,7 @@ namespace SpaceManager
             if ((a.PackageFamily??"").StartsWith("WorkBuddyShareTarget_",StringComparison.OrdinalIgnoreCase))
                 Ui.Explanation("已核实 WorkBuddy 的分享组件。主程序的安装状态需要另行确认，工作资料和模型独立计量并保留。").Gap(7).AddTo(sheet);
             var segments = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1 };
-            new Border { Style = Ui.Style("SegmentBox"), Child = segments, HorizontalAlignment = HorizontalAlignment.Stretch }.Gap(14, 3).AddTo(sheet);
+            new Border { Style = Ui.Style("SegmentBox"), Child = SelectionRail.Group(segments), HorizontalAlignment = HorizontalAlignment.Stretch }.Gap(14, 3).AddTo(sheet);
             var pages = new StackPanel[4];
             var tabs = new RadioButton[4];
             var titles = new[] { "空间占用", "位置明细", "分类", "使用与管理" };

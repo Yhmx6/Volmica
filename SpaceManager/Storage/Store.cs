@@ -172,17 +172,33 @@ CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
         {
             Execute("INSERT OR REPLACE INTO meta(k,v) VALUES ($0,$1)", tx, key, value ?? "");
         }
-        // 交互热路径不可逐个按钮访问 SQLite。只缓存本实例的动效开关，成功写入后同步更新。
+        // 按钮绘制及关闭路径不等待数据库的写锁。仅缓存本实例的高频选项，成功写入后同步更新。
         private bool? motionDisabled;
+        private bool? trayOnClose;
+        private bool? lowSpaceHint;
+        internal bool LowSpaceHint=>lowSpaceHint??=Flag("lowSpaceHint");
+        internal bool TrayOnClose=>trayOnClose??=Flag("historyTrayOnClose");
         internal bool MotionDisabled=>motionDisabled??=Flag("disableMotion");
         public void Set(string key, string value)
         {
             Put(key,value,null);
             if(key=="disableMotion")motionDisabled=value=="1";
+            if(key=="historyTrayOnClose")trayOnClose=value=="1";
+            if(key=="lowSpaceHint")lowSpaceHint=value=="1";
         }
         public string Get(string key, string fallback = "") => (Scalar("SELECT v FROM meta WHERE k=$0", key) as string) ?? fallback;
         public bool Flag(string key, bool fallback = false) => Get(key, fallback ? "1" : "0") == "1";
         public void Toggle(string key, bool value) => Set(key, value ? "1" : "0");
+        internal void SaveBrowsePosition(string selected,string volume,string folder)
+        {
+            if(folder==null){if(selected!=null)Set("activeVolume",selected);return;}
+            Transaction(tx=>
+            {
+                if(selected!=null)Put("activeVolume",selected,tx);
+                Put("lastFolderVolume",volume,tx);
+                Put("lastFolder",folder,tx);
+            });
+        }
         public long Number(string key, long fallback = 0) => long.TryParse(Get(key), out var v) ? v : fallback;
 
         // 主库、发布副本和单卷恢复记录都会进入相同的界面。所有会转换为日期的读数都要先核对。
@@ -329,6 +345,22 @@ CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
             if(PreferenceDamaged(id))throw new InvalidDataException("这条应用偏好异常，已保留原记录。请先核对备份。");
             Execute("DELETE FROM preferences WHERE app=$0",null,id);
         }
+        // 文件页只按身份查找，不需要标签管理页的 SQL 排序。发布后只读，目录枚举在锁外进行。
+        private volatile IReadOnlyDictionary<string,(string Path,string Tag)> folderTags;
+        internal IReadOnlyDictionary<string,(string Path,string Tag)> FolderTags()
+        {
+            lock(gate)
+            {
+                if(disposed)throw new ObjectDisposedException("数据文件");
+                if(folderTags!=null)return folderTags;
+                var entries=new Dictionary<string,(string Path,string Tag)>(Info.CI);
+                Query("SELECT entity,path,tag FROM filetags",r=>entries.Add(r.GetString(0),(r.GetString(1),r.GetString(2))));
+                return folderTags=entries;
+            }
+        }
+        internal bool TagsCurrent(IReadOnlyDictionary<string,(string Path,string Tag)> snapshot)=>
+            snapshot!=null && ReferenceEquals(snapshot,folderTags);
+
         public void Tag(string entity, string path, string text)
         {
             if (string.IsNullOrEmpty(entity))
@@ -337,6 +369,7 @@ CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
                 Execute("DELETE FROM filetags WHERE entity=$0", null, entity);
             else
                 Execute("INSERT OR REPLACE INTO filetags(entity,path,tag) VALUES ($0,$1,$2)", null, entity, path, Info.Clean(text, 180));
+            folderTags=null;
         }
         public Dictionary<string, string> FileTags()
         {
@@ -360,6 +393,7 @@ CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
                 foreach (var item in moved)
                     Execute("UPDATE filetags SET path=$0 WHERE entity=$1", tx, item.Path, item.Entity);
             });
+            folderTags=null;
         }
         public void TransferTags(IEnumerable<(string From, string To, string Path, bool RemoveOriginal)> moves)
         {
@@ -377,6 +411,7 @@ CREATE INDEX IF NOT EXISTS review_identity ON review_log(vol,entity,seq);
                         Execute("DELETE FROM filetags WHERE entity=$0", tx, t.From);
                 }
             });
+            folderTags=null;
         }
         public string Integrity() => Convert.ToString(Scalar("PRAGMA quick_check"), System.Globalization.CultureInfo.InvariantCulture);
         internal string UpgradeSource {get;private set;}="";

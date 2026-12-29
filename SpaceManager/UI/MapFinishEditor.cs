@@ -64,31 +64,20 @@ namespace SpaceManager
         internal void EditMapStyle()
         {
             var f=MapStyle.Copy();
-            var body=new StackPanel();
-            var demo=new FinishPreview().AddTo(body);
-            var modes=new UniformGrid{Columns=2,Rows=1,Width=186};
-            var switcher=new Border{Style=Ui.Style("SegmentBox"),Child=modes};
-            var wallpaper=Ui.Text("壁纸","Hint","Ink",14);
-            wallpaper.FontWeight=FontWeights.SemiBold;
-            wallpaper.VerticalAlignment=VerticalAlignment.Center;
-            var heading=Ui.Pair(wallpaper,switcher).AddTo(body);
-            var presets=new UniformGrid{Columns=4,Rows=1}.AddTo(body);
-            var customs=new UniformGrid{Columns=2,Rows=1}.AddTo(body);
-            var presetTab=new RadioButton{Style=Ui.Style("Segment"),Content="预设",GroupName="PaperGroup",MinHeight=30}.AddTo(modes);
-            var customTab=new RadioButton{Style=Ui.Style("Segment"),Content="自定义",GroupName="PaperGroup",MinHeight=30}.AddTo(modes);
-            AutomationProperties.SetName(presetTab,"预设");
-            AutomationProperties.SetName(customTab,"自定义");
-            var status=Ui.Text("","Hint","Sub",13).Gap(4,4).AddTo(body);
-            status.TextTrimming=TextTrimming.CharacterEllipsis;
-            status.TextWrapping=TextWrapping.NoWrap;
-            var glassTitle=Ui.Text("玻璃效果","Hint","Ink",14).AddTo(body);
-            glassTitle.FontWeight=FontWeights.SemiBold;
-            var sliders=new StackPanel().AddTo(body);
+            var body=new FinishLayout(this);
+            RadioButton Tab(string label)
+            {
+                var tab=new RadioButton{Style=Ui.Style("Segment"),Content=label,GroupName="PaperGroup",MinHeight=30}.AddTo(body.Modes);
+                AutomationProperties.SetName(tab,label);
+                return tab;
+            }
+            var presetTab=Tab("预设");
+            var customTab=Tab("自定义");
             var reset=Ui.Btn("恢复默认",null,"Quiet");
             reset.HorizontalAlignment=HorizontalAlignment.Left;
             reset.MinWidth=92;
             var updateRows=new List<Action>();
-            var choicesByMode=new Dictionary<string,Button>();
+            var choicesByMode=new Dictionary<string,(Button button,Border swatch,ToolGlyph check)>();
             var apply=Ui.Btn("应用",()=>Try(()=>{ SaveMapStyle(f); HideDrawer(); }),"Primary");
             apply.MinWidth=88;
             var done=new StackPanel{Orientation=Orientation.Horizontal};
@@ -97,46 +86,40 @@ namespace SpaceManager
             bool updating=false;
             bool loading=false;
             int revision=0;
-            Slider blur=null;
             void Group(bool custom)
             {
-                presets.Visibility=Ui.Show(!custom);
-                customs.Visibility=Ui.Show(custom);
-                status.Visibility=Ui.Show(custom && f.Custom);
-                ((Grid)blur.Parent).Visibility=Ui.Show(custom && f.Mode=="picture");
-                Fit(this,null);
+                body.Presets.Visibility=Ui.Show(!custom);
+                body.Customs.Visibility=Ui.Show(custom);
+                body.ShowBlur(custom && f.HasPicture);
+                bool missing=f.Mode=="picture" && !f.HasPicture;
+                body.Status.Text=f.Mode switch
+                {
+                    "picture"=>missing?"图片不可用，请重选":System.IO.Path.GetFileName(f.Path),
+                    "color"=>f.Color,
+                    _=>Array.Find(MapFinish.Backgrounds,x=>x.Key==f.Mode).Name
+                };
+                body.Status.SetResourceReference(TextBlock.ForegroundProperty,missing?"Ochre":"Sub");
+                body.Status.ToolTip=body.Status.Text;
+                body.Notice.Visibility=Visibility.Collapsed;
             }
             void Paint()
             {
-                demo.Paint(f);
+                body.Preview.Paint(f);
                 apply.IsEnabled=!loading && (f.Mode!="picture" || f.Picture!=null);
             }
-            Slider Row(string caption,int maximum,Action<int> change,Func<int> read,string suffix="%")
+            Slider Row(string caption,int maximum,Action<int> change,Func<int> read,string suffix="%",bool background=false)
             {
-                var name=Ui.Text(caption,"Hint","Ink",14);
-                var number=Ui.Text("","Hint","Sub",13);
-                name.VerticalAlignment=number.VerticalAlignment=VerticalAlignment.Center;
-                number.TextAlignment=TextAlignment.Right;
-                var track=new Slider{Style=Ui.Style("FinishSlider"),Minimum=0,Maximum=maximum,IsMoveToPointEnabled=true,
-                    TickFrequency=1,SmallChange=1,LargeChange=5,IsSnapToTickEnabled=true,
-                    VerticalAlignment=VerticalAlignment.Center,MinHeight=25};
-                AutomationProperties.SetName(track,caption);
-                var row=new Grid{Margin=new Thickness(0,8,0,6)};
-                foreach(int units in new[]{100,0,56})row.ColumnDefinitions.Add(new ColumnDefinition{
-                    Width=units==0?new GridLength(1,GridUnitType.Star):new GridLength(units)});
-                Grid.SetColumn(track,1);Grid.SetColumn(number,2);
-                name.AddTo(row);track.AddTo(row);number.AddTo(row);row.AddTo(sliders);
+                var track=body.AddTrack(caption,maximum,suffix,background).Track;
                 track.ValueChanged+=(s,e)=>
                 {
-                    number.Text=(int)track.Value+suffix;
                     if(updating)return;
                     change((int)track.Value);
                     Paint();
                 };
-                updateRows.Add(()=>{track.Value=read();number.Text=(int)track.Value+suffix;});
+                updateRows.Add(()=>track.Value=read());
                 return track;
             }
-            blur=Row("背景模糊",48,x=>f.Blur=x,()=>f.Blur,"");
+            Row("背景模糊",48,x=>f.Blur=x,()=>f.Blur,"",background:true);
             Row("磨砂强度",100,x=>f.FrostLevel=x,()=>f.FrostLevel).ToolTip="调节背景的柔化程度和玻璃表面的散射。";
             Row("方块不透明度",100,x=>f.OpacityPercent=x,()=>f.OpacityPercent).ToolTip="向右拖动可减少透出的壁纸。50% 是标准玻璃，100% 完全不透底。";
             Row("色彩浓度",100,x=>f.TintPercent=x,()=>f.TintPercent).ToolTip="50% 是标准染色。两项都拉满时，分类显示实色，应用沿用图标主色。";
@@ -146,7 +129,6 @@ namespace SpaceManager
                 if(updating)return;
                 revision++;loading=false;
                 Group(custom);
-                status.Text=f.Mode=="color"?f.Color:f.Picture==null?"图片不可用，请重新选择。":System.IO.Path.GetFileName(f.Path);
                 Paint();
             }
             presetTab.Checked+=(s,e)=>Switch(false);
@@ -159,19 +141,17 @@ namespace SpaceManager
                 Group(customTab.IsChecked==true);
                 foreach(var option in choicesByMode)
                 {
-                    var choice=option.Value;
-                    bool selected=option.Key==f.Mode;
-                    if(choice.Content is StackPanel face && face.Children[0] is Border swatch)
-                    {
-                        var preset=f.Copy();
-                        preset.Mode=option.Key;
-                        swatch.Background=preset.Paper();
-                    }
-                    choice.Style=Ui.Style(selected?"Primary":"Quiet");
+                    var (choice,swatch,check)=option.Value;
+                    bool selected=option.Key==f.Mode && (f.Mode!="picture" || f.HasPicture);
+                    var preset=f.Copy();
+                    preset.Mode=option.Key;
+                    swatch.Background=preset.Paper();
+                    if(option.Key=="picture" && swatch.Child!=null)
+                        swatch.Child.Visibility=Ui.Show(f.Picture==null);
+                    check.Visibility=selected?Visibility.Visible:Visibility.Hidden;
                     choice.FontWeight=selected?FontWeights.SemiBold:FontWeights.Normal;
                     AutomationProperties.SetItemStatus(choice,selected?"已选择":"");
                 }
-                status.Text=f.Mode=="color"?f.Color:f.Picture==null?"图片不可用，请重新选择。":System.IO.Path.GetFileName(f.Path);
                 updating=false;
                 Paint();
             }
@@ -189,7 +169,10 @@ namespace SpaceManager
                 {
                     var dialog=new OpenFileDialog{Title="选择本机背景图片",Filter="图片|*.jpg;*.jpeg;*.png;*.bmp",CheckFileExists=true};
                     if(dialog.ShowDialog(this)!=true){Sync();return;}
-                    status.Text="正在读取图片…";status.Visibility=Visibility.Visible;
+                    body.Status.Text="正在读取图片…";
+                    body.Status.SetResourceReference(TextBlock.ForegroundProperty,"Sub");
+                    body.Status.ToolTip=null;
+                    body.Notice.Visibility=Visibility.Collapsed;
                     loading=true;apply.IsEnabled=false;
                     try
                     {
@@ -203,8 +186,8 @@ namespace SpaceManager
                         if(token!=revision || PaneContent.Content!=body)return;
                         loading=false;
                         Sync();
-                        status.Text=ex is System.IO.InvalidDataException ? ex.Message:"图片无法打开，请重新选择。";
-                        status.Visibility=Visibility.Visible;
+                        body.Notice.Text=ex is System.IO.InvalidDataException ? ex.Message:"图片无法打开，请重新选择。";
+                        body.Notice.Visibility=Visibility.Visible;
                         return;
                     }
                     loading=false;
@@ -216,37 +199,23 @@ namespace SpaceManager
             {
                 bool custom=value is "picture" or "color";
                 var label=value=="picture"?"选择图片":value=="color"?"选择纯色":name;
-                var button=Ui.Btn(label,()=>Choose(value),"Quiet").AddTo(custom?customs:presets);
-                choicesByMode.Add(value,button);
-                var swatch=new Border{Width=custom?34:25,Height=18,CornerRadius=new CornerRadius(6),
+                var button=Ui.Btn(label,()=>Choose(value),custom?"Flat":"Quiet").AddTo(custom?body.Customs:body.Presets);
+                var swatch=new Border{Width=custom?32:22,Height=18,CornerRadius=new CornerRadius(6),
                     BorderThickness=new Thickness(1),BorderBrush=MapPaint.Brush(Desk.Dark?"#9CFFFFFF":"#507287A4")};
-                button.Content=Ui.Row(swatch.Gap(0,0,0,7),new TextBlock{Text=label});
+                if(value=="picture")swatch.Child=Ui.Glyph(ToolSymbol.Photo,15,"Ink");
+                var check=Ui.Glyph(ToolSymbol.Check,14,"Accent");
+                check.Margin=new Thickness(4,0,0,0);
+                choicesByMode.Add(value,(button,swatch,check));
+                button.Content=Ui.Row(swatch.Gap(0,0,0,custom?9:5),new TextBlock{Text=label},check);
                 button.ToolTip=value=="picture"?"选择本机 JPG、PNG 或 BMP 图片":value=="color"?"自定义纯色壁纸":name;
-                button.Padding=new Thickness(2,5,2,5);
-                button.Margin=new Thickness(2,0,2,0);
-                button.MinWidth=0;button.FontSize=13;
+                button.Padding=new Thickness(1,4,1,4);
+                button.Margin=new Thickness(3,0,3,0);
+                button.MinWidth=0;button.MinHeight=34;button.FontSize=custom?14:13;
             }
-            void Fit(object sender, SizeChangedEventArgs e)
-            {
-                bool picture=customTab.IsChecked==true && f.Mode=="picture";
-                bool compact=ActualHeight<(picture?726:666);
-                double room=ActualHeight-(picture?489:432);
-                demo.Visibility=Ui.Show(!compact || room>=30);
-                demo.Height=compact ? Math.Max(38,Math.Min(room,86)) : 128;
-                glassTitle.Visibility=Ui.Show(!compact);
-                if(!loading && picture && f.HasPicture)status.Visibility=Ui.Show(!compact || room>=24);
-                heading.Margin=compact ? new Thickness(2,3,0,2) : new Thickness(4,14,0,10);
-                presets.Margin=customs.Margin=new Thickness(-2,0,-2,0);
-                glassTitle.Margin=compact ? new Thickness(2,4,0,1) : new Thickness(4,18,0,4);
-                foreach(Grid row in sliders.Children)
-                    row.Margin=compact ? new Thickness(0) : new Thickness(0,7,0,5);
-            }
-            Fit(this,null);
-            body.Loaded+=(s,e)=>{SizeChanged+=Fit;Fit(this,null);};
-            body.Unloaded+=(s,e)=>SizeChanged-=Fit;
             reset.Click+=(s,e)=>{revision++;loading=false;f=new MapFinish();Sync(true);};
             Sync(true);
-            ShowPanel("壁纸设置",body,Ui.Pair(reset,done),520,"sheet:finish");
+            ShowPanel("壁纸设置",body,Ui.Pair(reset,done),body.SheetWidth,"sheet:finish");
+            body.Fit();
         }
         private sealed class FormsOwner : System.Windows.Forms.IWin32Window
         {

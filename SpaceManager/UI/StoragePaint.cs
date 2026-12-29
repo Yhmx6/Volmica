@@ -25,10 +25,8 @@ namespace SpaceManager
         internal static string Amount(long? b)
         {
             if(!b.HasValue)return "待核实";
-            double x=Math.Max(0,b.Value);
-            var units=new[]{"B","KiB","MiB","GiB","TiB","PiB","EiB"};
-            int i=0;while(x>=1024 && i<6){x/=1024;i++;}
-            return x.ToString(i>=4?"0.##":"0.#",Info.Display)+" "+units[i];
+            var (x,i)=Info.ScaleBytes(Math.Max(0,b.Value));
+            return x.ToString(i>=4?"0.##":"0.#",Info.Display)+" "+Info.ByteUnit(i);
         }
         internal static string Percent(long? part,long? total)
         {
@@ -91,7 +89,7 @@ namespace SpaceManager
         private GlassLens lens;
         internal Color GlowColor => Overview ? (GelPane.Active ? GelColor(Node.Name) : CategoryPaint(Node.Name).Color) :
             frost != null ? Frost.Paint(frost.Hue, frost.Sat, .54) : (panelTint ?? Desk.Line).Color;
-        private void DrawStorage(DrawingContext dc,double width,double height,double ppd,bool active)
+        internal void DrawStorage(DrawingContext dc,double width,double height,double ppd,bool active,bool floating=false)
         {
             double w=Spot.Square.Width,h=Spot.Square.Height;
             if(w<2 || h<2)return;
@@ -100,9 +98,9 @@ namespace SpaceManager
             if(Appearance.Skin==SkinKind.Gel)radius=Math.Min(46,Math.Max(4,a*.196));
             if(Appearance.Skin==SkinKind.Gilt)radius=1;
             var r=new Rect((width-w)/2,(height-h)/2,w,h);
-            if(Lifted)
+            if(Lifted && !floating)
             {
-                if (GelPane.Active)
+                if (GelPane.Active || GlassArt.Active)
                 {
                     var tint = Overview ? GelColor(Node.Name) : GlowColor;
                     var well = new SolidColorBrush(Color.FromArgb(Desk.Dark ? (byte)29 : (byte)27, tint.R, tint.G, tint.B));
@@ -127,11 +125,15 @@ namespace SpaceManager
             bool objectTile=location && !Overview && Node.Category is Kind.Game or Kind.Project or Kind.App;
             bool plain=Overview || Tail || location && !objectTile;
             if(panelTint==null || sampled!=logo){panelTint=PanelColor();sampled=logo;frost=null;}
+            bool deform = !floating && shell != null && (GlassArt.Active || GelPane.Active);
             if(logo!=null && visualEntry!=null && !Overview && !Tail)
             {
-                PaintCover(dc,r,radius,active,ppd);return;
+                PaintCover(dc,r,radius,active,ppd,deform);return;
             }
-            Material(dc,r,radius,ppd,plain,out var primary,out var secondary,out var iconTint);
+            deform &= GlassArt.Active;
+            if(deform)dc.PushTransform(shell);
+            Material(dc,r,radius,ppd,plain,floating,out var primary,out var secondary,out var iconTint);
+            if(deform)dc.Pop();
             if (active && (!IsMouseOver || IsKeyboardFocused || Linked || Selected || Matched || !GlassArt.Active))
             {
                 var focus = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Desk.Focus;

@@ -156,10 +156,13 @@ internal static partial class Screens
             Until(()=>interactive>=0,"initial render");
             CompositionTarget.Rendering-=paint;
             Console.WriteLine($"START theme={theme:F3} opened={opened:F3} constructed={constructed:F3} shown={shown:F3} frame={frame:F3} ready={interactive:F3} tiles={View.Map.Tiles.Count}");
+            Console.WriteLine("LIGHTING restored="+Field<LightingCache>(win,"lightingCache").Restored);
             Check();Memory("startup");Pump(210);
             switch(mode)
             {
                 case "startup":break;
+                case "exitdrive":ExitDriveProbe();return;
+                case "privatepage":PrivatePageProbe();break;
                 case "applist":AppList();break;
                 case "burst":JobBurst();break;
                 case "preference":PreferenceRecovery();break;
@@ -183,9 +186,26 @@ internal static partial class Screens
             }
             Pump(195);Memory("settled",true);
             Assert(!win.Busy && !win.Synchronizing && !win.IsActive,"idle exit");
-            Guard.Verify();win.Close();Pump(55);
+            int closed=0;
+            win.Closed+=(s,e)=>closed++;
+            Guard.Verify();win.Close();Until(()=>closed==1,"close after pending session writes");
         }
         finally{Guard.Verify();app.Shutdown();}
+    }
+    static void PrivatePageProbe()
+    {
+        Check();
+        View.Level=Kind.Docs;
+        View.Render(false);
+        Until(()=>!View.LoadingObjects && View.Map.Tiles.Any(t=>PrivateItem.From(t.Node.Leaf,View.Selected)?.Valid==true),"visible document",4500);
+        var item=View.Map.Tiles.Select(t=>PrivateItem.From(t.Node.Leaf,View.Selected)).First(p=>p?.Valid==true);
+        Assert(item.Key.Length>0,"file identity");
+        bool Hidden()=>View.Map.Tiles.All(t=>PrivateItem.From(t.Node.Leaf,View.Selected)?.Identity!=item.Identity);
+        win.ChangePrivacy(item,false);
+        Assert(win.Privacy.Entity(item.Volume,item.Key) && Hidden(),"private rows still present");
+        Until(()=>!View.LoadingObjects,"private list");
+        Assert(Hidden(),"private item returned");
+        Console.WriteLine("PRIVATEPAGE hidden during and after reload");
     }
     static void UnknownPreferenceOwner()
     {
@@ -735,6 +755,7 @@ INSERT INTO jobs(id,stamp,state,doc) SELECT printf('demo-%05d',n),$0+n,
                 if(id==PageId.Files && (Field<bool>(win.Files,"reading") || mode=="direct" && !Ntfs.Same(win.Files.Address.Text,big)))return;
                 if(id==PageId.Stats && !((StatsView)view).Leaders.IsEnabled)return;
                 if(id==PageId.Jobs && !((JobsView)view).UpToDate)return;
+                if(id==PageId.Collections && ((CollectionsView)view).Loading)return;
                 if(ready<0)ready=time;
             };
             CompositionTarget.Rendering+=observe;
@@ -890,5 +911,97 @@ INSERT INTO jobs(id,stamp,state,doc) SELECT printf('demo-%05d',n),$0+n,
             phase?.SetValue(win.Index,null);
             Pump(120);
         }
+    }
+}
+internal static partial class Screens
+{
+    // prepare-exitdrive + exitdrive. Use in conjunction with the normal isolated Screens.Run guards.
+    static void ExitDriveProbe()
+    {
+        Check();
+        var disk=win.Data.Volumes.Single();
+        Assert(Ntfs.Same(disk.IndexRoot,tree) && tree.Length>3 && Ntfs.SafeParents(store,out _) &&
+            Ntfs.CheckDatabasePath(Path.Combine(store,"space.db")) && win.Db.DirectoryPath==store,"fixture only");
+        var cache=Field<LightingCache>(win,"lightingCache");
+        Until(()=>cache.Loaded.IsCompleted && cache.Saved.IsCompleted,"startup cache drain");
+        // Distinguish the original value, the first in-flight choice, and the final choice.
+        win.Db.Set("activeVolume","exitdrive-initial");
+        var gate=Field<object>(win.Db,"gate");
+        bool Writing()
+        {
+            if(Field<Task>(win,"volumeWrite").IsCompleted)return false;
+            if(!Monitor.TryEnter(gate))return true;
+            Monitor.Exit(gate);
+            return false;
+        }
+        using var held=new ManualResetEventSlim();
+        using var release=new ManualResetEventSlim();
+        var blocker=Task.Run(()=>
+        {
+            using var db=new Microsoft.Data.Sqlite.SqliteConnection(new Microsoft.Data.Sqlite.SqliteConnectionStringBuilder{
+                DataSource=Path.Combine(store,"space.db"),Pooling=false,Mode=Microsoft.Data.Sqlite.SqliteOpenMode.ReadWrite}.ToString());
+            db.Open();
+            using var lockTx=db.BeginTransaction(deferred:false);
+            held.Set();
+            // Always release if a regression blocks the dispatcher.
+            bool signalled=release.Wait(3400);
+            lockTx.Rollback();
+            return signalled;
+        });
+        var key=LightingCache.Key("sky",false,63,71,96,64,1.0);
+        var bytes=Enumerable.Range(0,96*64*4).Select(i=>(byte)(i%241)).ToArray();
+        int closed=0;
+        win.Closed+=(s,e)=>closed++;
+        double firstMs=0,lastMs=0,exitMs=0,inputMs=-1,holdMs=0;
+        var exit=new Stopwatch();
+        try
+        {
+            Assert(held.Wait(5000),"fixture lock not acquired");
+            var clock=Stopwatch.StartNew();
+            View.SwitchTab(VolumeScreen.EveryDisk);
+            firstMs=clock.Elapsed.TotalMilliseconds;
+            Assert(View.IsCombined && !blocker.IsCompleted,"first selection must not wait for SQLite");
+            Until(Writing,"first selection never reached SQLite",2500);
+            var prior=Field<Task>(win,"volumeWrite");
+            clock.Restart();
+            View.SwitchTab(disk.Id);
+            lastMs=clock.Elapsed.TotalMilliseconds;
+            win.RememberFolder(disk.Id,big);
+            Console.WriteLine($"PENDING last={lastMs:F2} selected={!View.IsCombined} queue={Field<string>(win,"volumeToSave")==disk.Id} writing={!prior.IsCompleted} blocked={!blocker.IsCompleted}");
+            Assert(!View.IsCombined && Field<string>(win,"volumeToSave")==disk.Id && !prior.IsCompleted &&
+                !blocker.IsCompleted,"last selection must be pending behind first write");
+            cache.Remember(key,new byte[bytes.Length]);
+            cache.Remember(key,bytes);
+            Assert(!cache.Saved.IsCompleted,"cache queue expected");
+            Guard.Verify();
+            exit.Start();
+            win.ForceExit();
+            exitMs=exit.Elapsed.TotalMilliseconds;
+            Assert(closed==0 && !prior.IsCompleted && !blocker.IsCompleted,"exit must defer close");
+            win.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>inputMs=exit.Elapsed.TotalMilliseconds));
+            Until(()=>inputMs>=0,"input-priority callback while exiting",1200);
+            win.ForceExit();
+            Pump(105);
+            holdMs=exit.Elapsed.TotalMilliseconds;
+            Assert(closed==0 && !prior.IsCompleted && !blocker.IsCompleted,"premature close or watchdog release");
+        }
+        finally {release.Set();}
+        Assert(blocker.GetAwaiter().GetResult(),"writer watchdog expired");
+        Until(()=>closed!=0,"close did not finish after writer release");
+        double completeMs=exit.Elapsed.TotalMilliseconds;
+        Guard.Verify();
+        Assert(closed==1 && Field<Task>(win,"volumeWrite").IsCompleted,"exactly one completed exit");
+        Until(()=>cache.Saved.IsCompleted,"cache writer drain");
+        cache.Saved.GetAwaiter().GetResult();
+        using var reopened=new Store(store);
+        Assert(reopened.Integrity()=="ok" && reopened.Get("activeVolume")==disk.Id,"last selection did not survive reopen");
+        Assert(reopened.Get("lastFolderVolume")==disk.Id && reopened.Get("lastFolder")==big,"last folder did not survive reopen");
+        var identity=Ntfs.VolumeIdentity(big);
+        Assert(identity.Id==disk.Id && identity.Format==disk.Format && identity.Root==disk.Root,"lightweight volume identity");
+        var reread=new LightingCache(store);
+        Until(()=>reread.Loaded.IsCompleted,"lighting cache reopen");
+        Assert(reread.TryGet(key,bytes.Length,out var saved) && bytes.SequenceEqual(saved),"latest cache pixels did not survive reopen");
+        Console.WriteLine($"EXITDRIVE first={firstMs:F2} last={lastMs:F2} exit={exitMs:F2} input={inputMs:F2} heldAfterExit={holdMs:F2} closedAt={completeMs:F2} closed={closed} lastPersisted=true cacheReopened=true");
+        Assert(exitMs<250 && inputMs<250,"exit blocked on synthetic SQLite writer");
     }
 }

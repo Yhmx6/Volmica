@@ -184,7 +184,7 @@ namespace SpaceManager.Tests
                     Require(win.Db.Jobs().Count==0);
                     win.Data.Volumes.Remove(empty);s.SelectDrive(disk.Id);
                 });
-                Case("O04 • 同一应用全机 40 GiB，分盘 12 GiB，两种占比与一条累计使用记录",()=>{
+                Case("O04 • 同一应用全机 40 G，分盘 12 G，两种占比与一条累计使用记录",()=>{
                     const long gib=1L<<30;
                     var data=ReferenceData();AttachPreviewIcons(data);
                     var soft=data.Apps[0];soft.Roots.Clear();soft.Name="远山工作室";soft.Kind="桌面应用";soft.Exe=@"D:\工作室\Studio.exe";
@@ -209,11 +209,11 @@ namespace SpaceManager.Tests
                     win.History.SetFixture(log,win.Data,win.Prefs);
                     s.SelectDrive(VolumeScreen.EveryDisk);Click(cols.Tiles.Single(t=>t.Node.Name==Kind.App));
                     Click(cols.Tiles.Single(t=>t.Node.Name==soft.Name));SpinUntil(()=>Text().Contains("附加资源"));
-                    Bounds();Require(Text().Contains("40 GiB") && Text().Contains("76.9%") && Text().Contains("20.8%"),Text());
+                    Bounds();Require(Text().Contains("40 G") && Text().Contains("76.9%") && Text().Contains("20.8%"),Text());
                     Require(Text().Contains("5 时 3 分"));Shot(win.Frame,"objects-all");
                     win.HideDrawer();s.SwitchTab(data.Volumes[1].Id);Pump(180);Eq(s.Level,Kind.App);
                     Click(cols.Tiles.Single(t=>t.Node.Name==soft.Name));SpinUntil(()=>Text().Contains("其他磁盘"));
-                    Require(Text().Contains("12 GiB") && Text().Contains("75%") && Text().Contains("18.8%"),Text());
+                    Require(Text().Contains("12 G") && Text().Contains("75%") && Text().Contains("18.8%"),Text());
                     Require(Text().Contains("5 时 3 分"));Bounds();Shot(win.Frame,"objects-single");
                     win.HideDrawer();Eq(s.Level,Kind.App);Eq(s.Selected,data.Volumes[1].Id);
                     win.Navigate(PageId.Stats);Pump();

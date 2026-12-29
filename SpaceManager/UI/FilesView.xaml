@@ -102,8 +102,12 @@
   </Grid>
   <StackPanel Name="ViewStrip" Orientation="Horizontal" Height="32">
    <ComboBox x:Name="Order" SelectionChanged="OrderChanged" Margin="1,0,4,0" Width="120" Height="32" MinHeight="0" FontSize="13" VerticalAlignment="Center" AutomationProperties.Name="文件排序"/>
-   <RadioButton x:Name="TileMode" Content="卡片" Style="{StaticResource Segment}" GroupName="FileLayout" Padding="9,4" Checked="ViewMode"/>
-   <RadioButton x:Name="ListMode" Content="列表" Style="{StaticResource Segment}" GroupName="FileLayout" Padding="9,4" Checked="ViewMode"/>
+   <local:SelectionRail Options="True">
+    <StackPanel Orientation="Horizontal">
+     <RadioButton x:Name="TileMode" Content="卡片" Style="{StaticResource Segment}" GroupName="FileLayout" Padding="9,4" Checked="ViewMode"/>
+     <RadioButton x:Name="ListMode" Content="列表" Style="{StaticResource Segment}" GroupName="FileLayout" Padding="9,4" Checked="ViewMode"/>
+    </StackPanel>
+   </local:SelectionRail>
   </StackPanel>
   <Border Grid.Row="3" Style="{StaticResource Panel}" Padding="0,0,0,3">
    <Grid>

@@ -1,5 +1,6 @@
 using System;
 using System.Linq;
+using System.Collections.Generic;
 using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
@@ -17,6 +18,7 @@ namespace SpaceManager
         private readonly bool personalization;
         private readonly StackPanel sections;
         private readonly ScrollViewer scroll;
+        private readonly SettingsMenu menu;
         private readonly RadioButton[] themes = new RadioButton[3];
         private RadioButton light, night;
         private readonly Image[] previews = new Image[3];
@@ -33,7 +35,12 @@ namespace SpaceManager
             AutomationProperties.SetName(this,personalization ? "个性化" : "设置");
             sections = new StackPanel { MaxWidth = 818, Margin = new Thickness(10, 6, 12, 36) };
             scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = sections };
-            scroll.AddTo(screen);
+            if (personalization) scroll.AddTo(screen);
+            else
+            {
+                menu = new SettingsMenu(sections, scroll);
+                menu.AddTo(screen);
+            }
             WheelMotion.Attach(scroll);
         }
         public void FocusSearch()
@@ -47,93 +54,139 @@ namespace SpaceManager
         {
             if(personalization && night!=null)return;
             double y = scroll.VerticalOffset;
-            sections.Children.Clear();
             if (personalization)
             {
+                sections.Children.Clear();
                 AddAppearance();
                 scroll.ScrollToVerticalOffset(y);
                 return;
             }
-            Heading("设置", true);
-            var general = Group(null);
-            Check(general, "启动时更新应用登记", "scanStartup");
-            Check(general, "关闭窗口后留在托盘", "historyTrayOnClose", "可从托盘右键菜单退出。查看使用历史无需常驻。");
-            Check(general, "界面动效", "disableMotion", "切换页面、展开方块与按压反馈。", invert: true);
-            Link(general,"隐私空间",host.ShowPrivateSpace,hint:"查看或移出在本程序中隐藏的项目。");
-            Check(general, "专业模式", "expertView", "显示文件身份与详细计量。");
-            Link(general, "核对应用与游戏图标", () => _ = host.CheckArtwork(), hint: "查看原图、来源和缺失项。自动匹配只使用本机图标。");
-            Link(general, "使用统计", () => host.RequestPage(PageId.Stats), "Windows",
+            string warning = host.History.Paused
+                ? host.History.Issue + " 原始偏好已保留。请退出后保留完整数据副本。"
+                : host.Db.HasDamagedPreferences
+                    ? "部分应用偏好无法核实。已保留原记录，暂停显示相关使用历史。请先备份本机数据，再核对上次完整副本。"
+                    : "";
+            menu.ResetPages(warning);
+
+            PrepareGeneral();
+            PrepareSpace();
+            PrepareHelp();
+
+            var scan = Group("磁盘扫描", SettingsPage.Scan);
+            Link(scan, "扫描报告", host.ScanReport);
+            Command(scan, "全部磁盘的变化", "刷新", host.RequestScan, "优先更新变化的文件，必要时重扫。", "刷新全部磁盘");
+            Command(scan, "全部可扫描磁盘", "完整重扫", () => host.RequestScan(true,null),
+                "确认范围后，重新读取文件和目录。", "完整重扫全部磁盘");
+            Check(scan, "逐项读取文件属性", "serialScan",
+                "下次扫描或刷新时逐项读取，减少 CPU 占用。关闭后最多同时读取 2 项，计量规则相同。");
+            var index = Group("索引维护", SettingsPage.Scan);
+            Check(index, "后台核对目录变化", "watchIndex",
+                "优先读取变更日志。日志不完整时抽查已知目录，文件操作后单独复查。");
+            if (host.Data.Volumes.Any(v => v.Supported && (v.Generation == 0 || v.IndexError != null)))
+                Command(index, "未完成索引的磁盘", "补齐索引", () => _ = host.CompleteMissing(), accessible: "补齐未完成的磁盘索引");
+            Link(index, "归属更正与撤销", host.ReviewHistory);
+            Command(index, "已有索引中的文件", "重新分类", () => _ = host.ReclassifyIndexed(), accessible: "用已有索引重新分类");
+            Command(index, "文件索引", "重建索引", host.RebuildIndex,
+                "重新扫描在线磁盘，保留标签、更正和历史记录。", "重建文件索引");
+
+            var privacy = Group("隐私与统计", SettingsPage.Privacy);
+            Link(privacy,"隐私空间",host.ShowPrivateSpace,hint:"查看或移出在本程序中隐藏的项目。");
+            Link(privacy, "使用统计", () => host.RequestPage(PageId.Stats), "Windows",
                 "只读当前账户的使用历史。累计前台时间可能包含空闲。");
-            if(host.History.Paused)
-                Ui.Explanation(host.History.Issue+" 原始偏好已保留。请退出后保留完整数据副本。","Body","Ochre").Gap(10).AddTo(general);
-            else if(host.Db.HasDamagedPreferences)
-                Ui.Explanation("部分应用偏好无法核实。已保留原记录，暂停显示相关使用历史。请先备份本机数据，再核对上次完整副本。","Body","Ochre").Gap(10).AddTo(general);
+
+            var data = Group("本机数据", SettingsPage.Privacy);
+            Link(data, "数据位置", DataLocation, Info.Portable ? "便携版" : "当前用户", host.Db.DirectoryPath);
+            Command(data, "本机数据副本", "另存备份", Backup,
+                "包含应用、标签、合集、关联、更正与操作记录。不含文件索引和模型密钥。", "另存本机备份");
             var excluded = host.Prefs.Values.Where(x => x.Excluded && !host.Privacy.Owner(x.Id) && !host.Db.PreferenceDamaged(x.Id)).ToList();
             if (excluded.Count > 0)
             {
-                var hidden = Group("已排除的应用");
+                var hidden = Group("已排除的应用", SettingsPage.Privacy);
                 foreach (var item in excluded)
                 {
                     string name = host.Data.Get(item.Id)?.Name ?? "未关联的应用";
-                    Link(hidden, name, () =>
+                    Command(hidden, name, "恢复显示", () =>
                     {
                         var copy = item.Copy();
                         copy.Excluded = false;
                         host.WritePref(copy);
-                    }, "恢复显示", "恢复 " + name + " 的使用记录显示。");
+                    }, accessible: name + "，恢复显示").ToolTip = "恢复 " + name + " 的使用记录显示。";
                 }
             }
 
-            var changes = Group("空间分析");
-            Check(changes, "记录空间变化", "pauseSpaceHistory",
-                "在本机保存占用摘要、应用名称和目录身份，通常保留 45 天。关闭后仍可查看已有记录。", invert: true);
-            Check(changes, "可用空间低于 10% 时提醒", "lowSpaceHint", "在总览提醒剩余空间不足的磁盘。");
-            Check(changes, "逐项读取文件属性", "serialScan",
-                "下次扫描或刷新时逐项读取，减少 CPU 占用。关闭后最多同时读取 2 项，计量规则相同。");
-            Check(changes, "打开详情时核对工程与照片关联", "detailReferences",
-                "在本机读取工程引用、XMP 和图片头，缓存 30 天。关闭后仅进入关联画板时核对。");
-            Check(changes, "后台核对目录变化", "watchIndex",
-                "优先读取变更日志。日志不完整时抽查已知目录，文件操作后单独复查。");
-
-            var model = Group("问答与复核");
+            var model = Group("问答与复核", SettingsPage.Review);
             var service = AiSettings.Load(host.Db);
             Link(model, service.ServiceName, host.ConfigureAi, service.Enabled ? "逐批确认" : "已关闭",
                 "配置服务、密钥与预算。只发送主动确认的内容，回答不会执行文件操作。");
             bool ready = service.Enabled && host.Data.Volumes.Any(x => x.Generation > 0 && x.Supported);
-            var review = Link(model, "选择目录复核", () => host.SelectForModel(host.Home.Surface.Selected),
-                hint: ready ? "选择候选目录并预览请求。" : service.Enabled ? "需要可用的磁盘索引。" : "请先启用模型服务。");
+            var review = Command(model, "目录复核", "选择目录", () => host.SelectForModel(host.Home.Surface.Selected),
+                ready ? "选择候选目录并预览请求。" : service.Enabled ? "需要可用的磁盘索引。" : "请先启用模型服务。", "选择目录复核");
             review.IsEnabled = ready;
             ToolTipService.SetShowOnDisabled(review, true);
+            Ui.Explanation("只有你逐批确认的内容会发送给模型。回答不会执行文件操作。", "Hint", "Sub", 13)
+                .Gap(13, 0, 8, 8).AddTo(menu.Page(SettingsPage.Review));
 
-            var scan = Group("扫描与索引");
-            Link(scan, "扫描报告", host.ScanReport);
-            Link(scan, "刷新全部磁盘", host.RequestScan, hint: "优先更新变化的文件，索引不连续时重新扫描。");
-            Link(scan, "完整重扫全部磁盘", () => host.RequestScan(true,null), hint: "重新读取所有可扫描磁盘，开始前会确认范围。");
-            if (host.Data.Volumes.Any(v => v.Supported && (v.Generation == 0 || v.IndexError != null)))
-                Link(scan, "补齐未完成的磁盘索引", () => _ = host.CompleteMissing());
-            Link(scan, "重建文件索引", host.RebuildIndex);
-            Link(scan, "用已有索引重新分类", () => _ = host.ReclassifyIndexed());
-            Link(scan, "归属更正与撤销", host.ReviewHistory);
-
-            var data = Group("本机数据");
-            Link(data, "数据位置", DataLocation, Info.Portable ? "便携版" : "当前用户", host.Db.DirectoryPath);
-            Link(data, "另存本机备份", Backup, hint: "包含应用、标签、合集、关联、纠正与操作记录。不含文件索引和模型密钥。");
-
-            var help = Group("帮助与关于");
-            Link(help, "诊断日志", Diagnostics, "预览与导出", "查看本次运行的任务、耗时和错误码。仅在确认后保存到本机。");
+            foreach(var sync in synchronizeChecks.Values)sync();
+            scroll.ScrollToVerticalOffset(y);
+        }
+        // 空闲时每次仅构造一个固定分组。开关初值等到真正打开时再读取，不会触发写入。
+        private readonly Dictionary<string,Action> synchronizeChecks=new Dictionary<string,Action>();
+        private int preparedGroups;
+        internal bool WarmGroup()
+        {
+            if(preparedGroups>=3)return false;
+            switch(preparedGroups++)
+            {
+                case 0:PrepareGeneral();return true;
+                case 1:PrepareSpace();return true;
+                case 2:PrepareHelp();return true;
+            }
+            return false;
+        }
+        private void PrepareGeneral()
+        {
+            if(menu.Page(SettingsPage.General).Children.Count!=0)return;
+            var startup = Group("启动与窗口", SettingsPage.General);
+            Check(startup, "启动时更新应用登记", "scanStartup", "打开 Volmica 时检查应用列表。");
+            Check(startup, "关闭窗口后留在托盘", "historyTrayOnClose", "可从托盘右键菜单退出。查看使用历史无需常驻。");
+            var display = Group("界面与操作", SettingsPage.General);
+            Check(display, "界面动效", "disableMotion", "切换磁盘、拖动方块和按下按钮时播放动画。", invert: true);
+            Check(display, "专业模式", "expertView", "显示文件身份与详细计量。");
+            Link(display, "核对应用与游戏图标", () => _ = host.CheckArtwork(), hint: "查看原图、来源和缺失项。自动匹配只使用本机图标。");
+        }
+        private void PrepareSpace()
+        {
+            if(menu.Page(SettingsPage.Space).Children.Count!=0)return;
+            var changes = Group("空间记录与提醒", SettingsPage.Space);
+            Check(changes, "记录空间变化", "pauseSpaceHistory",
+                "在本机保存占用摘要、应用名称和目录身份，通常保留 45 天。关闭后仍可查看已有记录。", invert: true);
+            Check(changes, "可用空间低于 10% 时提醒", "lowSpaceHint", "在总览提醒剩余空间不足的磁盘。");
+            var analysis = Group("关联分析", SettingsPage.Space);
+            Check(analysis, "打开详情时核对工程与照片关联", "detailReferences",
+                "在本机读取工程引用、XMP 和图片头，缓存 30 天。关闭后仅进入关联画板时核对。");
+        }
+        private void PrepareHelp()
+        {
+            if(menu.Page(SettingsPage.Help).Children.Count!=0)return;
+            var help = Group("使用帮助", SettingsPage.Help);
+            Link(help, "离线使用说明", () => host.Try(Shell.OpenGuide), "F1");
             Link(help, "快捷键", Shortcuts);
             Link(help, "文件处理规则", FileRules);
-            Link(help, "离线使用说明", () => host.Try(Shell.OpenGuide), "F1");
+            var support = Group("诊断与版本", SettingsPage.Help);
+            Link(support, "诊断日志", Diagnostics, "预览与导出", "查看本次运行的任务、耗时和错误码。仅在确认后保存到本机。");
+            var info = menu.Page(SettingsPage.Help);
             var version = typeof(Info).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? Info.Version;
-            var about = Ui.Text(Info.Title + "   v" + version + "   ·   x64", "Hint", "Dim", 12.5).Help(
-                "Windows 10 / 11 x64  ·  当前系统构建 " + DesktopWindows.Current.Build +
-                "\n.NET Framework 4.8  /  SQLite " + host.Db.SQLiteVersion).Gap(18).AddTo(sections);
+            var about = Ui.Text(Info.Title + "   v" + version + "   ·   Windows 10 / 11 x64   ·   未签名", "Hint", "Dim", 12.5).Help(
+                "当前系统构建 " + DesktopWindows.Current.Build +
+                "\n.NET Framework 4.8  /  SQLite " + host.Db.SQLiteVersion).Gap(6).AddTo(info);
+            about.TextWrapping = TextWrapping.Wrap;
+            about.TextAlignment = TextAlignment.Center;
             about.HorizontalAlignment = HorizontalAlignment.Center;
-            var conditions=Ui.Text("PolyForm Noncommercial 1.0.0  ·  限非商业使用\nWindows 10 / 11 x64  ·  未签名  ·  Windows 11 待实测", "Hint", "Dim", 12.5)
-                .Help("仅在 Windows 10 22H2 x64（19045）验证。许可全文见程序目录中的 LICENSE.txt。").Gap(5).AddTo(sections);
+            var conditions=Ui.Text("PolyForm Noncommercial 1.0.0  ·  限非商业使用  ·  Windows 11 待实测", "Hint", "Dim", 12.5)
+                .Help("仅在 Windows 10 22H2 x64（19045）验证。许可全文见程序目录中的 LICENSE.txt。").AddTo(info);
+            conditions.TextWrapping=TextWrapping.Wrap;
             conditions.TextAlignment=TextAlignment.Center;
             conditions.HorizontalAlignment=HorizontalAlignment.Center;
-            scroll.ScrollToVerticalOffset(y);
         }
         private void AddAppearance()
         {
@@ -174,7 +227,7 @@ namespace SpaceManager
             }
             light = Mode("浅色", false);
             night = Mode("深色", true);
-            var modesBox = new Border { Style = Ui.Style("SegmentBox"), Child = modes };
+            var modesBox = new Border { Style = Ui.Style("SegmentBox"), Child = SelectionRail.Group(modes) };
             var caption = Ui.Text("显示模式", "Hint", "Ink", 14.5);
             caption.VerticalAlignment = VerticalAlignment.Center;
             Ui.Pair(caption, modesBox).Gap(8, 8, 17, 12).Help("每套主题分别记住明暗选择。").AddTo(display);
@@ -233,16 +286,19 @@ namespace SpaceManager
             finally { syncing = false; }
         }
 
-        private void Heading(string title, bool first = false)
+        private void Heading(string title, bool first = false, StackPanel owner = null)
         {
             var heading = Ui.Text(title, "SectionTitle", "Ink", first ? 19 : 16);
-            heading.Gap(first ? 4 : 25, 9, 5).AddTo(sections);
+            if (menu == null) heading.Gap(first ? 4 : 22, 10, 5);
+            else heading.SetResourceReference(MarginProperty, first ? SettingsMenu.FirstGap : SettingsMenu.GroupGap);
+            heading.AddTo(owner ?? sections);
         }
-        private StackPanel Group(string title)
+        private StackPanel Group(string title, SettingsPage? page = null)
         {
-            if (title != null) Heading(title);
+            var owner = page.HasValue ? menu.Page(page.Value) : sections;
+            if (title != null) Heading(title, owner.Children.Count == 0, owner);
             var content = new StackPanel();
-            var panel = Ui.Card(content, 3).AddTo(sections);
+            var panel = Ui.Card(content, 3).AddTo(owner);
             panel.BorderThickness = new Thickness(0);
             panel.SetResourceReference(Border.BackgroundProperty, "GroupSurface");
             return content;
@@ -257,7 +313,9 @@ namespace SpaceManager
         private static CheckBox Toggle(StackPanel parent, string caption, string hint)
         {
             Divider(parent);
-            var toggle = new CheckBox { Style = Ui.Style("PreferenceToggle"), Content = caption };
+            var toggle = new CheckBox { Style = Ui.Style("PreferenceToggle"), Content = caption,
+                ContentTemplate = (DataTemplate)Application.Current.FindResource("SettingCaption"), Tag = hint };
+            toggle.SetResourceReference(MinHeightProperty, SettingsMenu.ToggleHeight);
             AutomationProperties.SetName(toggle, caption);
             return toggle.Help(hint).AddTo(parent);
         }
@@ -276,6 +334,24 @@ namespace SpaceManager
             arrow.AddTo(right);
             button.Content = Ui.Pair(Ui.Text(label, "Hint", "Ink", 14.5).Gap(0, 0, 0, 14), right);
             return button.AddTo(parent);
+        }
+        // 维护操作只由右侧的明确按钮触发，保留原有确认、取消和错误处理。
+        private static Button Command(StackPanel parent, string label, string verb, Action action,
+            string hint = null, string accessible = null)
+        {
+            Divider(parent);
+            var words = new StackPanel { VerticalAlignment = VerticalAlignment.Center };
+            Ui.Explanation(label, "Hint", "Ink", 14.5).AddTo(words);
+            if (!string.IsNullOrEmpty(hint))
+                Ui.Explanation(hint, "Hint", "Sub", 12.5).Gap(3).AddTo(words);
+            var command = Ui.Btn(verb, action).Help(hint);
+            command.Padding = new Thickness(12, 5, 12, 5);
+            command.MinWidth = 94;
+            command.FontSize = 13.5;
+            command.VerticalAlignment = VerticalAlignment.Center;
+            AutomationProperties.SetName(command, accessible ?? label);
+            Ui.Pair(words.Gap(0, 0, 0, 15), command).Gap(11, 11, 16, 16).AddTo(parent);
+            return command;
         }
         private static void SettleSwitches(DependencyObject scope)
         {
@@ -400,7 +476,7 @@ namespace SpaceManager
         {
             var body = new StackPanel();
             var tabs = new UniformGrid { Columns = 3, Rows = 1 };
-            new Border { Style = Ui.Style("SegmentBox"), Child = tabs, Padding = new Thickness(2),
+            new Border { Style = Ui.Style("SegmentBox"), Child = SelectionRail.Group(tabs), Padding = new Thickness(2),
                 HorizontalAlignment = HorizontalAlignment.Stretch }.Gap(0, 11).AddTo(body);
 
             var pages = new Grid().AddTo(body);
@@ -528,8 +604,14 @@ namespace SpaceManager
         {
             var c = Toggle(parent, caption, hint);
             AutomationProperties.SetAutomationId(c, key);
-            c.IsChecked = host.Db.Flag(key, key is "watchIndex" or "detailReferences") != invert;
             bool saving=false;
+            synchronizeChecks[key]=()=>
+            {
+                bool prior=saving;
+                saving=true;
+                try{c.IsChecked=host.Db.Flag(key,key is "watchIndex" or "detailReferences")!=invert;}
+                finally{saving=prior;}
+            };
             void Persist(object sender, RoutedEventArgs e)
             {
                 if(saving)return;

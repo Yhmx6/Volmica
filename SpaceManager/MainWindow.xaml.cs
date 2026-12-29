@@ -78,18 +78,34 @@ namespace SpaceManager
         private bool exiting;
         internal readonly WheelMotion Wheel;
         private StartupVolumes startupVolumes;
-        private readonly bool unresolvedAtStartup;
+        private bool unresolvedAtStartup;
+        private Task<StartupState> startupRead;
 
+        // 产品只在完整数据与隐私过滤就绪后显示窗口，后台慢读期间不阻塞调度器。
+        internal static async Task<MainWindow> OpenAsync(Store db,StartupVolumes drives)
+        {
+            var window=new MainWindow(db,false,drives);
+            window.ApplyStartup(await window.startupRead);
+            return window;
+        }
+
+        // 既有离屏探针在构造返回时即检查数据，与真实入口复用同一条读取和校验路径。
         internal MainWindow(Store db, bool testMode = false)
+            :this(db,testMode,testMode?null:new StartupVolumes(Ntfs.Drives))
+        {
+            ApplyStartup(startupRead.GetAwaiter().GetResult());
+        }
+        private MainWindow(Store db,bool testMode,StartupVolumes drives)
         {
             Db = db;
             IsTest=testMode;
+            PrepareSession();
             FirstView.Prepare();
-            if(!testMode)startupVolumes=new StartupVolumes(Ntfs.Drives);
+            startupVolumes=drives;
             Index = new FileIndex(db);
             Icons.UseProfile(db);
             Appearance.Load(db);
-            var cached=Task.Run(()=>new StartupState(db,Index));
+            startupRead=Task.Run(()=>new StartupState(db,Index,drives));
             InitializeComponent();
             Wheel=new WheelMotion(this);
             WheelMotion.Attach(PaneScroll);
@@ -111,12 +127,15 @@ namespace SpaceManager
             toastTimer.Tick += (s, e) => HideToast();
             volumeTimer.Tick += async (s, e) => await RefreshVolumes();
             delayedCheck.Tick += async (s, e) => { delayedCheck.Stop(); await RefreshVolumes(); };
-            var initial=cached.GetAwaiter().GetResult();
+        }
+        private void ApplyStartup(StartupState initial)
+        {
+            startupRead=null;
             Data=initial.Data;
             Privacy=initial.Privacy;
             Prefs=initial.Preferences;
             unresolvedAtStartup=initial.UnresolvedJobs;
-            if(startupVolumes?.ApplyOrDefer(Data)==true)startupVolumes=null;
+            if(initial.DrivesApplied || startupVolumes?.ApplyOrDefer(Data)==true)startupVolumes=null;
         }
         protected override void OnSourceInitialized(EventArgs e)
         {
@@ -168,6 +187,9 @@ namespace SpaceManager
             if(Db.HasUnknownPreferenceOwner)History.PauseForUnknownOwner();
             initialized = true;
             Adapt();
+            // 建窗和布局期间卷枚举可能已完成。首次地图直接使用新状态，避开紧接着又 Reload。
+            if(startupVolumes?.Reading.Status==TaskStatus.RanToCompletion && startupVolumes.ApplyOrDefer(Data))
+                startupVolumes=null;
             Navigate(PageId.Home);
             if(Privacy.Damaged)Toast("隐私空间清单无法读取，隐藏可能未生效。原记录已保留。",true);
             else if(History.Paused)Toast(History.Issue,true);
@@ -313,7 +335,7 @@ namespace SpaceManager
             PageSelection.Select(page is PageId.Settings or PageId.Personalization ? null : nav[(int)page]);
             if (page != PageId.Home) UseCanvas(false);
             if (!views.TryGetValue(page, out var view))
-                views[page] = view = BuildView(page);
+                views[page] = view = TakeWarmView(page) ?? BuildView(page);
             foreach(var pair in headers)pair.Key.Visibility=Ui.Show(pair.Value==page);
             ActionsTray.Visibility=Ui.Show(PageActions.Children.OfType<FrameworkElement>().Any(item=>item.Visibility==Visibility.Visible));
             ContentArea.Display((FrameworkElement)view);
@@ -912,7 +934,7 @@ namespace SpaceManager
         {
             if(confirmingExit || savingChanges){e.Cancel=true;return;}
             if(shuttingDown)return;
-            if (!skipTray && !IsTest && !closeAfter && Db.Flag("historyTrayOnClose"))
+            if (!skipTray && !IsTest && !closeAfter && Db.TrayOnClose)
             {
                 e.Cancel = true;
                 HideToTray();
@@ -946,6 +968,7 @@ namespace SpaceManager
             }
             CancelQuestion();StopSpaceTool();StopSheet();CloseBoard(false);
             shuttingDown = true;
+            StopPreparation();
             CancelCaptionPress();
             Icons.Invalidated-=OnArtworkInvalidated;
             checkingCapacity?.Cancel();
@@ -975,7 +998,7 @@ namespace SpaceManager
             foreach (var view in views.Values.Distinct())
                 if (view is IDisposable d)
                     d.Dispose();
-            if(pending.Count>0)
+            if(pending.Count>0 || volumeToSave!=null || folderToSave.path!=null || !volumeWrite.IsCompleted || !lightingCache.Saved.IsCompleted)
             {
                 e.Cancel=true;
                 savingChanges=true;
@@ -988,7 +1011,10 @@ namespace SpaceManager
         {
             try
             {
-                await Task.Run(()=>Index.MarkDirty(pending,DateTime.UtcNow.Ticks));
+                var prefs=SaveLastVolume();
+                var changes=pending.Count==0?Task.CompletedTask:Task.Run(()=>Index.MarkDirty(pending,DateTime.UtcNow.Ticks));
+                var lighting=lightingCache.Saved;
+                await Task.WhenAll(changes,prefs,Task.WhenAny(lighting,Task.Delay(650)));
             }
             catch(Exception error) when(Discovery.Recoverable(error) || error is Microsoft.Data.Sqlite.SqliteException)
             {
