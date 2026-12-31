@@ -81,6 +81,12 @@ namespace SpaceManager.Tests
                     var current=win.Data.Drive(disk.Id);
                     var expected=win.Index.CategoryFiles(new[]{current},Kind.Docs,count-1,1,default).Rows.Single();
                     Eq(last,"entity:"+expected.Identity);
+                    // 同一轮消息中既有滚动命令又改变尺寸，不能由重排覆盖刚发出的命令。
+                    KeyPress(Key.Home);win.Width=1070;Ready();
+                    Eq(map.Expanded.TopIndex,0);
+                    KeyPress(Key.End);win.Width=840;Ready();
+                    Require(map.Expanded.VerticalOffset+1>=map.Expanded.ScrollableHeight);
+                    Eq(map.Expanded.Rendered.Last().Id,last);
                     KeyPress(Key.Home);Ready();Eq(map.Expanded.TopIndex,0);
                     Require(map.Tiles.All(t=>t.Basis==map.Group.Bytes && t.Node.Category==Kind.Docs));
                     view.SelectDrive(disk.Id);Pump(280);

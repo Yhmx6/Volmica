@@ -4,7 +4,6 @@ using System.IO;
 using System.Collections.Generic;
 using System.Linq;
 using System.Threading;
-using System.Reflection;
 namespace SpaceManager.Tests
 {
     internal static partial class Program
@@ -55,13 +54,7 @@ namespace SpaceManager.Tests
                         Directory.CreateDirectory(target);
                         string dbPath = Dir(Path.Combine(phase, "sqlite"));
                         var bytes = File.ReadAllBytes(path);
-                        var settings = new ProcessStartInfo(Assembly.GetExecutingAssembly().Location, "fixture-abort " + RunId + " " + phase)
-                        {
-                            WindowStyle = ProcessWindowStyle.Hidden,
-                            UseShellExecute = false,
-                            CreateNoWindow = true,
-                            WorkingDirectory = Environment.CurrentDirectory
-                        };
+                        var settings = FixtureProcess("fixture-abort", RunId, phase);
                         using (var child = Process.Start(settings))
                         {
                             Require(child.WaitForExit(30000));

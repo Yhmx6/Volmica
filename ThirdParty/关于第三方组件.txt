@@ -3,10 +3,12 @@ Volmica
 
 一、.NET 组件
 Microsoft.Data.Sqlite.Core 10.0.16
-System.Memory 4.6.3
-System.Buffers 4.6.1
-System.Numerics.Vectors 4.6.1
-System.Runtime.CompilerServices.Unsafe 6.1.2
+System.Management 10.0.16
+System.CodeDom 10.0.16
+自包含版本带有 .NET 10 与 Windows Desktop 运行时。许可和第三方声明随包附在 ThirdParty 目录。
+Windows SDK 的托管投影与 WinRT 支持按对应组件许可分发。
+https://aka.ms/WinSDKLicenseURL
+https://github.com/microsoft/CsWinRT
 
 © Microsoft Corporation. All rights reserved.
 Copyright (c) .NET Foundation and Contributors
@@ -26,9 +28,11 @@ SourceGear.sqlite3 3.55.0 的 Windows x64 构建（e_sqlite3.dll）
 上游许可声明见 SQLite.txt。
 https://www.sqlite.org/copyright.html
 
-四、安装器
-使用 NSIS 3.13（Unicode 版本，zlib 压缩）。许可说明见 NSIS.txt。
+四、历史安装器
+安装包使用 NSIS 3.13（Unicode 版本，zlib 压缩）。许可说明见 NSIS.txt。便携版不含安装器。
 https://nsis.sourceforge.io/License
+
+混合版本含本项目的 Rust 本地计算库。所用 Rust 标准库的版权和许可清单位于 ThirdParty/Rust/COPYRIGHT-library.html 及同目录的 licenses 子目录。
 
 五、文件方块的虚拟化布局
 VirtualizingWrapPanel 2.5.4

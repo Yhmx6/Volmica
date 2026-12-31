@@ -37,6 +37,10 @@ namespace SpaceManager
             Slide=new DriveSlide(this);
             Reveal=new GlassTransition(this);
             Zoom=new DensityZoom(this);
+            AddressLine.SizeChanged+=(s,e)=>Host?.QueuePaperInk();
+            Trail.SizeChanged+=(s,e)=>Host?.QueuePaperInk();
+            PageStrip.SizeChanged+=(s,e)=>Host?.QueuePaperInk();
+            UsageButton.SizeChanged+=(s,e)=>Host?.QueuePaperInk();
             comparison.IsVisibleChanged+=(s,e)=>{
                 Slide.Stop();
                 AddressLine.Tag=Comparing?"compare":null;
@@ -48,6 +52,14 @@ namespace SpaceManager
                 if(RefreshButton!=null)DescribeScan();
             };
             SetupDensity();
+            IsVisibleChanged+=(s,e)=>{
+                if(!IsVisible)Map.DiscardPreview();
+                else if(IsCombined && Map.Overview)Host?.QueueAppBands();
+            };
+            Map.SizeChanged+=(s,e)=>{
+                Map.DiscardPreview();
+                if(IsCombined && Map.Overview)Host?.QueueAppBands();
+            };
             SearchPanel.IsVisibleChanged+=(s,e)=>{Breadcrumbs.Visibility=Ui.Show(!Searching);};
             Map.LayoutUpdated+=OnFrostLayout;
             Map.ArtChanged+=()=>{frostTimer.Stop();frostTimer.Start();};
@@ -79,10 +91,16 @@ namespace SpaceManager
         {
             if(!IsVisible)return;
             var id=(Map.Layer,Map.Expanded,RenderSize,Comparing,Desk.Dark,Appearance.Skin);
-            if(id==currentFrame)return;
-            currentFrame=id;
-            if(!Map.Resizing)UpdateGlass();
-            frostTimer.Stop();frostTimer.Start();
+            if(id!=currentFrame)
+            {
+                currentFrame=id;
+                if(!Map.Resizing)UpdateGlass();
+                // 首次 Arrange 时父级的偏移尚未发布。按实际取景核对预估值，
+                // 仅当两者不一致时才再次重画滚动层。
+                if(Map.Expanded?.OpeningApps==true)Map.Expanded.VerifyProjection(Host.Wallpaper);
+                frostTimer.Stop();frostTimer.Start();
+            }
+            Reveal.AppLayoutReady();
         }
         private void UpdateGlass()
         {
@@ -104,6 +122,10 @@ namespace SpaceManager
             Map.Connect=Connect;
             Map.Open=Open;
             Map.Reconcile=()=>OpenStatus(this,new RoutedEventArgs());
+            Map.BrowseOther=()=>{
+                if(IsCombined)ShowDisks(false,showFiles:true);
+                else if(Drive!=null)Host.ShowBalance(Drive,showFiles:true);
+            };
             Map.CompareGroup=()=>ShowComparison(true);
             Host.Shade.IsVisibleChanged+=(s,e)=>{if(!Host.Shade.IsVisible)QueueRefit();};
             ThemeChanged();
@@ -111,6 +133,7 @@ namespace SpaceManager
         internal void ThemeChanged()
         {
             Map.DropDriveLayers();
+            if(IsCombined && Map.Overview)Host?.QueueAppBands();
             EndResize();
             Zoom.Stop();
             EndCarry(Carry);
@@ -118,14 +141,10 @@ namespace SpaceManager
             Slide.Stop();
             Reveal.Stop();
             Board.Background=Host?.Wallpaper.Visibility==Visibility.Visible ? Brushes.Transparent : Desk.Paper;
-            // 自定义壁纸上的路径文字沿用窗口符号的局部阴影。
-            Trail.Effect=MapCaption.Effect=Host?.WindowButtons.Effect;
-            foreach(var label in Trail.Children.OfType<TextBlock>())
-                if(ReferenceEquals(label.Foreground,Usage.Foreground))label.Foreground=Desk.Dim;
-                else if(comparison.Visibility==Visibility.Visible)label.Foreground=Desk.Ink;
-            foreach(var frame in comparison.Children.OfType<Border>())frame.BorderBrush=Desk.Line;
+            Host?.QueuePaperInk();
             SearchPanel.Background=Brushes.Transparent;
-            SearchHint.Foreground=Loupe.Foreground=Usage.Foreground=Desk.Dim;
+            SearchHint.Foreground=Loupe.Foreground=Desk.Dim;
+            Usage.SetResourceReference(TextBlock.ForegroundProperty,"Dim");
             Find.SetResourceReference(Control.BackgroundProperty,"Field");
             Find.Foreground=Find.CaretBrush=Desk.Ink;
             // 只重绘已创建的地图、行和按钮。重新加载会读取目录，并使滚动视图回到分带起点。
@@ -136,6 +155,16 @@ namespace SpaceManager
             Map.SetField(null);
             RedrawTheme(Board);
             RedrawTheme(TitleStrip);
+        }
+        internal void RefreshPaperInk()
+        {
+            foreach(FrameworkElement part in Trail.Children)
+                if(part is not Border)Host.PaperInk(part);
+            Host.PaperInk(MapCaption);
+            Host.PaperInk(PageStrip);
+            Host.PaperInk(UsageButton);
+            foreach(var section in comparison.Children.OfType<Border>())
+                if(section.Child is Grid group && group.Children.Count>0)group.Children[0].InvalidateVisual();
         }
         private void RedrawTheme(DependencyObject visual)
         {
@@ -171,6 +200,7 @@ namespace SpaceManager
         }
         internal void Suspend()
         {
+            Map.DiscardPreview();
             Slide.Stop();Reveal.Stop();Zoom.Stop();EndCarry(Carry);
             delay.Stop();refit.Stop();frostTimer.Stop();EndResize();
             readingDirectory?.Cancel();CancelChunk();StopObjectPage();
@@ -291,6 +321,7 @@ namespace SpaceManager
                     .OrderByDescending(r=>r.Bytes).ThenBy(r=>r.Name).Select(r=>SpaceLeaf.FromApp(r,true)).ToList();
             }
             Map.Bind(data,Level,tail,matches,key,animate && !GlassArt.Active && !Host.IsTest && Host.MotionEnabled);
+            if(IsCombined && Map.Overview)Host.QueueAppBands();
             tail=Map.Remainder!=null;
             if(Diffused.Opacity!=1)UpdateGlass();
             UpdateTrail();
@@ -336,15 +367,20 @@ namespace SpaceManager
             }
             if(n.IsGroup && Map.Overview)
             {
-                Reveal.Prepare(n.Name,false);
-                // 初次生成分类布局和工具栏前先显示目标名称。切卷、搜索或离开时丢弃本次绘制。
-                if(!categoryOpened && IsVisible && Host.Current==PageId.Home)
+                // 首次打开全部磁盘的应用滚动页，先交给标题栏显示目标。
+                // 在仍处于原总览时再截取离场画面，避免提前复制和重画一份相同的总览。
+                bool first=!categoryOpened && IsVisible && Host.Current==PageId.Home;
+                bool deferred=first && n.Name==Kind.App && IsCombined && !fitAll && Host.GlassMotion &&
+                    FirstViewport() is Size view && n.Items.Length>ReadableLimit(n,view);
+                if(!deferred)Reveal.Prepare(n.Name,false);
+                if(first)
                 {
                     string disk=Selected,category=n.Name;
                     Host.FirstCategory(Kind.Display(category),()=>
                     {
                         if(Selected!=disk || !Map.Overview || Searching || Comparing || Analysis!=null)
                         {Reveal.Stop();return;}
+                        if(deferred)Reveal.Prepare(category,false);
                         categoryOpened=true;
                         Level=category;tail=false;Render(true);
                     });
@@ -378,13 +414,14 @@ namespace SpaceManager
                 double width=Math.Min(260,new FormattedText(label,Info.Display,FlowDirection.LeftToRight,Strong,13,Desk.Ink,VisualTreeHelper.GetDpi(this).PixelsPerDip).Width+7);
                 var b=new MapButton{Width=width,Height=25,Cursor=jump==null?Cursors.Arrow:Cursors.Hand,IsTabStop=jump!=null};
                 b.Describe(label,jump==null?label:"返回 "+label);
-                b.Draw=(dc,w,h,p)=>Write(dc,label,1,h/2,w-1,13,jump==null?Desk.Ink:b.IsMouseOver?Desk.Focus:Desk.Dim,p,jump==null?Strong:Body);
+                b.SetResourceReference(Control.ForegroundProperty,jump==null?"Ink":"Dim");
+                b.Draw=(dc,w,h,p)=>Write(dc,label,1,h/2,w-1,13,jump!=null && b.IsMouseOver?Desk.Focus:b.Foreground,p,jump==null?Strong:Body);
                 if(jump!=null)b.Click+=(s,e)=>jump();
                 Trail.Children.Add(b);
             }
             void Chevron()
             {
-                var t=Ui.Glyph(ToolSymbol.Next,10).Gap(0,0,4,10);t.Foreground=Desk.Dim;
+                var t=Ui.Glyph(ToolSymbol.Next,10,"Dim").Gap(0,0,4,10);
                 Trail.Children.Add(t);
             }
             Add(disk,Level!=""?(Action)(()=>{Reveal.Prepare(Level,true);Level="";tail=false;Render(true);}):null);
@@ -396,6 +433,7 @@ namespace SpaceManager
         }
         private void UpdateUsage()
         {
+            Host?.QueuePaperInk();
             var d=Drive;
             void ShowUsage(bool attention)
             {

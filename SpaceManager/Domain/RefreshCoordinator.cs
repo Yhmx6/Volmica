@@ -23,6 +23,7 @@ namespace SpaceManager
             (ConfirmedRoots==null ? Volume=="*" || Info.CI.Equals(Volume,disk.Id) :
              ConfirmedRoots.TryGetValue(disk.Id,out var root) && Info.CI.Equals(root,disk.Root));
         internal RefreshOrigin Origin;
+        internal ChangeFeed.EarlyRead Early;
         internal bool Manual => (Origin & (RefreshOrigin.User | RefreshOrigin.FullScan)) != 0;
         internal bool Full => (Origin & RefreshOrigin.FullScan) != 0;
         internal bool Operation => (Origin & RefreshOrigin.Operation) != 0;
@@ -58,6 +59,12 @@ namespace SpaceManager
             return request;
         }
 
+        internal void Offer(ChangeFeed.EarlyRead early)
+        {
+            if(pending.Count!=0)return;
+            pending.Add(new RefreshRequest{Volume=early.Owner.Volume,Origin=RefreshOrigin.Watcher,
+                Sequence=++sequence,Early=early});
+        }
         internal void Add(string volume, RefreshOrigin origin, IEnumerable<string> paths = null)
         {
             if (string.IsNullOrWhiteSpace(volume)) throw new ArgumentException("需要卷标识");
@@ -77,6 +84,8 @@ namespace SpaceManager
                 }
                 pending.Add(r);
             }
+            // 新到的正常请求优先，不将未到期路径并入它。
+            r.Early=null;
             r.Origin |= origin;
             r.Sequence = ++sequence;
             if (paths == null) return;

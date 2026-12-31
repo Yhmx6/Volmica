@@ -24,6 +24,55 @@ namespace SpaceManager.Tests
             }
         }
 
+        // 固定白底只测试 WPF 自己绘制的材质，不读取系统壁纸或实际桌面。
+        private static void CheckDarkMapSurface()
+        {
+            const int width=320,height=248;
+            var area=new Rect(0,0,width,height);
+            static BitmapSource Render(Visual visual)
+            {
+                var result=new RenderTargetBitmap(width,height,96,96,PixelFormats.Pbgra32);
+                result.Render(visual);
+                result.Freeze();
+                return result;
+            }
+            static byte[] Pixel(BitmapSource image,int x,int y)
+            {
+                var data=new byte[4];
+                image.CopyPixels(new Int32Rect(x,y,1,1),data,4,0);
+                return data;
+            }
+            static void Uniform(BitmapSource image,int x,int y)
+            {
+                var sample=Pixel(image,x,y);
+                var middle=Pixel(image,width/2,height/2);
+                Require(sample.Zip(middle,(a,b)=>Math.Abs(a-b)).Max()<=2,"固定底色出现亮带或边角偏色");
+            }
+            var finish=new MapFinish{Mode="color",Color="#FFFFFF",FrostLevel=0,Shine=100};
+            var wall=new MapBackdrop();
+            wall.Apply(finish);
+            wall.Measure(area.Size);
+            wall.Arrange(area);
+            var backdrop=Render(wall);
+            Uniform(backdrop,160,6);
+            Uniform(backdrop,160,98);
+            foreach(bool category in new[]{false,true})
+            foreach(bool compact in new[]{false,true})
+            {
+                var visual=new DrawingVisual();
+                var crystal=category?CategoryGlass.For(Kind.Game,true):null;
+                using(var dc=visual.RenderOpen())
+                {
+                    dc.DrawRectangle(Brushes.White,null,area);
+                    new GlassLens().Draw(dc,area,23,1.25,Colors.SteelBlue,area,null,category,
+                        crystal:crystal,finish:finish,compact:compact);
+                }
+                var tile=Render(visual);
+                Require(Pixel(tile,160,124)[1]<120,"亮色壁纸穿透暗色底板");
+                foreach(int x in new[]{18,width-18})
+                foreach(int y in new[]{18,height-18})Uniform(tile,x,y);
+            }
+        }
         private static void SurfaceTests(MainWindow window, VolumeScreen screen)
         {
             Case("PC12 • 八类图形与数据字号覆盖高窄、矮宽和常规方块", () =>
@@ -147,7 +196,7 @@ namespace SpaceManager.Tests
             });
             Case("PC16 • 应用名称可换行，完整容量与大于等于符号不被长名称挤掉", () =>
             {
-                var cases = new[] { (64, 52), (65, 86), (98, 84), (110, 84), (110, 57), (155, 53),
+                var cases = new[] { (64, 52), (65, 86), (98, 84), (110, 84), (110, 87), (110, 88), (110, 57), (155, 53),
                     (164, 80), (180, 152), (240, 102), (279, 292) };
                 foreach (string title in new[] { "演示工具", "Example Studio Launcher", "工程助手 2026",
                     "Cafe\u0301 Renderer", "F", "VeryLongApplicationNameWithoutWordBreaks0123456789" })
@@ -177,7 +226,10 @@ namespace SpaceManager.Tests
                             .Select(g => g.GlyphRun.Characters == null ? "" : new string(g.GlyphRun.Characters.ToArray()))).Replace(" ", "");
                         Require(Read(Brushes.Gray).Contains(tile.CardValue.Replace(" ", "")),
                             Message() + " 容量不全 " + Read(Brushes.Gray));
-                        if (width >= 110 && height >= 84 && title == "Example Studio Launcher")
+                        if (title == "Example Studio Launcher" && width==110 && height>=84)
+                                Require(Read(Brushes.White).Contains(height<88?"ExampleStudio…":"ExampleStudioLauncher"),
+                                    Message()+" 单行省略或两行换行异常");
+                            if (width >= 110 && height >= 88 && title == "Example Studio Launcher")
                             Require(Read(Brushes.White).Contains("ExampleStudioLauncher"), Message() + " 可换行的名称不完整");
                     }
                 }
@@ -480,7 +532,8 @@ namespace SpaceManager.Tests
                     {
                         window.Width = w;
                         Pump(135);
-                        double expected = Math.Min(655, w - 65);
+                        double expected = Math.Min(655, window.ActualWidth - 64);
+                            Require(Math.Abs(window.Drawer.MaxWidth-(window.ActualWidth-64))<.01,"详情应保留两侧总计 64 个逻辑像素");
                         Require(Math.Abs(window.Drawer.ActualWidth - expected) < 1,
                             $"窗口 {w}，详情 {window.Drawer.ActualWidth}，预期 {expected}");
                     }
@@ -544,17 +597,32 @@ namespace SpaceManager.Tests
                 var split = new Frost(Sample(Colors.Red, Colors.Blue), Colors.Black, true);
                 foreach (bool dark in new[] { true, false })
                 {
-                    var tint = green.Pigment(dark) as LinearGradientBrush;
+                    var tint = green.Pigment(dark) as GradientBrush;
+                        Require(dark ? tint is LinearGradientBrush && tint.GradientStops.Count==3 : tint is RadialGradientBrush && tint.GradientStops.Count==4);
                     Require(tint != null && tint.IsFrozen && tint.GradientStops.All(s =>
                         s.Color.G > s.Color.R && s.Color.G > s.Color.B));
                     Require(ReferenceEquals(tint, green.Pigment(dark)));
-                    Require(neutral.Sat == 0 && neutral.Ray(dark) == null && neutral.Pigment(dark) is LinearGradientBrush);
+                    Require(neutral.Sat == 0 && neutral.Ray(dark) == null && (dark ? neutral.Pigment(dark) is LinearGradientBrush : neutral.Pigment(dark) is RadialGradientBrush));
                     var field = split.Pigment(dark) as ImageBrush;
                     Require(field != null && field.IsFrozen && ReferenceEquals(field, split.Pigment(dark)));
                     var image = (BitmapSource)field.ImageSource;
                     var row = new byte[image.PixelWidth * 4];
                     image.CopyPixels(new Int32Rect(0, image.PixelHeight / 2, image.PixelWidth, 1), row, row.Length, 0);
                     Require(row[2] > row[0] && row[row.Length - 4] > row[row.Length - 2]);
+                }
+            });
+            Case("PC26 • 纯色背景无标题渐变，深色普通与密集方块四角均匀",()=>
+            {
+                if(!GlassArt.Active)return;
+                bool prior=Desk.Dark;
+                try
+                {
+                    if(!prior){window.SetAppearance(true);Pump();}
+                    CheckDarkMapSurface();
+                }
+                finally
+                {
+                    if(!prior){window.SetAppearance(false);Pump();}
                 }
             });
         }

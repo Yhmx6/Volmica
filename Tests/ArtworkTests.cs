@@ -69,7 +69,7 @@ namespace SpaceManager.Tests
                 });
                 Case("ART-02 • 本机程序和 Steam 按 AppID 取图，无法解码时尝试下一候选",()=>
                 {
-                    string exe=typeof(MainWindow).Assembly.Location;
+                    string exe=LocalProgram.Executable;
                     Require(WaitFor(Icons.Get(exe)) is BitmapSource icon && icon.PixelWidth>=32);
                     var list=ProductArtwork.SteamIcons(appId,new[]{Path.Combine(path,"平台")}).ToArray();
                     Require(list.Contains(steamLogo,Info.CI));

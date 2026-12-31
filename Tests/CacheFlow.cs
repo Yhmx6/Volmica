@@ -2,7 +2,6 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Diagnostics;
-using System.Reflection;
 using System.Threading;
 using System.Collections.Generic;
 using System.Windows;
@@ -62,12 +61,7 @@ namespace SpaceManager.Tests
                     engine.Execute(job,default);id=job.Id;
                     Require(job.Items.Single().Recycled && Transfers.CanRestore(job));
                 }
-                using(var child=Process.Start(new ProcessStartInfo(Assembly.GetExecutingAssembly().Location,
-                    "cache-return-abort "+RunId+" "+id)
-                {
-                    CreateNoWindow=true,UseShellExecute=false,WindowStyle=ProcessWindowStyle.Hidden,
-                    WorkingDirectory=Environment.CurrentDirectory
-                }))
+                using(var child=Process.Start(FixtureProcess("cache-return-abort",RunId,id)))
                 {
                     Require(child.WaitForExit(30000));Eq(child.ExitCode,73);
                 }

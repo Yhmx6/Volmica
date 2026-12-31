@@ -21,6 +21,22 @@ namespace SpaceManager
             return text;
         }
 
+        // 滚动区的纵向布局需要排版后才知道图标余量。临时保留 WPF 这次排出的
+        // 字形，确定纵坐标后仍按图标、名称、容量的原顺序绘制。
+        private static DrawingGroup CaptionRun(FormattedText text,double x)
+        {
+            var run=new DrawingGroup();
+            using(var line=run.Open())line.DrawText(text,new Point(x,0));
+            return run;
+        }
+        private static void PlaceRun(DrawingContext dc,DrawingGroup run,double top,double ppd)
+        {
+            var position=new TranslateTransform(0,Math.Round(top*ppd)/ppd);
+            position.Freeze();
+            run.Transform=position;
+            dc.DrawDrawing(run);
+        }
+
         internal void DrawApplication(DrawingContext dc, Rect area, double ppd, Brush ink, Brush secondary, double round = 0)
         {
             double w = area.Width, h = area.Height;
@@ -31,7 +47,14 @@ namespace SpaceManager
             double font = Fit(Math.Min(18.5, Math.Max(12, Math.Min(w * .109, h * .141))), 13.2);
             double digits = Fit(Math.Max(11.5, font * .87), 13);
             string quantity = CardValue;
-            var value = FittedQuantity(quantity, width, digits, 10, secondary, ppd);
+            bool record=h>=76 && round==0 && ScrollFace;
+            var value = record?Quantity(quantity,digits,secondary,ppd):FittedQuantity(quantity,width,digits,10,secondary,ppd);
+            var amountRun=record?CaptionRun(value,cx):null;
+            if(record && value.Width>width)
+            {
+                amountRun=null;
+                value=FittedQuantity(quantity,width,digits,10,secondary,ppd);
+            }
             FormattedText unit = null;
             if (value.Width > width)
             {
@@ -65,6 +88,7 @@ namespace SpaceManager
 
             // 从实际的两行字高反推图标大小，避免第二行压住容量。小块保留最少 4 DIP 的边距。
             var name = AppTitle(Node.Name, width, font, h >= 88 ? 2 : 1, ink, ppd);
+            var nameRun=record?CaptionRun(name,area.Left+inset):null;
             double gap = Fit(Math.Min(14, Math.Max(3, h * .054)), 4);
             double leading = Math.Min(3, h * .012);
             double reserved = name.Height + value.Height + (unit?.Height ?? 0) + leading;
@@ -77,9 +101,11 @@ namespace SpaceManager
                 DrawMark(dc, cx, top + icon * .5, icon, ink, ppd);
                 top += icon + gap;
             }
-            dc.DrawText(name, new Point(area.Left + inset, Math.Round(top * ppd) / ppd));
+            if(nameRun!=null)PlaceRun(dc,nameRun,top,ppd);
+            else dc.DrawText(name,new Point(area.Left+inset,Math.Round(top*ppd)/ppd));
             double baseline = top + name.Height + leading + value.Height * .5;
-            DrawQuantity(dc, value, cx, baseline, ppd);
+            if(amountRun!=null)PlaceRun(dc,amountRun,baseline-value.Height*.5,ppd);
+            else DrawQuantity(dc,value,cx,baseline,ppd);
             if (unit != null)
                 DrawQuantity(dc, unit, cx, baseline + (value.Height + unit.Height) / 2, ppd);
         }

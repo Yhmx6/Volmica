@@ -246,9 +246,9 @@ namespace SpaceManager
             base.OnRender(dc);
             if (Options && !GlassArt.Active) return;
             pill.RadiusX = pill.RadiusY = ((CornerRadius)FindResource("RailInset")).TopLeft;
-            // 画刷和反光边共用可动几何。把 Rect 值传给静态面板会在上一次渲染处留下空壳。
-            dc.DrawGeometry((Brush)FindResource("NavSelected"), MapPaint.Outline((Brush)FindResource("NavEdge")), pill);
-            if (GlassArt.Active) LiquidFace.Coat(dc, pill);
+            // 移动的选中色独立于键盘焦点。玻璃工具栏内不再重复包一圈银边。
+            dc.DrawGeometry((Brush)FindResource("NavSelected"), GlassArt.Active ? null :
+                MapPaint.Outline((Brush)FindResource("NavEdge")), pill);
         }
     }
 }

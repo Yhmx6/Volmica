@@ -204,7 +204,7 @@ namespace SpaceManager
             double full = 3 * (64 + Math.Max(2, Total.Text.Length) * 8);
             bool numbers = full <= available;
             Total.Visibility = Timed.Visibility = Mapped.Visibility = Ui.Show(numbers);
-            Scope.Width = numbers ? full : Math.Min(183, Math.Max(138, available));
+            Scope.Width = numbers ? full : host.FilterRailWidth(144,184);
         }
         private void FitColumns()
         {
@@ -215,6 +215,7 @@ namespace SpaceManager
             bool storage = Sort.SelectedIndex == 4;
             void Set(string name, double pixels)
             {
+                pixels=4*Math.Round(pixels/4,MidpointRounding.AwayFromZero);
                 if (Resources[name] is GridLength prior && Math.Abs(prior.Value - pixels) < .1) return;
                 Resources[name] = new GridLength(pixels);
             }
@@ -233,7 +234,7 @@ namespace SpaceManager
             FitSummary();
             FitColumns();
             Current.MaxWidth = Math.Max(158, ActualWidth * .55);
-            Sort.Width = ActualWidth < 721 ? 123 : 134;
+            Sort.Width = WorkspaceLayout.FilterWidth(host.ActualWidth);
         }
         private readonly HashSet<Border> loadedIcons=new HashSet<Border>();
         private void LogoLoaded(object sender,RoutedEventArgs e)

@@ -3,7 +3,6 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using System.Text;
-using System.Web.Script.Serialization;
 using System.Globalization;
 
 namespace SpaceManager
@@ -29,8 +28,7 @@ namespace SpaceManager
                     if(got==0)return null;
                     offset+=got;
                 }
-                var json=new JavaScriptSerializer{MaxJsonLength=65536,RecursionLimit=8};
-                var doc=json.DeserializeObject(new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF')) as Dictionary<string,object>;
+                var doc=JsonContract.Object(new UTF8Encoding(false,true).GetString(bytes).TrimStart('\uFEFF'),65536,8);
                 if(doc!=null && doc.TryGetValue("game_id",out var value) &&
                     ulong.TryParse(Convert.ToString(value,CultureInfo.InvariantCulture),NumberStyles.None,CultureInfo.InvariantCulture,out var id) && id>0)
                     return "rail:"+id.ToString(CultureInfo.InvariantCulture);

@@ -23,7 +23,7 @@ namespace SpaceManager.Tests
             var scope = Dir("刷新观测卷");
             var steamRoot = MakeFolder(scope, "Steam");
             var install = Path.Combine(steamRoot, "steam.exe");
-            File.Copy(typeof(MainWindow).Assembly.Location, install);
+            File.Copy(LocalProgram.Executable, install);
             var package = MakeFolder(scope, @"WindowsApps\Lab.ShareTarget_1.0.0.0_x64__0123456789abc");
             var logo = Path.Combine(MakeFolder(package, "Assets"), "Square150x150Logo.png");
             var icons = new Snapshot { Apps = { new Installed { Name="演示图标" } } };

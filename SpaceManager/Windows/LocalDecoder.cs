@@ -90,19 +90,47 @@ namespace SpaceManager
             if(orientation is 2 or 4 or 5 or 7)view=new TransformedBitmap(view,new ScaleTransform(-1,1));
             return Freeze(view,pixels);
         }
+        private static readonly System.Buffers.ArrayPool<byte> previewBuffers=
+            System.Buffers.ArrayPool<byte>.Create(2*MiB,2);
         internal static BitmapSource Freeze(BitmapSource image,int pixels)
         {
             if(image==null || image.PixelWidth<=0 || image.PixelHeight<=0 ||
                 image.PixelWidth>4096 || image.PixelHeight>4096)return null;
             double ratio=pixels/(double)Math.Max(image.PixelWidth,image.PixelHeight);
             if(ratio<1)image=new TransformedBitmap(image,new ScaleTransform(ratio,ratio));
-            var src=new FormatConvertedBitmap(image,PixelFormats.Pbgra32,null,0);
-            int w=src.PixelWidth,h=src.PixelHeight;
-            var block=new byte[checked(w*h*4)];
-            src.CopyPixels(block,w*4,0);
-            var result=BitmapSource.Create(w,h,96,96,PixelFormats.Pbgra32,null,block,w*4);
-            result.Freeze();
-            return result;
+            int w=image.PixelWidth,h=image.PixelHeight;
+            int length=checked(w*h*4);
+            var block=previewBuffers.Rent(length);
+            try
+            {
+                // WIC 仍负责解码、缩放、色彩和带透明度的图像。只批量扩展不透明 BGR。
+                int stride=image.Format==PixelFormats.Bgr24?3:image.Format==PixelFormats.Bgr32?4:0;
+                bool converted=false;
+                if(stride!=0 && RustKernel.Enabled(RustKernel.Thumbnail))
+                {
+                    try
+                    {
+                        image.CopyPixels(block,w*stride,0);
+                        converted=RustKernel.Process(RustKernel.Thumbnail,stackalloc byte[]{(byte)stride},block.AsSpan(0,length),default)==w*h;
+                    }
+                    catch(Exception ex)when(ex is ArgumentException or InvalidOperationException or NotSupportedException or
+                        System.Runtime.InteropServices.COMException)
+                    { /* 某些源只允许通过格式转换器复制，下面从原图重读整帧。 */ }
+                }
+                if(!converted)
+                {
+                    BitmapSource src=image.Format==PixelFormats.Pbgra32?image:new FormatConvertedBitmap(image,PixelFormats.Pbgra32,null,0);
+                    src.CopyPixels(block,w*4,0);
+                }
+                var result=BitmapSource.Create(w,h,96,96,PixelFormats.Pbgra32,null,block,w*4);
+                result.Freeze();
+                return result;
+            }
+            finally
+            {
+                block.AsSpan(0,length).Clear();
+                previewBuffers.Return(block);
+            }
         }
         private static BitmapSource Package(Stream data,int size)
         {

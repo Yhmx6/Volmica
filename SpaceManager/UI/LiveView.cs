@@ -171,12 +171,15 @@ namespace SpaceManager
                     RefreshAnalysis(true);
                 return;
             }
-            if(Level!="" && (IsCombined || affected.ContainsKey(Selected))){Render(false);return;}
+            // 项目带的查询捕获了发布时的快照。其他盘发布也要换成新的查询，否则滚到新的一带时旧结果会被拒收。
+            if(Level!="" && (IsCombined || Level==Kind.Project || affected.ContainsKey(Selected))){Render(false);return;}
             if (IsCombined)
             {
                 var combined=ScopeData();
                 if(Level!="" && combined.Group(Level)==null){Level="";tail=false;Render(false);return;}
-                Map.Patch(combined,Level);UpdateUsage();return;
+                Map.Patch(combined,Level);
+                if(Map.Overview)Host.QueueAppBands();
+                UpdateUsage();return;
             }
             if (Drive == null) return;
             if (!affected.ContainsKey(Selected))

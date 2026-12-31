@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.Linq;
 using System.IO;
 using System.Diagnostics;
-using System.Reflection;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Windows;
@@ -106,7 +105,7 @@ namespace SpaceManager.Tests
                 var iconFolder = Dir("自建程序");
                 var support = Dir("WSM-QA-个人项目");
                 var exe = Path.Combine(iconFolder, "QA-App.exe");
-                File.Copy(Assembly.GetExecutingAssembly().Location, exe);
+                File.Copy(TestExecutable, exe);
                 var sample = Blob(support, "测试文稿.bin", 178685);
                 var original = File.ReadAllBytes(sample);
                 string previous = Ntfs.TryTag(sample);

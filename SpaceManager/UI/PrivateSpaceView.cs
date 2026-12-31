@@ -40,6 +40,8 @@ namespace SpaceManager
         private void ApplyPrivacy(PrivateSpace updated)
         {
             Privacy=updated;
+            Index?.ClearSearchCache();
+            GlassLens.ClearEdges();
             InvalidatePages();
             // 数据及扫描结果完整保留。停止可能显示旧图像的转场，再重建当前视图。
             StopTransitions();

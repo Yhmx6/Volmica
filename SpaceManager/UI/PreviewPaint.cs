@@ -45,16 +45,19 @@ namespace SpaceManager
         private int desiredPixels;
         private void RequestContent(CatalogEntry entry)
         {
+            bool recheck=visualEntry!=entry;
             if(visualEntry?.Identity!=entry?.Identity || visualEntry?.Changed!=entry?.Changed ||
-                visualEntry?.Path!=entry?.Path || visualEntry?.Offline!=entry?.Offline)
+                visualEntry?.Path!=entry?.Path || visualEntry?.Offline!=entry?.Offline ||
+                visualEntry?.Logical!=entry?.Logical || visualEntry?.Flags!=entry?.Flags)
             {
-                iconTicket++;logo=null;desiredPixels=0;
-                visualEntry=entry;
+                iconTicket++;awaitingIcon=false;logo=null;desiredPixels=0;
                 InvalidateVisual();
             }
-            if(entry==null)return;
+            visualEntry=entry;
+            if(entry==null || ActualWidth<=0 || ActualHeight<=0)return;
             var pixels=ContentPreview.Pixels(Math.Max(ActualWidth,ActualHeight),VisualTreeHelper.GetDpi(this).PixelsPerDip);
-            if(pixels==desiredPixels)return;
+            // 尺寸回调不重复排队。索引重新核验后仍要走可失效的预览缓存，保留原图直到新请求交接。
+            if(!recheck && (pixels==desiredPixels || logo!=null && pixels<desiredPixels))return;
             desiredPixels=pixels;
             RequestIcon(ContentPreview.Get(entry,pixels));
         }

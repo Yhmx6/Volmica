@@ -28,7 +28,7 @@ namespace Volmica.Deployment
         internal static readonly StringComparer CI=StringComparer.OrdinalIgnoreCase;
         internal const string App="Volmica.exe",OldApp="SpaceManager.exe",Remove="卸载Volmica.exe",
             OldRemove="卸载空间管理器.exe",Marker="SpaceManager.install.ini",Product="YHMX.Volmica.3",
-            PreviousProduct="YHMX.Volmica.2",Legacy="YHMX.SpaceManager";
+            PreviousProduct="YHMX.Volmica.2",Legacy="YHMX.SpaceManager",ModernProduct="YHMX.Volmica.4";
         internal static readonly string[] Shared={
             "Microsoft.Data.Sqlite.dll","SQLitePCLRaw.core.dll","SQLitePCLRaw.provider.e_sqlite3.dll",
             "e_sqlite3.dll","System.Buffers.dll","System.Memory.dll","System.Numerics.Vectors.dll",
@@ -39,6 +39,34 @@ namespace Volmica.Deployment
         internal static readonly string[] Payload=Shared.Concat(new[]{App,App+".config","LICENSE.txt"}).ToArray();
         internal static readonly string[] Previous=Shared.Concat(new[]{OldApp,OldApp+".config"}).ToArray();
         internal static readonly HashSet<string> Allowed=new HashSet<string>(Payload.Concat(Previous).Concat(new[]{Remove,OldRemove,Marker}),StringComparer.Ordinal);
+        // 现代包的清单随安装组件嵌入。只承认固定格式的相对路径，绝不从待安装目录补充名单。
+        internal static bool ImageName(string name)
+        {
+            if(string.IsNullOrEmpty(name) || name.Length>120 || name.Contains(".."))return false;
+            if(name=="使用说明.html" || name==@"ThirdParty\关于第三方组件.txt")return true;
+            if(name.Any(c=>!(c>='a' && c<='z' || c>='A' && c<='Z' || c>='0' && c<='9' ||
+                c=='.' || c=='-' || c=='_' || c=='\\')))return false;
+            var parts=name.Split('\\');
+            if(parts.Any(x=>x.Length==0 || x.EndsWith(".",StringComparison.Ordinal)))return false;
+            if(parts.Length==1)
+                return name==App || name=="createdump.exe" || name=="LICENSE.txt" ||
+                    name=="Volmica.deps.json" || name=="Volmica.runtimeconfig.json" ||
+                    name.EndsWith(".dll",StringComparison.OrdinalIgnoreCase);
+            if(parts[0]=="ThirdParty")
+                return parts.Length==2 && (parts[1].EndsWith(".txt",StringComparison.OrdinalIgnoreCase) ||
+                    parts[1]=="microsoft.windowsdesktop.app.runtime.win-x64-LICENSE") ||
+                    name==@"ThirdParty\Rust\COPYRIGHT-library.html" ||
+                    parts.Length==4 && parts[1]=="Rust" && parts[2]=="licenses" && parts[3].EndsWith(".txt",StringComparison.Ordinal);
+            return parts.Length==2 && parts[1].EndsWith(".resources.dll",StringComparison.Ordinal) &&
+                new[]{"cs","de","es","fr","it","ja","ko","pl","pt-BR","ru","tr","zh-Hans","zh-Hant"}.Contains(parts[0]);
+        }
+        internal static string[] Folders(IEnumerable<string> names)
+        {
+            var dirs=new HashSet<string>(StringComparer.Ordinal);
+            foreach(string name in names)
+                for(string d=Path.GetDirectoryName(name);!string.IsNullOrEmpty(d);d=Path.GetDirectoryName(d))dirs.Add(d);
+            return dirs.OrderBy(x=>x.Length).ThenBy(x=>x,CI).ToArray();
+        }
         internal static void Check(bool ok,string reason){if(!ok)throw new InvalidDataException(reason);}
         internal static void Require(bool ok,Feedback reason,string message)
         {
@@ -101,12 +129,25 @@ namespace Volmica.Deployment
             using var s=new FileStream(file,FileMode.Open,FileAccess.Read,exclusive?FileShare.None:FileShare.Read);
             return ReadHash(s);
         }
+        // 解包后短暂的共享冲突只能在获取独占句柄前重试。持久占用仍保留事务现场。
+        private static Microsoft.Win32.SafeHandles.SafeFileHandle OpenForDrop(string file)
+        {
+            for(int attempt=0;;attempt++)
+            {
+                var h=CreateFileW(file,0x80010000,0,IntPtr.Zero,3,0x200000,IntPtr.Zero);
+                if(!h.IsInvalid)return h;
+                int error=Marshal.GetLastWin32Error();
+                h.Dispose();
+                if(error!=32 || attempt>=5)throw new Win32Exception(error);
+                System.Threading.Thread.Sleep(20<<attempt);
+                Parents(Path.GetDirectoryName(file));
+            }
+        }
         internal static void Drop(string file,string expected)
         {
             Parents(Path.GetDirectoryName(file));
             if(!Exists(file))return;
-            using var h=CreateFileW(file,0x80010000,0,IntPtr.Zero,3,0x200000,IntPtr.Zero);
-            if(h.IsInvalid)throw new Win32Exception(Marshal.GetLastWin32Error());
+            using var h=OpenForDrop(file);
             using(var stream=new FileStream(h,FileAccess.Read))
             {
                 Check(ReadHash(stream)==expected,"文件已更改，保留现场");

@@ -56,6 +56,10 @@ namespace SpaceManager
         private readonly HashSet<string> files=new HashSet<string>(Info.CI);
         private readonly HashSet<string> paths=new HashSet<string>(Info.CI);
         private readonly HashSet<string> fallback=new HashSet<string>(Info.CI);
+        // 新快照会从同一份清单重建目录映射。只有全部生效的隐藏条件一致，才可沿用已显示的项目。
+        internal bool SameVisibility(PrivateSpace previous)=>this==previous || previous!=null &&
+            !Damaged && !previous.Damaged && owners.SetEquals(previous.owners) && areas.SetEquals(previous.areas) &&
+            files.SetEquals(previous.files) && paths.SetEquals(previous.paths) && fallback.SetEquals(previous.fallback);
         private static string Id(string vol,string key)=>vol+"\0"+key;
         internal PrivateSpace(PrivateItem[] items,Snapshot data=null,bool damaged=false)
         {

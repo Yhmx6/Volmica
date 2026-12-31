@@ -166,7 +166,13 @@ namespace SpaceManager
                 Trimming = TextTrimming.CharacterEllipsis,
                 TextAlignment = align
             };
-            dc.DrawText(line, new Point(x, Math.Round((centerY - line.Height / 2) * ppd) / ppd));
+            // WPF 绘制时会同时产生排版指标。先记录字形，复用这次的实际行高做垂直居中。
+            var offset=new TranslateTransform();
+            dc.PushTransform(offset);
+            dc.DrawText(line,new Point(x,0));
+            dc.Pop();
+            offset.Y=Math.Round((centerY-line.Height*.5)*ppd)/ppd;
+            offset.Freeze();
         }
     }
 
@@ -194,7 +200,9 @@ namespace SpaceManager
         public MapButton()
         {
             SetResourceReference(ForegroundProperty, "Ink");
-            Template = surface;
+            // 方块由 OnRender 完整绘制并命中检测。保留 Button 的键盘及自动化语义，
+            // 在每个滚动区内不再为它额外实例化空 Border。
+            Template = this is SpaceTile ? null : surface;
             Style = null;
             MinHeight = 0;
             MinWidth = 0;

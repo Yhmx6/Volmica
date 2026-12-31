@@ -182,7 +182,7 @@ namespace SpaceManager
             double curvature = Math.Min(radius * scale, Math.Min(w, h) * .5);
             int count = Math.Min(Math.Min(w, h) / 2, (int)Math.Ceiling(band * scale));
             int inset = Math.Max(count, (int)Math.Ceiling(curvature));
-            var texture = new EdgeTexture(w, h, inset, count);
+            using var texture = new EdgeTexture(w, h, inset, count);
 
             void Pixel(int x, int y, in Lamp source, in CrossSection p)
             {

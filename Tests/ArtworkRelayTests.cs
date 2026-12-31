@@ -33,10 +33,10 @@ namespace SpaceManager.Tests
                 "AppListEntry='none' Square150x150Logo='Assets\\Lab.Square.png'/></Application></Applications></Package>";
             File.WriteAllText(path,manifest);
             string exe=Path.Combine(Dir("模拟客户端"),"steam.exe");
-            File.Copy(typeof(MainWindow).Assembly.Location,exe);
+            File.Copy(LocalProgram.Executable,exe);
             string client=Path.GetDirectoryName(exe);
             string logo=Path.Combine(client,"Mark.ico");
-            File.Copy(Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"Volmica.exe"),Path.Combine(client,"辅助程序.exe"));
+            File.Copy(LocalProgram.Executable,Path.Combine(client,"辅助程序.exe"));
             File.Copy(g.Apps[2].IconPath,logo);
             var v=Ntfs.VolumeAt(package);
             var steam=Fixture("Steam",client,v);

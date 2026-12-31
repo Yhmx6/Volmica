@@ -71,6 +71,13 @@ namespace SpaceManager
 
     internal sealed class Arrival
     {
+        private static readonly CubicEase easeOut=CreateEase();
+        private static CubicEase CreateEase()
+        {
+            var ease=new CubicEase{EasingMode=EasingMode.EaseOut};
+            ease.Freeze();
+            return ease;
+        }
         private ClockGroup timeline;
         private UIElement content,shadow;
         private Transform transform;
@@ -104,20 +111,25 @@ namespace SpaceManager
             var time=TimeSpan.FromMilliseconds(duration);
             DoubleAnimation Ease(double from,double to,double portion=1)=>new DoubleAnimation(
                 from,to,TimeSpan.FromMilliseconds(duration*portion)){
-                    EasingFunction=new CubicEase{EasingMode=EasingMode.EaseOut}};
+                      EasingFunction=easeOut};
             // 先写入场值，再让 WPF 从下一次合成开始计时。静止很久时上一次合成可能已经过去数秒。
             var group=new ParallelTimeline{Duration=time,Children={
-                Ease(initial*restingOpacity,alpha,outgoing?1:.76),Ease(shift.X,outgoing?x:0),Ease(shift.Y,outgoing?y:0)}};
+                Ease(initial*restingOpacity,alpha,outgoing?1:.76)}};
+            // 水平或垂直的切页只为有位移的轴创建时钟。打断时仍读取两轴的实时值。
+            if(x!=0)group.Children.Add(Ease(shift.X,outgoing?x:0));
+            if(y!=0)group.Children.Add(Ease(shift.Y,outgoing?y:0));
             if(zoom!=null)group.Children.Add(Ease(scale,1));
+            group.Freeze();
             var clock=timeline=group.CreateClock();
             clock.Completed+=(s,e)=>{if(clock==timeline)Stop();};
             content.ApplyAnimationClock(UIElement.OpacityProperty,(AnimationClock)clock.Children[0]);
-            shift.ApplyAnimationClock(TranslateTransform.XProperty,(AnimationClock)clock.Children[1]);
-            shift.ApplyAnimationClock(TranslateTransform.YProperty,(AnimationClock)clock.Children[2]);
+            int axis=1;
+            if(x!=0)shift.ApplyAnimationClock(TranslateTransform.XProperty,(AnimationClock)clock.Children[axis++]);
+            if(y!=0)shift.ApplyAnimationClock(TranslateTransform.YProperty,(AnimationClock)clock.Children[axis++]);
             if(zoom!=null)
             {
-                zoom.ApplyAnimationClock(ScaleTransform.ScaleXProperty,(AnimationClock)clock.Children[3]);
-                zoom.ApplyAnimationClock(ScaleTransform.ScaleYProperty,(AnimationClock)clock.Children[3]);
+                zoom.ApplyAnimationClock(ScaleTransform.ScaleXProperty,(AnimationClock)clock.Children[axis]);
+                zoom.ApplyAnimationClock(ScaleTransform.ScaleYProperty,(AnimationClock)clock.Children[axis]);
             }
         }
 
@@ -149,6 +161,7 @@ namespace SpaceManager
     {
         private readonly VolumeScreen view;
         private readonly DispatcherTimer timeout=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(440)};
+        private long capturedAt;
         private ImageSource departing;
         private DrawingGroup plane, edge, shade, header, overview;
         private CapacityMotion.Frame prior;
@@ -240,6 +253,7 @@ namespace SpaceManager
         private void Capture(string name,bool closing)
         {
             if(!view.Host.GlassMotion || !IsVisible || ActualWidth<10 || ActualHeight<10 || view.Map.Tiles.Count==0)return;
+            capturedAt=System.Diagnostics.Stopwatch.GetTimestamp();
             view.Host.EndFade();
             Closing=closing;
             category=name;
@@ -276,17 +290,36 @@ namespace SpaceManager
             if(!Playing || queued || mask!=null)return;
             int token=version;
             queued=true;
-            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>TransitionStep(()=>{
-                if(token!=version)return;
-                queued=false;
+            Dispatcher.BeginInvoke(DispatcherPriority.Loaded,new Action(()=>StartQueued(token)));
+        }
+
+        // 全部磁盘的应用首屏不依赖文件查询，布局落定即可创建整组动画时钟。
+        // 未满足条件时保留 Loaded 入口。两条路径共用版本号和 queued，避免重复启动。
+        internal void AppLayoutReady()
+        {
+            if(queued && !Closing && view.Map.Expanded is { OpeningApps:true, IsArrangeValid:true, ActualHeight:>0 })
+                StartQueued(version);
+        }
+        private void StartQueued(int token)
+        {
+            if(token!=version || !queued)return;
+            queued=false;
+            TransitionStep(()=>{
                 if(!IsVisible || !view.Host.GlassMotion){Stop();return;}
                 if(Closing)Origin=Locate();
                 if(Origin.IsEmpty || Origin.Width<=1 || Origin.Height<=1){Stop();view.Host.FadeView(view.Space);return;}
                 BeginPass(token);
-            })));
+            });
         }
 
         internal const int OpenDuration=304, CloseDuration=264;
+        // 长名称的第一次布局有时会占用数帧。只补偿超出 120 ms 的等待，
+        // 让缩放、遮罩、标题和容量环保持同一进度，保留至少四分之三的完整动效时长。
+        internal static double OpeningRate(double waitedMs) =>
+            OpenDuration/Math.Clamp(OpenDuration+120-waitedMs,OpenDuration*.75,OpenDuration);
+        // 滚动应用首屏已就绪才启动时钟。给合成留一帧，迟到时仍保留 3/4 的完整时长。
+        internal static double AppOpeningRate(double waitedMs)=>
+            OpenDuration/Math.Clamp(283-waitedMs,OpenDuration*.75,OpenDuration);
         // 同一比例用于投影和裁剪边界。首尾都能容纳完整的方块区域。
         internal static Rect FitWithin(Rect target,Size viewport)
         {
@@ -394,6 +427,11 @@ namespace SpaceManager
                     EasingFunction=new SineEase{EasingMode=EasingMode.EaseInOut}});
                 sequence.Children.Add(Closing?Fade(1,0,0,89):Fade(0,1,155,106));
                 sequence.Children.Add(Closing?Fade(0,1,56,154):Fade(1,0,32,157));
+            }
+            if(!Closing)
+            {
+                double waited=System.Diagnostics.Stopwatch.GetElapsedTime(capturedAt).TotalMilliseconds;
+                sequence.SpeedRatio=view.Map.Expanded?.OpeningApps==true?AppOpeningRate(waited):OpeningRate(waited);
             }
             timeline=sequence.CreateClock();
             timeline.Completed+=(s,e)=>{if(token==version)Stop();};

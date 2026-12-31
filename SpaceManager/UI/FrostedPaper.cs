@@ -15,20 +15,24 @@ namespace SpaceManager
         private static readonly Lazy<Surfaces> Day=new Lazy<Surfaces>(()=>new Surfaces(false));
         private static readonly Lazy<Surfaces> Night=new Lazy<Surfaces>(()=>new Surfaces(true));
         internal static readonly Brush Grain=MakeGrain();
+        // 只预读内置位图。位图及颗粒纹理均已冻结，分级画刷仍由 UI 线程创建和复用。
+        internal static void Prepare(bool dark)=>_=(dark?Night:Day).Value;
         internal static Brush Get(bool dark)=>At(dark,58);
         internal static Brush At(bool dark,int level)=>(dark?Night:Day).Value.At(level);
 
         private sealed class Surfaces
         {
-            private readonly BitmapSource clear, diffuse;
+            private readonly bool night;
+            private BitmapSource clear, diffuse;
             private readonly Brush[] steps=new Brush[101];
             internal Surfaces(bool dark)
             {
                 // 内嵌图由下方原算法生成，尺寸及每个 Pbgra32 像素与原图相同。
                 // 无缓存的开发构建仍可使用原路径。只加载当前明暗组合。
                 string name=dark?"PaperNight":"PaperDay";
-                clear=Load(name+"-clear")??Artwork(dark);
-                diffuse=Load(name+"-diffuse")??Defocus(clear,44);
+                night=dark;
+                clear=Load(name+"-clear");
+                diffuse=Load(name+"-diffuse");
             }
             private static BitmapSource Load(string name)
             {
@@ -36,13 +40,21 @@ namespace SpaceManager
                 {
                     using var stream=typeof(FrostedPaper).Assembly.GetManifestResourceStream("SpaceManager."+name+".png");
                     if(stream==null)return null;
-                    var frame=BitmapFrame.Create(stream,BitmapCreateOptions.PreservePixelFormat,BitmapCacheOption.OnLoad);
-                    if(frame.PixelWidth!=Width || frame.PixelHeight!=Height)return null;
-                    var source=new FormatConvertedBitmap(frame,PixelFormats.Pbgra32,null,0);
+                    // OnLoad 结束后释放流。跨线程的画刷不再引用原线程拥有的 BitmapFrame 解码器。
+                    var image=new BitmapImage();
+                    image.BeginInit();
+                    image.StreamSource=stream;
+                    image.CacheOption=BitmapCacheOption.OnLoad;
+                    image.CreateOptions=BitmapCreateOptions.PreservePixelFormat;
+                    image.EndInit();
+                    if(image.PixelWidth!=Width || image.PixelHeight!=Height)return null;
+                    image.Freeze();
+                    var source=new FormatConvertedBitmap(image,PixelFormats.Pbgra32,null,0);
                     source.Freeze();
                     return source;
                 }
-                catch(Exception ex) when(ex is System.IO.IOException or FormatException or NotSupportedException or ArgumentException)
+                catch(Exception ex) when(ex is System.IO.IOException or FormatException or NotSupportedException or
+                    ArgumentException or InvalidOperationException or System.Runtime.InteropServices.COMException)
                 {
                     return null;
                 }
@@ -51,6 +63,9 @@ namespace SpaceManager
             {
                 level=Math.Max(0,Math.Min(100,level));
                 if(steps[level]!=null)return steps[level];
+                // 无资源或解码失败时，原始绘图及模糊操作仍在 UI 线程执行。
+                clear??=Artwork(night);
+                diffuse??=Defocus(clear,44);
                 var layers=new DrawingGroup();
                 using(var dc=layers.Open())
                 {

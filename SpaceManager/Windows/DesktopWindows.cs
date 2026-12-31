@@ -14,9 +14,20 @@ namespace SpaceManager
         internal static readonly Version Current = Environment.OSVersion.Version;
         internal static readonly bool ModernFrame = HasModernFrame(Current);
 
-        internal static Size Minimum(Size work, bool modern) => new Size(
-            modern ? 620 : 480,
+        // 两套窗框都可在 620 DIP 以下将工具栏移到第二行，兼容高缩放下的分屏。
+        internal static Size Minimum(Size work) => new Size(
+            480,
             Math.Min(455, Math.Max(410, work.Height - 14)));
+
+        // 标题栏子控件启用了 IsHitTestVisibleInChrome，外缘必须先归还给系统调宽。
+        // 输入为窗口内的 DIP。其余位置由原 WindowChrome 处理。
+        internal static int CaptionEdge(Point p, Size size, Thickness border)
+        {
+            if(!InButton(p,size))return 0;
+            bool left=p.X<border.Left,right=p.X>=size.Width-border.Right;
+            if(p.Y<border.Top)return left ? 13 : right ? 14 : 12; // HTTOPLEFT / HTTOPRIGHT / HTTOP
+            return left ? 10 : right ? 11 : 0; // HTLEFT / HTRIGHT
+        }
 
         // WM_NCHITTEST 的屏幕坐标和捕获期间的客户区坐标都可能为负。
         internal static Point Coordinates(IntPtr value)

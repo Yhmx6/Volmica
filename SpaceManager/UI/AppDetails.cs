@@ -234,8 +234,11 @@ namespace SpaceManager
                 {
                     for (int k = 0; k < pages.Length; k++) pages[k].Visibility = Ui.Show(k == index);
                     currentPage = index;
-                    if (PaneContent.Content == sheet) PaneFoot.Visibility = Ui.Show(index == 3);
-                    PaneScroll.ScrollToTop();
+                    if (PaneContent.Content == sheet)
+                    {
+                        PaneFoot.Visibility = Ui.Show(index == 3);
+                        PaneScroll.ScrollToTop();
+                    }
                 };
             }
             tabs[initialPage].IsChecked = true;
@@ -510,7 +513,7 @@ namespace SpaceManager
             {
                 var file = FilePolicy.CleanInput(picker.FileName);
                 if (!file.EndsWith(".exe", StringComparison.OrdinalIgnoreCase) || !LocalProgram.IsMainExecutable(file) || Ntfs.Inside(file, Discovery.Windows) ||
-                    Ntfs.Same(file, typeof(MainWindow).Assembly.Location))
+                    Ntfs.Same(file, LocalProgram.Executable))
                     throw new IOException("请选择独立应用的交互主程序，系统宿主与更新器不适用。");
                 var captured = FolderAnchor.Capture(file);
                 if (Prefs.Values.Any(p => p.Id != app.Id && p.ProcessLink?.Entity == captured.Entity))

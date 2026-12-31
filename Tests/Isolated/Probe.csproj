@@ -1,0 +1,30 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- 仅由 run.py 在全新的隔离工作目录中编译。禁止在此重建或替换待测产品。 -->
+  <PropertyGroup>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <AssemblyName>SpaceManager.Evaluation</AssemblyName>
+    <StartupObject>Guard</StartupObject>
+    <OutputType>Exe</OutputType>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <ApplicationManifest>app.manifest</ApplicationManifest>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <!-- 沿用被测 WPF 主程序的 PerMonitorV2 清单，避免 WinForms 重复设置 DPI。 -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <PlatformTarget>x64</PlatformTarget>
+    <SelfContained>false</SelfContained>
+    <UseAppHost>true</UseAppHost>
+    <EnableDefaultItems>false</EnableDefaultItems>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>12.0</LangVersion>
+    <Nullable>disable</Nullable>
+    <DebugType>none</DebugType>
+    <UseSharedCompilation>false</UseSharedCompilation>
+  </PropertyGroup>
+  <ItemGroup>
+    <Compile Include="guard.cs;UiProbe*.cs" />
+    <Reference Include="Volmica" HintPath="Volmica.dll" Private="false" />
+    <Reference Include="Microsoft.Data.Sqlite" HintPath="Microsoft.Data.Sqlite.dll" Private="false" />
+  </ItemGroup>
+</Project>

@@ -247,6 +247,19 @@ namespace SpaceManager
             }
             if (!multicolor)
             {
+                if(!dark)
+                {
+                    // 图标的原色不参与透明度变化。仅把底板上的染色向外缘柔和收淡。
+                    var center=new Point(.5,.37);
+                    var tint=new RadialGradientBrush{Center=center,GradientOrigin=center,RadiusX=.64,RadiusY=.76};
+                    Color At(byte alpha)=>Color.FromArgb(alpha,tone.R,tone.G,tone.B);
+                    tint.GradientStops.Add(new GradientStop(At(22),0));
+                    tint.GradientStops.Add(new GradientStop(At(47),.47));
+                    tint.GradientStops.Add(new GradientStop(At(18),.85));
+                    tint.GradientStops.Add(new GradientStop(At(6),1));
+                    tint.Freeze();
+                    return tint;
+                }
                 var pane = new LinearGradientBrush(Dye(0), Dye(1), start, end);
                 pane.GradientStops.Add(new GradientStop(Dye(axis), axis));
                 pane.Freeze();
@@ -270,7 +283,11 @@ namespace SpaceManager
             for (int k = 0; k < N*N; k++)
             {
                 for (int ch = 0; ch < 3; ch++) pixels[k*4+ch] = (byte)Math.Round(field[k*3+ch]);
-                pixels[k*4+3] = (byte)(dark ? 46 + 27 * (k/N) / (N-1) : 36 + 23 * (k/N) / (N-1));
+                double x=(k%N+.5)/N,y=(k/N+.5)/N;
+                double edge=Math.Min(Math.Min(x,1-x),Math.Min(y,1-y));
+                double fade=Clip(edge/.24);
+                pixels[k*4+3] = (byte)(dark ? 46 + 27 * (k/N) / (N-1) :
+                    (36+23*y)*(.22+.78*fade*fade*(3-2*fade)));
             }
             var image = BitmapSource.Create(N, N, 96, 96, PixelFormats.Bgra32, null, pixels, N*4);
             image.Freeze();
@@ -298,16 +315,23 @@ namespace SpaceManager
             for(int pass=0;pass<2;pass++)
             {
                 var source=pass==0?field:other;var destination=pass==0?other:field;
-                for(int y=0;y<N;y++)for(int x=0;x<N;x++)for(int ch=0;ch<3;ch++)
+                for(int y=0;y<N;y++)for(int x=0;x<N;x++)
                 {
-                    double sum=0;
+                    double r=0,g=0,b=0;
+                    int origin=pass==0?y*N*3:x*3;
+                    int shift=pass==0?x:y,step=pass==0?3:N*3;
                     for(int j=-10;j<=10;j++)
                     {
-                        int sx=pass==0?Math.Max(0,Math.Min(23,x+j)):x;
-                        int sy=pass==1?Math.Max(0,Math.Min(23,y+j)):y;
-                        sum+=source[(sy*N+sx)*3+ch]*kernel[j+10];
+                        int at=origin+Math.Clamp(shift+j,0,N-1)*step;
+                        double weight=kernel[j+10];
+                        r+=source[at]*weight;
+                        g+=source[at+1]*weight;
+                        b+=source[at+2]*weight;
                     }
-                    destination[(y*N+x)*3+ch]=sum/total;
+                    int index=(y*N+x)*3;
+                    destination[index]=r/total;
+                    destination[index+1]=g/total;
+                    destination[index+2]=b/total;
                 }
             }
         }
@@ -319,7 +343,6 @@ namespace SpaceManager
             double scale=Math.Min(1,310/Math.Max(width,height));
             int w=Math.Max(28,(int)Math.Round(width*scale)),h=Math.Max(28,(int)Math.Round(height*scale));
             if(cache!=null && oldW==w && oldH==h && night==dark)return cache;
-            oldW=w;oldH=h;night=dark;
             var bits=new byte[w*h*4];
             double hue=Hue;
             double hueLight=hue>=205&&hue<307?.453:hue>=27 && hue<68?.43:hue>102&&hue<195?.38:.423;
@@ -363,6 +386,7 @@ namespace SpaceManager
             }
             var image=BitmapSource.Create(w,h,96,96,PixelFormats.Bgra32,null,bits,w*4);
             image.Freeze();
+            oldW=w;oldH=h;night=dark;
             cache=image;
             return cache;
         }

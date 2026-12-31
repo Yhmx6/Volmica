@@ -7,6 +7,18 @@
   </PropertyGroup>
   <ItemGroup>
     <ProjectReference Include="../SpaceManager/SpaceManager.csproj" />
-    <PackageReference Include="Gameloop.Vdf" Version="0.6.2" />
+    <!-- 仅性能对照使用该库。它的 netstandard1.0 依赖是 .NET 10 自带的基础 API，
+         直接核验并引用原包的同版本程序集，避免还原早期 CoreFX 的运行时依赖链。 -->
+    <PackageDownload Include="Gameloop.Vdf" Version="[0.6.2]" />
+    <Reference Include="Gameloop.Vdf">
+      <HintPath>$(NuGetPackageRoot)/gameloop.vdf/0.6.2/lib/netstandard1.0/Gameloop.Vdf.dll</HintPath>
+      <Private>true</Private>
+    </Reference>
   </ItemGroup>
+  <Target Name="VerifyComparisonLibrary" BeforeTargets="ResolveAssemblyReferences">
+    <GetFileHash Files="$(NuGetPackageRoot)/gameloop.vdf/0.6.2/lib/netstandard1.0/Gameloop.Vdf.dll" Algorithm="SHA256">
+      <Output TaskParameter="Hash" PropertyName="VdfLibraryHash" />
+    </GetFileHash>
+    <Error Condition="'$(VdfLibraryHash)' != 'C703E1D542C5C3168E6250880C140B5F792F1EA5AFFDB3F1BE8C917B46DC64EC'" Text="VDF 对照程序集与已核验版本不一致。" />
+  </Target>
 </Project>

@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Threading;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 
 namespace SpaceManager
@@ -60,6 +61,36 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
             },g,path);
             return row;
         }
+        // 仅读旧索引，不在调度线程打开数据库。原始根目录、旧版、挂起任务和异常项交给常规核对。
+        internal bool CanOverlap(Volume disk,ChangeFeed.EarlyRead read,CancellationToken token)=>
+            OverlapRoot(disk,read,token,out _)!=null;
+
+        internal TreeReader.EarlyMembers StartOverlap(Volume disk,ChangeFeed.EarlyRead read,CancellationToken token)
+        {
+            var folder=OverlapRoot(disk,read,token,out int count);
+            return folder==null?null:new TreeReader.EarlyMembers(disk,store.DirectoryPath,folder,count,read,token);
+        }
+        private ScanPath OverlapRoot(Volume disk,ChangeFeed.EarlyRead read,CancellationToken token,out int count)
+        {
+            count=0;
+            token.ThrowIfCancellationRequested();
+            var feed=read.Owner;
+            if(!feed.Current(read) || disk.Id!=feed.Volume || !Ntfs.Same(disk.IndexRoot,feed.Root) ||
+                disk.Removable || !disk.Supported || disk.Generation<=0 || store.Flag("serialScan") || !Exists)return null;
+            using var db=Read();
+            using var cancel=db.CancelOn(token);
+            long g=disk.Generation;
+            if(Head(db,disk.Id)!=g || ScanRevision(db,disk,g)!=disk.Revision ||
+                db.Long("SELECT 1 FROM dirty WHERE vol=$0 LIMIT 1",disk.Id)!=0)return null;
+            var dir=FindFolder(db,g,read.Folder);
+            // 首次访问目录也可能触发延迟的目录时间通知。在后台先核对身份，
+            // 小目录直接走正常派发。不能用早期读取的身份代替事务内的复核。
+            if(dir==null || dir.Skip!=null || !Ntfs.SafeParents(read.Folder,out _) ||
+                Ntfs.TryTag(read.Folder)!=dir.Key)return null;
+            count=(int)db.Long(@"SELECT count(*) FROM (SELECT 1 FROM entry INDEXED BY by_parent
+ WHERE g=$0 AND p=$1 LIMIT $2)",g,dir.Id,NtfsBatch.RefreshLimit);
+            return count>=2048 && count<NtfsBatch.RefreshLimit && feed.Current(read)?dir:null;
+        }
         // 全量扫描已有一份完整的可读区枚举。补扫中的单个临时失败不能抹掉整盘结果。
         // 每个范围独立回滚，保留初次扫描读数和待检查标记。增量单独运行时仍按原事务整体回滚。
         internal static List<string> ReplayDuringScan(IndexSql sql,long g,TreeReader reader,IEnumerable<string> paths)
@@ -111,7 +142,45 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
             // 目录刷新只覆盖直接成员，不能简单按前缀吞掉另一个发生写入的子目录。
             return result.OrderBy(x => x.Length).ThenBy(x => x, Info.CI).ToArray();
         }
-        private static void Reconcile(IndexSql sql,long g,TreeReader reader,IEnumerable<string> pending)
+        // 达到分批门槛时才重叠取旧行与目录核验。连接和事务始终在调用线程，
+        // 另一边独占 reader。两边都已完成后才开始逐项比较和写入。
+        private static List<ScanPath> ReadMembers(TreeReader reader,ScanPath dir,int count,Func<int> readIndex,Func<ScanPath,bool> unchanged)
+        {
+            List<ScanPath> Inspect(int previous,CancellationToken stop)
+            {
+                var rows=new List<ScanPath>(previous);
+                rows.AddRange(reader.Children(dir,previous,stop));
+                return rows;
+            }
+            if(reader.Prefetch is { } pending)
+            {
+                reader.Prefetch=null;
+                if(readIndex()!=count)throw new InvalidDataException("先前的目录记录不完整。");
+                return pending.Take(reader,dir,count,unchanged);
+            }
+            if(count<TreeReader.ParallelRefreshRows || !reader.CanBatchRefresh(count) || count>=NtfsBatch.RefreshLimit)
+                return Inspect(readIndex(),reader.Token);
+
+            using var scope=CancellationTokenSource.CreateLinkedTokenSource(reader.Token);
+            var scan=Task.Run(()=>Inspect(count,scope.Token),scope.Token);
+            try
+            {
+                if(readIndex()!=count)throw new InvalidDataException("先前的目录记录不完整。");
+            }
+            catch
+            {
+                // 数据库读取失败时不让后台任务越过本次事务和目录句柄的生命周期。
+                scope.Cancel();
+                try{scan.GetAwaiter().GetResult();}
+                catch(Exception)when(scan.IsCanceled || scan.IsFaulted){/* 保留原始读取异常。 */}
+                throw;
+            }
+            try{return scan.GetAwaiter().GetResult();}
+            catch(OperationCanceledException)when(reader.Token.IsCancellationRequested)
+            {throw new OperationCanceledException(reader.Token);}
+        }
+
+        private static HashSet<string> Reconcile(IndexSql sql,long g,TreeReader reader,IEnumerable<string> pending)
         {
             var done=new HashSet<string>(Info.CI);
             foreach(var candidate in pending.Distinct(Info.CI).OrderBy(x=>x.Length))
@@ -131,22 +200,33 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
                     path=Path.GetDirectoryName(path);
                 }
                 if(excluded || !done.Add(path))continue;
-                var old=new Dictionary<string,(long N,string Key,bool Folder,string Skip,long Changed,long Bytes,long Logical,long Links,long Flags)>(StringComparer.Ordinal);
-                sql.Read("SELECT n,name,k,folder,skip,changed,bytes,ifnull(logical,0),ifnull(links,0),ifnull(flags,0) FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1",
-                    r=>old.Add(r.GetString(1),(r.GetInt64(0),r.GetString(2),r.GetInt32(3)!=0,r.IsDBNull(4)?null:r.GetString(4),
-                         r.IsDBNull(5)?0:r.GetInt64(5),r.IsDBNull(6)?0:r.GetInt64(6),r.GetInt64(7),r.GetInt64(8),r.GetInt64(9))),g,dir.Id);
+                int count=reader.Parallelism<=1 && reader.Prefetch==null?0:(int)sql.Long(@"SELECT count(*) FROM
+ (SELECT 1 FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1 LIMIT $2)",g,dir.Id,NtfsBatch.RefreshLimit);
+                var old=new Dictionary<string,(long N,string Key,bool Folder,string Skip,long Changed,long Bytes,long Logical,long Links,long Flags)>(count,StringComparer.Ordinal);
+                int ReadIndex()
+                {
+                    sql.Read("SELECT n,name,k,folder,skip,changed,bytes,ifnull(logical,0),ifnull(links,0),ifnull(flags,0) FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1",
+                        r=>old.Add(r.GetString(1),(r.GetInt64(0),r.GetString(2),r.GetInt32(3)!=0,r.IsDBNull(4)?null:r.GetString(4),
+                             r.IsDBNull(5)?0:r.GetInt64(5),r.IsDBNull(6)?0:r.GetInt64(6),r.GetInt64(7),r.GetInt64(8),r.GetInt64(9))),g,dir.Id);
+                    sql.Phase?.Invoke("refresh-previous");
+                    return old.Count;
+                }
                 // 枚举失败时外层事务整体回滚。不能把不可访问的旧路径当作已经删除。
                 bool treeChange=false;
-                var found=new List<ScanPath>(old.Count);
-                found.AddRange(reader.Children(dir,old.Count));
+                sql.Phase?.Invoke("refresh-start");
+                bool Unchanged(ScanPath x)=>old.TryGetValue(x.Name,out var was) && !was.Folder && was.Skip==null &&
+                    x.Key==was.Key && x.Changed==was.Changed && x.Bytes==was.Bytes && x.Logical==was.Logical &&
+                    x.Links==was.Links && x.Flags==was.Flags;
+                var found=ReadMembers(reader,dir,count,ReadIndex,Unchanged);
+                sql.Phase?.Invoke("refresh-current");
+                reader.Token.ThrowIfCancellationRequested();
                 var stat=Ntfs.Fact(dir.Directory);
                 if(stat.TagKey!=dir.Key)throw new IOException("核对期间目录身份已变化。");
                 bool modified=sql.Exec("UPDATE entry SET changed=$2 WHERE g=$0 AND n=$1 AND changed IS NOT $2",g,dir.Id,stat.Changed)>0;
                 foreach(var row in found)
                 {
-                    if(old.TryGetValue(row.Name,out var before))
+                    if(old.Remove(row.Name,out var before))
                     {
-                        old.Remove(row.Name);
                         if(row.Folder && row.Key==before.Key && before.Skip!=null && row.Skip==null)
                         {
                             // 有读取属性的权限，不一定能枚举子项。只在恢复访问后替换受限边界。
@@ -212,6 +292,7 @@ DELETE FROM entry WHERE g=$0 AND n IN (SELECT n FROM removed);",g,n);
                 if(dir.Parent>1 && Kind.Is(Path.GetFileName(Path.GetDirectoryName(path)),"WeGameApps"))
                     TouchBranch(sql,g,dir.Parent);
             }
+            return done;
         }
     }
 }

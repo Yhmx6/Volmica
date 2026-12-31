@@ -8,6 +8,56 @@ namespace SpaceManager.Tests
     {
         private static void DriveSlideChecks()
         {
+            Case("SL11 • 滚动应用只补偿首屏等待，最长等待仍保留完整的收尾段", () =>
+            {
+                double previous=1;
+                for(int ms=0;ms<=800;ms++)
+                {
+                    double rate=GlassTransition.AppOpeningRate(ms);
+                    Require(rate>=previous && rate<=4d/3 && double.IsFinite(rate));
+                    double duration=GlassTransition.OpenDuration/rate;
+                    Require(Math.Abs(duration-Math.Max(228,283-ms))<1e-7);
+                    previous=rate;
+                }
+            });
+            Case("SL10 • 分类首屏迟到时共同调速，普通布局的动效时长不变", () =>
+            {
+                double previous=1;
+                for(int ms=0;ms<=800;ms++)
+                {
+                    double rate=GlassTransition.OpeningRate(ms);
+                    Require(rate>=previous && rate<=4d/3 && double.IsFinite(rate));
+                    if(ms<=120)Eq(rate,1d);
+                    if(ms>=196)Eq(rate,4d/3);
+                    if(ms>120 && ms<196)Require(Math.Abs(ms+GlassTransition.OpenDuration/rate-424)<1e-7);
+                    previous=rate;
+                }
+            });
+            Case("SL09 • 迟到的首帧不再重新消耗整个切盘周期，正常帧保持原节奏", () =>
+            {
+                foreach(double travel in new[]{112d,198d,312d})
+                {
+                    double duration=DriveSlide.Duration*travel/DriveSlide.Travel;
+                    foreach(int hz in new[]{30,60,90,120,144,165,240})
+                    {
+                        double tick=1000.0/hz;
+                        foreach(double wait in new[]{0d,tick,64d,128d,285d,510d,625d,890d})
+                        {
+                            double last=-1;
+                            for(int i=0;i<2*hz;i++)
+                            {
+                                double frame=i*tick;
+                                double ms=DriveSlide.AnimationTime(frame,wait,travel);
+                                Require(ms>=last && double.IsFinite(ms));
+                                if(wait<=64)Require(Math.Abs(ms-frame*DriveSlide.Travel/travel)<1e-7);
+                                if(i==0 && wait<duration+64)Require(ms==0);
+                                if(frame+wait>=duration+65)Require(ms>=DriveSlide.Duration);
+                                last=ms;
+                            }
+                        }
+                    }
+                }
+            });
             Case("SL01 • 切盘朝向、进度、画面接缝与终点",()=>{
                 double before=0;
                 for(int ms=0;ms<=DriveSlide.Duration;ms++)

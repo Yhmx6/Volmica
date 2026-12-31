@@ -6,6 +6,16 @@ namespace SpaceManager
 {
     internal static class LocalProgram
     {
+        // 托管资源和版本仍属于 Volmica.dll，Windows 图标与程序身份属于 apphost。
+        // 测试宿主引用产品程序集时不能把测试程序当成 Volmica，dotnet.exe 也不是产品。
+        internal static readonly string Executable=AppHost(typeof(LocalProgram).Assembly);
+        internal static string AppHost(System.Reflection.Assembly assembly)
+        {
+            if(assembly==System.Reflection.Assembly.GetEntryAssembly() &&
+                Environment.ProcessPath is string process && !Info.CI.Equals(Path.GetFileName(process),"dotnet.exe"))
+                return process;
+            return Path.ChangeExtension(assembly.Location,".exe");
+        }
         // 仅用于目录变化合并、图标缓存超时。没有窗口监听和输入采集。
         [DllImport("kernel32.dll")] internal static extern long GetTickCount64();
         private static readonly HashSet<string> Hosts = new HashSet<string>(new[]{"rundll32.exe","svchost.exe","dllhost.exe","ApplicationFrameHost.exe",

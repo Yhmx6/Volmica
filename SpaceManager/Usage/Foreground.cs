@@ -263,7 +263,7 @@ namespace SpaceManager
             string name = Path.GetFileName(p.Path);
             if (Hosts.Contains(name) || (Sidecars.Contains(name) && !Info.CI.Equals(name, "steamwebhelper.exe")))
                 return null;
-            if (Info.CI.Equals(p.Path, typeof(MainWindow).Assembly.Location))
+            if (Info.CI.Equals(p.Path, LocalProgram.Executable))
                 return "sys:space";
             if (executables.TryGetValue(p.Path, out app))
                 return app;

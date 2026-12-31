@@ -143,8 +143,8 @@ namespace SpaceManager.Tests
                     var access=new FileSystemAccessRule(WindowsIdentity.GetCurrent().User,FileSystemRights.ListDirectory,
                         InheritanceFlags.None,PropagationFlags.None,AccessControlType.Deny);
                     var progress=new DuringIndex(()=> {
-                        var acl=Directory.GetAccessControl(forbidden,AccessControlSections.Access);
-                        acl.AddAccessRule(access);Directory.SetAccessControl(forbidden,acl);
+                        var acl=new DirectoryInfo(forbidden).GetAccessControl(AccessControlSections.Access);
+                        acl.AddAccessRule(access);new DirectoryInfo(forbidden).SetAccessControl(acl);
                         feed.Queue(Path.Combine(forbidden,"保留.dat"));
                         feed.Queue(Blob(normal,"新增.dat",16384));
                     });
@@ -159,8 +159,8 @@ namespace SpaceManager.Tests
                     }
                     finally
                     {
-                        var acl=Directory.GetAccessControl(forbidden,AccessControlSections.Access);
-                        acl.RemoveAccessRuleSpecific(access);Directory.SetAccessControl(forbidden,acl);
+                        var acl=new DirectoryInfo(forbidden).GetAccessControl(AccessControlSections.Access);
+                        acl.RemoveAccessRuleSpecific(access);new DirectoryInfo(forbidden).SetAccessControl(acl);
                     }
                     next=idx.Update(next,disk.Id,store.Preferences(),default,testRoot:scope);
                     Eq(next.Drive(disk.Id).DeferredFolders,0);Eq(idx.Pending(disk.Id).Length,0);

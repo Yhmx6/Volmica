@@ -6,7 +6,7 @@ using System.Linq;
 using System.Security.Cryptography;
 using System.Runtime.Serialization;
 using System.Text;
-using System.Web.Script.Serialization;
+using System.Text.Json.Serialization;
 
 namespace SpaceManager
 {
@@ -62,8 +62,8 @@ namespace SpaceManager
         }
         public static string Time(DateTime? time) => time.HasValue ? time.Value.ToLocalTime().ToString("yyyy-MM-dd HH:mm:ss", Info.Display) : "暂无";
         public static string Day(DateTime time) => time.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture);
-        public static string Json(object item) => new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 64 }.Serialize(item);
-        public static T Read<T>(string json) => new JavaScriptSerializer { MaxJsonLength = int.MaxValue, RecursionLimit = 64 }.Deserialize<T>(json);
+        public static string Json(object item) => JsonContract.Write(item);
+        public static T Read<T>(string json) => JsonContract.Read<T>(json);
         public static string Clean(string s, int max = 256)
         {
             if (string.IsNullOrWhiteSpace(s))
@@ -73,6 +73,7 @@ namespace SpaceManager
         }
         public static string ShortError(Exception e)
         {
+            if(e is BackupStageException)return Clean(e.Message,340);
             var ex = e.GetBaseException();
             return ex switch
             {
@@ -103,23 +104,23 @@ namespace SpaceManager
         public long? LastMeasuredReserve { get; set; }
         public long? HistoricalUsed { get; set; }
         public long HistoricalStamp { get; set; }
-        [ScriptIgnore] public bool Legacy => Generation == 0 && Whole;
-        [ScriptIgnore] public bool WholeVolumeKnown => Capacity?.CallerOnly != true;
-        [ScriptIgnore] public long? Difference => WholeVolumeKnown && Generation > 0 ? (long?)(Used - Measured) : null;
-        [ScriptIgnore] public DateTime? SummaryTime => HistoricalStamp>0 ? new DateTime(HistoricalStamp,DateTimeKind.Utc) : LastScan;
+        [JsonIgnore] public bool Legacy => Generation == 0 && Whole;
+        [JsonIgnore] public bool WholeVolumeKnown => Capacity?.CallerOnly != true;
+        [JsonIgnore] public long? Difference => WholeVolumeKnown && Generation > 0 ? (long?)(Used - Measured) : null;
+        [JsonIgnore] public DateTime? SummaryTime => HistoricalStamp>0 ? new DateTime(HistoricalStamp,DateTimeKind.Utc) : LastScan;
         public long PendingBytes {get;set;}
         public long ConflictBytes {get;set;}
         public long UnresolvedGames {get;set;}
         public int DeferredFolders {get;set;}
         public string IndexRoot {get;set;}="";
         public string RulesVersion {get;set;}="";
-        [ScriptIgnore,IgnoreDataMember] public bool NeedsCheck {get;set;}
-        [ScriptIgnore,IgnoreDataMember] public bool ConnectionPending {get;set;}
-        [ScriptIgnore,IgnoreDataMember] public string CheckNote {get;set;} = "";
-        [ScriptIgnore,IgnoreDataMember] public int ChangeCount {get;set;}
+        [JsonIgnore,IgnoreDataMember] public bool NeedsCheck {get;set;}
+        [JsonIgnore,IgnoreDataMember] public bool ConnectionPending {get;set;}
+        [JsonIgnore,IgnoreDataMember] public string CheckNote {get;set;} = "";
+        [JsonIgnore,IgnoreDataMember] public int ChangeCount {get;set;}
         public long LastIncremental {get;set;}
         public int LastScopeCount {get;set;}
-        [ScriptIgnore,IgnoreDataMember] public string IndexError {get;set;}
+        [JsonIgnore,IgnoreDataMember] public string IndexError {get;set;}
         public List<StoragePart> Breakdown { get; set; } = new List<StoragePart>();
         public string Id
         {
@@ -195,12 +196,12 @@ namespace SpaceManager
         {
             get; set;
         }
-        [ScriptIgnore] public bool Supported => Online && !ConnectionPending && Info.CI.Equals(Format, "NTFS");
-        [ScriptIgnore] public bool CanChange => Supported && !Removable;
-        [ScriptIgnore] public string Name => (Root ?? "?").TrimEnd('\\');
-        [ScriptIgnore] public string Text => Name + "  " + (Online ? Info.Bytes(Available) + " 可用" : "已离线");
-        [ScriptIgnore] public long Used => Math.Max(0, Total - (WholeVolumeKnown ? Free : Available));
-        [ScriptIgnore] public DateTime? LastScan => SweepTime > 0 ? new DateTime(SweepTime, DateTimeKind.Utc) : (DateTime?)null;
+        [JsonIgnore] public bool Supported => Online && !ConnectionPending && Info.CI.Equals(Format, "NTFS");
+        [JsonIgnore] public bool CanChange => Supported && !Removable;
+        [JsonIgnore] public string Name => (Root ?? "?").TrimEnd('\\');
+        [JsonIgnore] public string Text => Name + "  " + (Online ? Info.Bytes(Available) + " 可用" : "已离线");
+        [JsonIgnore] public long Used => Math.Max(0, Total - (WholeVolumeKnown ? Free : Available));
+        [JsonIgnore] public DateTime? LastScan => SweepTime > 0 ? new DateTime(SweepTime, DateTimeKind.Utc) : (DateTime?)null;
         public Volume Copy()
         {
             var v=(Volume)MemberwiseClone();
@@ -283,8 +284,8 @@ namespace SpaceManager
             get; set;
         }
         public RootInfo Copy() => (RootInfo)MemberwiseClone();
-        [ScriptIgnore] public string Size => Info.Bytes(Bytes);
-        [ScriptIgnore] public string Drive => Path?.Length > 2 ? Path.Substring(0, 2) : "位置未知";
+        [JsonIgnore] public string Size => Info.Bytes(Bytes);
+        [JsonIgnore] public string Drive => Path?.Length > 2 ? Path.Substring(0, 2) : "位置未知";
         public void Reset()
         {
             Bytes = null;
@@ -340,7 +341,7 @@ namespace SpaceManager
         {
             get; set;
         }
-        [ScriptIgnore] public string Badge => !string.IsNullOrEmpty(Name) ? StringInfo.GetNextTextElement(Name).ToUpperInvariant() : "?";
+        [JsonIgnore] public string Badge => !string.IsNullOrEmpty(Name) ? StringInfo.GetNextTextElement(Name).ToUpperInvariant() : "?";
         public Installed Copy()
         {
             var item = (Installed)MemberwiseClone();
@@ -438,7 +439,7 @@ namespace SpaceManager
                 if (!Anchors.Any(a => Ntfs.Same(a.Path, f)))
                     Anchors.Add(FolderAnchor.Capture(f));
         }
-        [ScriptIgnore] public IEnumerable<string> TagList => (Tags ?? "").Split(new[] { ',', '，', ';', '；', '、', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(x => Info.Clean(x, 35)).Where(x => x.Length > 0).Distinct(Info.CI).Take(20);
+        [JsonIgnore] public IEnumerable<string> TagList => (Tags ?? "").Split(new[] { ',', '，', ';', '；', '、', '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries).Select(x => Info.Clean(x, 35)).Where(x => x.Length > 0).Distinct(Info.CI).Take(20);
         public Preference Copy()
         {
             var p = (Preference)MemberwiseClone();
@@ -470,7 +471,7 @@ namespace SpaceManager
         {
             get; set;
         }
-        [ScriptIgnore] public DateTime? Stamp => Saved > 0 ? new DateTime(Saved, DateTimeKind.Utc) : (DateTime?)null;
+        [JsonIgnore] public DateTime? Stamp => Saved > 0 ? new DateTime(Saved, DateTimeKind.Utc) : (DateTime?)null;
         public Snapshot Copy() => new Snapshot { Volumes = Volumes.Select(i => i.Copy()).ToList(), Apps = Apps.Select(i => i.Copy()).ToList(), Saved = Saved, DurationMs = DurationMs, Warnings = new List<string>(Warnings), Whole = Whole, DiscoveryOnly = DiscoveryOnly };
         public Installed Get(string id) => Apps.FirstOrDefault(a => Info.CI.Equals(id, a.Id));
         public Volume Drive(string id) => Volumes.FirstOrDefault(a => Info.CI.Equals(id, a.Id));

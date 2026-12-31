@@ -7,6 +7,27 @@ using System.Windows.Threading;
 
 namespace SpaceManager
 {
+    // 左端导航需要保留完整的展开宽度，右端命令随当前页变化。
+    // 在本轮 Grid 已分配的可用区内居中，不通过 SizeChanged 反复改 Margin。
+    internal sealed class HeaderSlot : Grid
+    {
+        protected override Size ArrangeOverride(Size size)
+        {
+            if(GetRow(this)!=0 || Parent is not Grid rail || rail.ColumnDefinitions.Count!=3)
+                return base.ArrangeOverride(size);
+            double left=rail.Margin.Left+rail.ColumnDefinitions[0].ActualWidth+Margin.Left;
+            double right=rail.Margin.Right+rail.ColumnDefinitions[2].ActualWidth+Margin.Right;
+            foreach(UIElement child in InternalChildren)
+            {
+                // 盘签自身已经使用整窗中心，沿用原来的布局和切盘动效。
+                double free=Math.Max(0,size.Width-child.DesiredSize.Width);
+                double shift=child is GlassTray?Math.Clamp(right-left,-free,free):0;
+                child.Arrange(new Rect(Math.Max(0,shift),0,size.Width-Math.Abs(shift),size.Height));
+            }
+            return size;
+        }
+    }
+
     public partial class MainWindow
     {
         private readonly DispatcherTimer foldDelay = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
@@ -87,6 +108,15 @@ namespace SpaceManager
             PageLocation.ApplyAnimationClock(OpacityProperty,null);
             old.Controller?.Remove();
         }
+        // 保留导航完全展开时的占位和外侧命中余量。内容放不下时优先可读性，
+        // 此时 HeaderSlot 会将筛选组移到最接近窗口中线的安全位置。
+        internal double FilterRailWidth(double min,double max)
+        {
+            double available=PageBar.ActualWidth-10;
+            if(!NarrowHeader)
+                available=Math.Min(available,ActualWidth-2*(Rail.Margin.Left+NavigationSlot.Width+6)-8);
+            return Math.Clamp(4*Math.Floor(available/4),min,max);
+        }
         private void FitNavigation(bool animate)
         {
             // 三点菜单独立于裁切区域。中间导航展开时，它跟随胶囊右端移动，盘签保持固定。
@@ -95,7 +125,7 @@ namespace SpaceManager
             // 收拢后在预留区域显示当前位置。设置页本身已有标题，磁盘页保留完整的地图空间。
             PageLocation.Text = Current is PageId.Home or PageId.Settings or PageId.Personalization
                 ? "" : (string)nav[(int)Current].Content;
-            PageLocation.Margin = new Thickness(HomeNav.Width + MoreNav.Width + 58, 0, 0, 0);
+            PageLocation.Margin = new Thickness(HomeNav.Width + MoreNav.Width + 56, 0, 0, 0);
             // 盘签按窗口中心定位。先预留展开的导航、换组箭头、右侧命令和系统按钮。
             double left=Rail.Margin.Left+NavigationSlot.Width, right=Rail.Margin.Right+VolumeScreen.ActionWidth(ActualWidth);
             double reserve=VolumeScreen.AllWidth(ActualWidth)+3*VolumeScreen.TabWidth(ActualWidth)+70;

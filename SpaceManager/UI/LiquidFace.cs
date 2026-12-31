@@ -116,13 +116,6 @@ namespace SpaceManager
             InvalidateVisual();
         }
 
-        internal static void Coat(DrawingContext dc,Geometry lens)
-        {
-            var material=Desk.Dark?Dark:Light;
-            dc.DrawGeometry(material.Film,material.Lip,lens);
-            dc.DrawGeometry(null,material.Focus,lens);
-        }
-
         internal static void Draw(DrawingContext dc,Rect r,double radius,bool clear,bool pressed)
         {
             if(!GlassArt.Active || r.Width<9 || r.Height<9)return;
@@ -145,22 +138,26 @@ namespace SpaceManager
             if(!GlassArt.Active || !IsEnabled || ActualWidth<10 || ActualHeight<10)return;
             bool clear=Background==null || Background is SolidColorBrush solid && solid.Color.A==0;
             // 透明按钮保留原命中面与键盘焦点框，指向或按下时才出现局部反光。
-            if(clear && !Pressed && !IsMouseOver)return;
+            if(!Pressed && !IsMouseOver)return;
             var area=new Rect(.65,.65,ActualWidth-1.3,ActualHeight-1.3);
             double radius=Math.Min(CornerRadius.TopLeft,Math.Min(area.Width,area.Height)*.5);
-            bool idle=!IsMouseOver && !Pressed;
-            if(idle)dc.PushOpacity(.38);
             Draw(dc,area,radius,clear,Pressed);
-            if(idle)dc.Pop();
             if(!Pressed && IsMouseOver)light?.Draw(dc,area,radius);
         }
     }
 
-    // 弹出菜单、卡片与提示面只画低对比散射和一条薄边，避免给每行内容增加描边。
+    // 抽屉与分组内部的普通内容借用外层底色。弹出菜单、提示、强调色仍有独立背景。
     public sealed class FrostPanel : Border
     {
+        internal bool Section { get; set; }
         protected override void OnRender(DrawingContext dc)
         {
+            if(Section && GlassArt.Active &&
+                (Ui.Parent<GlassSheet>(Parent)!=null || Ui.Parent<FrostPanel>(Parent)!=null))
+            {
+                dc.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
+                return;
+            }
             base.OnRender(dc);
             if(!GlassArt.Active || ActualWidth<8 || ActualHeight<8)return;
             var area=new Rect(.75,.75,ActualWidth-1.5,ActualHeight-1.5);
@@ -168,8 +165,6 @@ namespace SpaceManager
             dc.PushOpacity(.18);
             dc.DrawRoundedRectangle(FrostedPaper.Grain,null,area,r,r);
             dc.Pop();
-            var lip=TryFindResource("PanelEdge") as Brush;
-            if(lip!=null)dc.DrawRoundedRectangle(null,MapPaint.Outline(lip,.82),area,r,r);
         }
     }
 }

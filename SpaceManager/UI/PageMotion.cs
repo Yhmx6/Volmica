@@ -80,7 +80,7 @@ namespace SpaceManager
             {
                 // 只保留上一张壁纸的画刷和纹理引用。不要为过渡计算第二份折射场或截取窗口。
                 var prior=new MapBackdrop();
-                prior.Apply(MapStyle,true,!immersive);
+            prior.Apply(MapStyle,reading:!immersive);
                 PriorPaper.Children.Add(prior);
             }
             else PriorPaper.Background=(Brush)FindResource("WindowLight");

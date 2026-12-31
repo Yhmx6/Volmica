@@ -8,7 +8,7 @@ using static Volmica.Deployment.Files;
 namespace Volmica.Deployment
 {
     // 从静态解包的副本读取字节。测试进程没有 WindowsEntries 类型，不会写注册表或真实快捷方式。
-    internal sealed class DeploymentCases
+    internal sealed partial class DeploymentCases
     {
         private sealed class Simulated : IEntries
         {

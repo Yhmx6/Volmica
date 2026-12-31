@@ -203,7 +203,10 @@ namespace SpaceManager.Tests
                 foreach(var pair in new[]{(91001,91002),(91002,91001)})
                     Eq(sql.Long("SELECT count(*) FROM (SELECT "+fields+" FROM entry WHERE g=$0 EXCEPT SELECT "+fields+" FROM entry WHERE g=$1)",pair.Item1,pair.Item2),0L);
                 using var fast=new NtfsBatch();
-                if(fast.TryRead(test,Ntfs.TryTag(test),default,out var rows))
+                long beforePage=RustKernel.Calls(RustKernel.DirectoryPage);
+                bool available=fast.TryRead(test,Ntfs.TryTag(test),default,out var rows);
+                if(RustKernel.Enabled(RustKernel.DirectoryPage))Require(available && RustKernel.Calls(RustKernel.DirectoryPage)>beforePage);
+                if(available)
                 {
                     foreach(var r in rows)
                     {
@@ -217,6 +220,33 @@ namespace SpaceManager.Tests
                     }
                 }
                 sql.Exec("DELETE FROM entry WHERE g IN (91001,91002)");
+            });
+            Case("SPD08b • 实际批读中止时不挂半批，重新打开后可完整读取",()=>
+            {
+                string test=Dir("批读取消");
+                string separate=Dir("批读取消库");
+                using var local=new Store(separate);
+                var index=new FileIndex(local);
+                for(int i=0;i<512;i++)Blob(test,"取消样本-"+i+".bin",500);
+                foreach(var cut in new[]{"decode","insert"})
+                {
+                    using var stop=new CancellationTokenSource();
+                    using(var writer=index.Write())
+                    using(var registration=writer.CancelOn(stop.Token))
+                    {
+                        var reader=new TreeReader(volume,test,separate,stop.Token){BatchMetadata=true};
+                        reader.Profile=(phase,_)=>{if(phase==cut)stop.Cancel();};
+                        try{reader.Populate(writer,91003,null);throw new Exception("没有响应取消");}
+                        catch(OperationCanceledException)when(stop.IsCancellationRequested){}
+                    }
+                    using var check=index.Read();
+                    Eq(check.Long("SELECT count(*) FROM head WHERE g=91003"),0L);
+                    Eq(check.Long("SELECT count(*) FROM entry WHERE g=91003"),0L);
+                }
+                using var retry=index.Write();
+                new TreeReader(volume,test,separate,default){BatchMetadata=true}.Populate(retry,91003,null);
+                Eq(retry.Long("SELECT count(*) FROM entry WHERE g=91003 AND skip IS NULL"),513L);
+                Eq(retry.Text("PRAGMA integrity_check"),"ok");
             });
             Case("SPD09 • 文件号、卷号和创建时间与既有索引逐字符相等",()=>
             {
@@ -373,6 +403,123 @@ INSERT INTO roll(g,n,t,bytes,logical,files) SELECT g,1,t,t-100000,t-100000,1 FRO
                 Eq(current.Files,(long)entities);Eq(current.Measured,8192L*entities);
                 Eq(sql.Long("SELECT count(*) FROM entry WHERE g=$0 AND folder=0 AND bytes=8192 AND logical=6000 AND changed=101",g),2L*entities);
                 Eq(sql.Long("SELECT count(*) FROM entry WHERE g=$0 AND bill>0 AND n%2=0",g),(long)entities);
+
+                // 混合三类删除和多路径属性变化。筛完后仍有超过 1024 组需要第二页。
+                FileIndex.BeginWork(sql);
+                sql.Exec(@"INSERT INTO work VALUES(1,0);
+INSERT OR IGNORE INTO touched SELECT k FROM entry WHERE g=$0 AND folder=0;
+DELETE FROM entry WHERE g=$0 AND folder=0 AND
+ (((n-2)/2%6=3 AND n%2=0) OR ((n-2)/2%6=4 AND n%2=1) OR (n-2)/2%6=5);
+UPDATE entry SET bytes=12288,logical=9000,changed=102,links=2
+ WHERE g=$0 AND folder=0 AND (n-2)/2%6<3 AND n%2=1;",g);
+                var incremental=new LocalClassifier(volumeCopy,current,sample,flags,db.Reviews(id),areas);
+                FileIndex.Assign(sql,g,incremental,new Definitions(sql,g,true),false,false,default,null,true);
+                FileIndex.Account(sql,g,volumeCopy,current,true);
+                const long live=entities-entities/6;
+                long pairs=entities/6*3+Math.Min(3,entities%6);
+                Eq(current.Files,live);Eq(current.Measured,8192*live+4096*pairs);
+                Eq(sql.Long("SELECT count(*) FROM entry WHERE g=$0 AND folder=0 AND bytes=12288 AND logical=9000 AND changed=102 AND links=2",g),pairs*2);
+                Eq(sql.Long("SELECT count(*) FROM entry WHERE g=$0 AND folder=0 AND bill>0 AND n%2=1",g),
+                    sql.Long("SELECT count(*) FROM entry WHERE g=$0 AND folder=0 AND (n-2)/2%6=3",g));
+                Eq(sql.Long(@"SELECT count(*) FROM (SELECT k FROM entry WHERE g=$0 AND folder=0
+ GROUP BY k HAVING sum(bill>0)<>1 OR min(n)<>min(CASE WHEN bill>0 THEN n END))",g),0L);
+                Eq(sql.Text("PRAGMA integrity_check"),"ok");
+
+                // 只剩一条、账目看似平衡，但元数据不完整，不能被成批略过。
+                Eq(sql.Long(@"SELECT count(*) FROM entry WHERE g=$0 AND n=9 AND bill=tag AND bill>0
+ AND k NOT IN (SELECT k FROM entry WHERE g=$0 AND n<>9)",g),1L);
+                void CheckTouched()
+                {
+                    FileIndex.BeginWork(sql);
+                    sql.Exec("INSERT OR IGNORE INTO touched SELECT k FROM entry WHERE g=$0 AND folder=0",g);
+                    var check=new LocalClassifier(volumeCopy,current,sample,flags,db.Reviews(id),areas);
+                    FileIndex.Assign(sql,g,check,new Definitions(sql,g,true),false,false,default,null,true);
+                }
+                CheckTouched();
+                sql.Exec("SAVEPOINT incomplete; UPDATE entry SET links=NULL WHERE g=$0 AND n=9",g);
+                bool refused=false;
+                try{CheckTouched();}
+                catch(InvalidOperationException){refused=true;}
+                finally{sql.Exec("ROLLBACK TO incomplete; RELEASE incomplete");}
+                Require(refused,"未拒绝不完整的单路径元数据");
+                CheckTouched();
+            });
+            Case("SPD14b • 归属编号逐字段区分，重复对象与按需读回保持一致",()=>
+            {
+                using var sql=idx.Write();sql.Begin();
+                const long g=814;
+                static Ownership Create()=>new Ownership{Category=Kind.Media,Owner="样例",Title="相同名称",
+                    Role="原件",Reason="依据",Related="关联",Origin="位置"};
+                var changes=new Action<Ownership>[]
+                {
+                    o=>o.Category=Kind.Docs,o=>o.Owner="样例2",o=>o.Title+="2",o=>o.Role+="2",
+                    o=>o.Reason+="2",o=>o.Related+="2",o=>o.Origin+="2"
+                };
+                var eager=new Definitions(sql,g);
+                long primary=eager.Index(Create());
+                var ids=new HashSet<long>{primary};
+                foreach(var change in changes)
+                {
+                    var owner=Create();
+                    Eq(eager.Index(owner),primary);
+                    change(owner);
+                    long otherId=eager.Index(owner);
+                    Require(ids.Add(otherId));
+                    Eq(eager.Index(Create()),primary);
+                    Eq(eager.Index(owner),otherId);
+                }
+                sql.Exec(@"WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<2050)
+INSERT INTO decision(g,kind,owner,title,role,why,related,origin) SELECT $0,$1,'临时'||i,'测试','','','','' FROM series",g,Kind.Docs);
+                var lazy=new Definitions(sql,g,true);
+                Eq(lazy.Index(Create()),primary);
+                foreach(var change in changes)
+                {
+                    var owner=Create();change(owner);
+                    Eq(lazy.Index(owner),eager.Index(owner));
+                    Eq(lazy.Index(Create()),primary);
+                }
+                Eq(sql.Long("SELECT count(*) FROM decision WHERE g=$0",g),2058L);
+            });
+            Case("SPD14c • 目录汇总 16384 行边界、旧库空值、实数与溢出保持原 SQL 语义",()=>
+            {
+                using var sql=idx.Write();sql.Begin();
+                const long g=815;
+                var dataCopy=new Snapshot{Volumes={Ntfs.VolumeAt(sample)}};
+                var current=dataCopy.Drive(id);
+                var home=ScanPath.From(sample,Ntfs.Fact(sample));home.Id=1;home.Insert(sql,g);
+                var defs=new Definitions(sql,g);
+                long tag=defs.Index(new Ownership{Category=Kind.Docs,Owner="合成",Title="测试"});
+                sql.Exec(@"WITH RECURSIVE series(i) AS (VALUES(1) UNION ALL SELECT i+1 FROM series WHERE i<16384)
+INSERT INTO entry(g,n,p,depth,name,k,folder,bytes,logical,changed,links,flags,tag,bill)
+ SELECT $0,i+1,1,1,'样本'||i,'标记'||i,0,4096,1000,1,1,32,$1,$1 FROM series",g,tag);
+                void Sum(bool valid)
+                {
+                    FileIndex.BeginWork(sql);
+                    sql.Exec("INSERT INTO work VALUES(1,0)");
+                    var rules=new LocalClassifier(dataCopy,current,sample,flags,db.Reviews(id),areas);
+                    long calls=RustKernel.Calls(RustKernel.Totals);
+                    FileIndex.Assign(sql,g,rules,defs,false,false,default,null);
+                    Eq(RustKernel.Calls(RustKernel.Totals)-calls,valid && RustKernel.Enabled(RustKernel.Totals)?1L:0L);
+                    Eq(sql.Long(@"SELECT count(*) FROM (SELECT t,bytes,logical,files FROM roll WHERE g=$0 AND n=1
+ EXCEPT SELECT bill,sum(bytes),sum(logical),count(*) FROM entry WHERE g=$0 AND p=1 AND bill>0 GROUP BY bill)",g),0L);
+                    Eq(sql.Long("SELECT count(*) FROM roll WHERE g=$0 AND n=1",g),1L);
+                }
+                Sum(true);
+                sql.Exec("UPDATE entry SET logical=NULL WHERE g=$0 AND n=511",g);Sum(false);
+                sql.Exec("UPDATE entry SET logical=12.75 WHERE g=$0 AND n=511",g);Sum(false);
+                Eq(sql.Text("SELECT typeof(logical) FROM roll WHERE g=$0 AND n=1",g),"real");
+                sql.Exec("UPDATE entry SET logical=1000 WHERE g=$0 AND n=511",g);Sum(true);
+                sql.Exec("SAVEPOINT overflow_case; UPDATE entry SET bytes=$1 WHERE g=$0 AND n=2",g,long.MaxValue);
+                bool overflow=false;
+                try{Sum(false);}
+                catch(SqliteException error)when(error.SqliteErrorCode==1 && error.Message.Contains("integer overflow"))
+                {overflow=true;}
+                finally{sql.Exec("ROLLBACK TO overflow_case; RELEASE overflow_case");}
+                Require(overflow);Sum(true);
+                sql.Exec(@"INSERT INTO entry(g,n,p,depth,name,k,folder,bytes,logical,changed,links,flags,tag,bill)
+ VALUES($0,16386,1,1,'超出一项','溢出键',0,4096,1000,1,1,32,$1,$1)",g,tag);
+                Sum(false);
+                Eq(sql.Long("SELECT files FROM roll WHERE g=$0 AND n=1",g),16385L);
             });
             Case("SPD15 • 大目录取消保留待核对位置，逐项读取与默认增量相同",()=>
             {
@@ -397,6 +544,39 @@ INSERT INTO roll(g,n,t,bytes,logical,files) SELECT g,1,t,t-100000,t-100000,1 FRO
                 Eq(index.Pending(id).Length,1);
                 var last=storage.ReadSnapshot();index.Restore(last);
                 Eq(last.Drive(id).Revision,prior.Drive(id).Revision);Eq(last.Drive(id).Files,1100L);
+                // 在读旧行、取当前成员和提交前分别模拟取消及错误。两边都要退出，
+                // 待核对范围、最后发布的修订与磁盘上的索引仍可供下一次重试。
+                foreach(string phase in new[]{"refresh-previous","refresh-current","prepared"})
+                foreach(bool interrupt in new[]{true,false})
+                {
+                    using var signal=new CancellationTokenSource();
+                    var fault=new IOException("合成读取中止");
+                    bool reached=false;
+                    index.Phase=stage=>
+                    {
+                        if(stage!=phase)return;
+                        reached=true;
+                        if(interrupt)signal.Cancel();
+                        else throw fault;
+                    };
+                    try
+                    {
+                        index.Update(last,id,flags,signal.Token,testRoot:root,areas:areas);
+                        throw new InvalidOperationException("误发布中断的增量");
+                    }
+                    catch(OperationCanceledException e)when(interrupt && signal.IsCancellationRequested)
+                    {Require(e.CancellationToken==signal.Token);}
+                    catch(IOException e)when(!interrupt && ReferenceEquals(e,fault)){}
+                    finally{index.Phase=null;}
+                    Require(reached,phase);
+                    Eq(index.Pending(id).Length,1);
+                    last=storage.ReadSnapshot();index.Restore(last);
+                    Eq(last.Drive(id).Revision,prior.Drive(id).Revision);
+                    Eq(last.Drive(id).Files,1100L);
+                    using var check=index.Read();
+                    Eq(check.Long("SELECT count(*) FROM entry WHERE g=$0 AND folder=0",last.Drive(id).Generation),1100L);
+                    Eq(check.Text("PRAGMA integrity_check"),"ok");
+                }
                 var normal=index.Update(last,id,flags,default,testRoot:root,areas:areas);
                 Eq(index.Pending(id).Length,0);Eq(normal.Drive(id).Files,1101L);
                 Eq(normal.Drive(id).Measured,Ntfs.Fact(written).Allocated);
@@ -406,6 +586,57 @@ INSERT INTO roll(g,n,t,bytes,logical,files) SELECT g,1,t,t-100000,t-100000,1 FRO
                 var recheck=index.Update(serial,id,flags,default,full:true,testRoot:root,areas:areas);
                 Eq(recheck.Drive(id).ScanWorkers,1);Eq(serial.Drive(id).Measured,recheck.Drive(id).Measured);
                 Eq(recheck.Drive(id).Files,1101L);
+            });
+            Case("SPD15b • 目录核对在批次内取消或提前退出，再读其他目录不带上次成员",()=>
+            {
+                string top=Dir("增量目录重用");
+                ScanPath Parent(string name,int count,int number)
+                {
+                    string dir=Directory.CreateDirectory(Path.Combine(top,name)).FullName;
+                    for(int i=0;i<count;i++)Blob(dir,name+"-"+i+".bin",i%5==0?1024:0);
+                    var folder=ScanPath.From(dir,Ntfs.Fact(dir));
+                    folder.Id=number;folder.Depth=1;
+                    return folder;
+                }
+                var large=Parent("第一层",321,11);
+                var small=Parent("第二层",128,12);
+                var serial=new TreeReader(volume,top,data,default){Sequential=true};
+                var reader=new TreeReader(volume,top,data,default);
+                void Verify(ScanPath dir,int previous)
+                {
+                    var expected=serial.Children(dir).ToDictionary(x=>x.Name,StringComparer.Ordinal);
+                    foreach(var item in reader.Children(dir,previous))
+                    {
+                        Require(expected.Remove(item.Name,out var old));
+                        Eq(item.Parent,dir.Id);Eq(item.Depth,2);Eq(item.Key,old.Key);
+                        Eq(item.Bytes,old.Bytes);Eq(item.Logical,old.Logical);Eq(item.Marker,old.Marker);
+                        Eq(item.Flags,old.Flags);Eq(item.Links,old.Links);Eq(item.Changed,old.Changed);
+                        Eq(item.Skip,old.Skip);
+                    }
+                    Eq(expected.Count,0);
+                }
+                foreach(int prior in new[]{0,47,48,127,128,1023,1024,NtfsBatch.RefreshLimit-1,NtfsBatch.RefreshLimit})
+                {
+                    foreach(int delivered in new[]{1,257})
+                    {
+                        using var signal=new CancellationTokenSource();
+                        using var it=reader.Children(large,prior,signal.Token).GetEnumerator();
+                        for(int i=0;i<delivered;i++)Require(it.MoveNext());
+                        signal.Cancel();
+                        try{it.MoveNext();throw new InvalidOperationException("取消后仍在交付同一批次");}
+                        catch(OperationCanceledException ex){Require(ex.CancellationToken==signal.Token);}
+                    }
+                    using(var active=reader.Children(large,prior).GetEnumerator())
+                    {
+                        Require(active.MoveNext());
+                        bool blocked=false;
+                        try{_=reader.Children(small,prior).First();}
+                        catch(InvalidOperationException){blocked=true;}
+                        Require(blocked && active.MoveNext() && active.Current.Parent==large.Id);
+                    }
+                    Verify(small,prior);
+                }
+                Verify(large,321);
             });
             Case("SPD16 • 媒体浅页、深页与只在第 1024 项后出现的分类都完整有序",()=>
             {
@@ -448,6 +679,79 @@ INSERT INTO roll(g,n,t,bytes,logical,files) SELECT g,1,t,t-100000,t-100000,1 FRO
                     Eq(firstPage.TotalFiles,(long)total-1);Eq(firstPage.Rows[0].Key,"item-"+(start+1));
                     Require(firstPage.HasMore);
                 }
+            });
+            Case("SPD17 • 其他已用只列已计费文件，跨卷同名、同大小和硬链接不重算",()=>
+            {
+                using var storage=new Store(Dir("其他已用索引"));
+                var index=new FileIndex(storage);
+                var state=new Snapshot();
+                using(var sql=index.Write())
+                {
+                    sql.Begin();
+                    for(int g=1;g<=2;g++)
+                    {
+                        string root=Child("其他已用卷"+g);
+                        var disk=new Volume{Id="sample-"+g,Online=true,Generation=g,Revision=3,LastFull=1,
+                            IndexRoot=root,Root=root,Total=900000,Free=100000};
+                        state.Volumes.Add(disk);
+                        sql.Exec("INSERT INTO scan(g,vol,root,full,rev) VALUES($0,$1,$2,1,3)",g,disk.Id,root);
+                        sql.Exec("INSERT INTO head(vol,g) VALUES($0,$1)",disk.Id,g);
+                        sql.Exec("INSERT INTO entry(g,n,p,depth,name,k,folder,dir) VALUES($0,1,0,0,'','root',1,$1)",g,root);
+                        void Add(int n,string kind,string key,long amount)
+                        {
+                            int bill=g*100+n;
+                            string owner="owner-"+n;
+                            sql.Exec("INSERT INTO decision VALUES($0,$1,$2,$3,'样本','用途','核对','','')",bill,g,kind,owner);
+                            sql.Exec(@"INSERT INTO entry(g,n,p,depth,name,k,folder,bytes,logical,tag,bill,flags,changed)
+ VALUES($0,$1,1,1,$2,$3,0,$4,$4,$5,$5,32,14)",g,n,"文件"+n+".dat",key,amount,bill);
+                            disk.Breakdown.Add(new StoragePart{Kind=kind,Owner=owner,Bytes=amount,Files=1});
+                        }
+                        Add(2,Kind.Pending,"pending",8192);
+                        Add(3,Kind.Shared,"shared",8192);
+                        Add(4,"旧版其他分类","other",4096);
+                        Add(5,Kind.Docs,"document",16384);
+                        Add(6,Kind.System,"system",32768);
+                        Add(7,Kind.Pending,"empty",0);
+                        sql.Exec(@"INSERT INTO entry(g,n,p,depth,name,k,folder,bytes,logical,tag,bill,flags,changed)
+ VALUES($0,8,1,1,'别名.dat','shared',0,8192,8192,$1,0,32,14)",g,g*100+3);
+                        disk.Measured=disk.Breakdown.Sum(x=>x.Bytes);
+                        disk.Files=disk.Breakdown.Sum(x=>x.Files);
+                    }
+                    sql.Commit();
+                }
+                var inputs=new[]{state.Volumes[1],state.Volumes[0],state.Volumes[0]};
+                var expected=new[]{"sample-1|pending","sample-1|shared","sample-2|pending","sample-2|shared",
+                    "sample-1|other","sample-2|other"};
+                var split=new UsageSplit(inputs);
+                Require(split.Gap>0);
+                Eq(split.OutsideFiles,40960L);
+                for(int offset=0;offset<=expected.Length;offset+=2)
+                {
+                    var page=index.OtherFiles(inputs,offset,2,default);
+                    Eq(page.TotalBytes,split.OutsideFiles);Eq(page.TotalFiles,6L);Eq(page.HiddenBytes,0L);
+                    Eq(page.HasMore,offset+2<expected.Length);
+                    Require(page.Rows.Select(e=>e.Identity).SequenceEqual(expected.Skip(offset).Take(2)));
+                    Require(page.Rows.All(e=>!Kind.OnHome(e.Kind) && e.Charged && !e.Folder && e.Bytes>0 && e.Name!="别名.dat"));
+                }
+                var one=index.OtherFiles(inputs.Skip(1),0,1,default);
+                Eq(one.Rows.Single().Identity,expected[0]);Eq(one.TotalFiles,3L);Require(one.HasMore);
+                var hidden=new PrivateSpace(new[]{
+                    new PrivateItem{Name="原名",Category=Kind.Pending,Volume="sample-1",Key="PENDING"},
+                    new PrivateItem{Name="共享项",Category=Kind.Shared,Volume="sample-2",Owner="owner-3"}});
+                var visible=index.OtherFiles(inputs,0,512,default,hidden);
+                Eq(visible.TotalBytes,40960L);Eq(visible.HiddenBytes,16384L);Eq(visible.VisibleBytes,24576L);
+                Eq(visible.TotalFiles,4L);Require(!visible.HasMore);
+                Require(visible.Rows.Select(e=>e.Identity).SequenceEqual(new[]{expected[1],expected[2],expected[4],expected[5]}));
+                Eq(visible.Rows.Sum(e=>e.Bytes),visible.VisibleBytes);
+                foreach(bool generation in new[]{false,true})
+                {
+                    var stale=state.Volumes[0].Copy();
+                    if(generation)stale.Generation++;else stale.Revision++;
+                    try{index.OtherFiles(new[]{stale},0,10,default);throw new Exception("接受了旧索引");}
+                    catch(IOException){}
+                }
+                try{index.OtherFiles(inputs,0,10,new CancellationToken(true));throw new Exception("未取消");}
+                catch(OperationCanceledException){}
             });
         }
     }

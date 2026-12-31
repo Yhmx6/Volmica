@@ -7,7 +7,7 @@ namespace SpaceManager
     internal sealed partial class IndexSql
     {
         // 连接按需复用高频写语句。沿用当前连接的事务、触发器、忙等待和中断。
-        private sqlite3_stmt insertEntry, assignEntry, insertDecision;
+        private sqlite3_stmt insertEntry, assignEntry, insertDecision, touchEntry, readRoll;
         private const string InsertSql = @"INSERT INTO entry
 (g,n,p,depth,name,k,folder,dir,bytes,logical,changed,links,flags,skip,marker)
 VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
@@ -92,6 +92,47 @@ VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)";
             TextValue(stmt, 8, item.Origin);
             WriteRow(stmt);
             return raw.sqlite3_last_insert_rowid(Db.Handle);
+        }
+
+        // 在取数前逐行确认 SQLite 实际存储类型，禁止将旧库 NULL 或实数转换成整数。
+        internal bool ReadRollRows(long generation,long parent,System.Collections.Generic.List<FileIndex.RollRow> rows,
+            System.Threading.CancellationToken token)
+        {
+            var stmt=Statement(ref readRoll,FileIndex.RollInput+" LIMIT 16385");
+            CheckWrite(raw.sqlite3_bind_int64(stmt,1,generation));
+            CheckWrite(raw.sqlite3_bind_int64(stmt,2,parent));
+            bool failed=false;
+            try
+            {
+                while(true)
+                {
+                    if((rows.Count&255)==0)token.ThrowIfCancellationRequested();
+                    int rc=raw.sqlite3_step(stmt);
+                    if(rc==raw.SQLITE_DONE)return true;
+                    if(rc!=raw.SQLITE_ROW){CheckWrite(rc);return false;}
+                    if(rows.Count>=16384)return false;
+                    for(int i=0;i<4;i++)
+                        if(raw.sqlite3_column_type(stmt,i)!=raw.SQLITE_INTEGER)return false;
+                    rows.Add(new FileIndex.RollRow(raw.sqlite3_column_int64(stmt,0),raw.sqlite3_column_int64(stmt,1),
+                        raw.sqlite3_column_int64(stmt,2),raw.sqlite3_column_int64(stmt,3)));
+                }
+            }
+            catch{failed=true;throw;}
+            finally
+            {
+                int reset=raw.sqlite3_reset(stmt);
+                if(!failed)CheckWrite(reset);
+            }
+        }
+
+        // 增量更新时直接从同一事务的索引行取身份，避免为未变化的行解码键。
+        internal void TouchEntry(long generation,long id)
+        {
+            const string statement="INSERT OR IGNORE INTO touched SELECT k FROM entry WHERE g=?1 AND n=?2";
+            var stmt=Statement(ref touchEntry,statement);
+            CheckWrite(raw.sqlite3_bind_int64(stmt,1,generation));
+            CheckWrite(raw.sqlite3_bind_int64(stmt,2,id));
+            WriteRow(stmt);
         }
 
         internal void AssignEntry(long generation, long id, long tag)

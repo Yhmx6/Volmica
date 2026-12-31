@@ -4,8 +4,13 @@ param(
   [ValidatePattern('^\d+\.\d+\.\d+-ui\.preview\.[1-9][0-9]*$')][string]$PreviewVersion,
   [ValidateSet('win-x64')][string]$Architecture='win-x64',
   [string]$OfflineSource,
+  [string]$VolmicaKernel,
+  [string]$RustNotices,
+  [string]$FrameworkReferences,
+  [string]$VerifiedLocalPredecessor,
   [switch]$SkipTests,
   [switch]$PortableOnly,
+  [switch]$ReadyToRun,
   [switch]$NoRestore
 )
 $ErrorActionPreference='Stop'
@@ -17,6 +22,19 @@ try {
  $env:DOTNET_NOLOGO='1'
  . (Join-Path $PSScriptRoot 'Deployment\Artifacts.ps1')
  $version=([xml](Get-Content -LiteralPath 'Directory.Build.props' -Raw)).Project.PropertyGroup.Version
+ $tfm=([xml](Get-Content -LiteralPath 'Directory.Build.props' -Raw)).Project.PropertyGroup.TargetFramework
+ if($tfm -like 'net10.0-windows*'){
+   $modern=@{DotNet=$DotNet;Architecture=$Architecture;PreviewVersion=$PreviewVersion;OfflineSource=$OfflineSource;
+     SkipTests=$SkipTests;NoRestore=$NoRestore;ReadyToRun=$ReadyToRun;VolmicaKernel=$VolmicaKernel;RustNotices=$RustNotices}
+   if($PSBoundParameters.ContainsKey('MakeNSIS') -and !$PortableOnly){
+     $modern.MakeNSIS=$MakeNSIS
+     $modern.FrameworkReferences=$FrameworkReferences
+     $modern.VerifiedLocalPredecessor=$VerifiedLocalPredecessor
+   }elseif($VerifiedLocalPredecessor){throw '旧版配对指纹仅可用于明确指定的本机安装包。'}
+   & (Join-Path $PSScriptRoot 'Deployment\Modern.ps1') @modern
+   return
+ }
+ if($ReadyToRun){throw 'ReadyToRun 仅适用于现代 .NET 便携包。'}
  if($PreviewVersion){
    if(!$PreviewVersion.StartsWith("$version-ui.preview.",[StringComparison]::Ordinal)){throw '不能把本版程序打成其他版本'}
    $version=$PreviewVersion

@@ -13,14 +13,42 @@ namespace SpaceManager
     public partial class MainWindow
     {
         private System.Collections.Generic.Dictionary<string,string> welcomeRoots;
+        internal GlassSheet WelcomeCard;
+        internal ComboBox WelcomeDisk;
+        internal TextBlock WelcomeScope,WelcomeTitle,WelcomeError;
+        internal ScrollViewer WelcomeList;
+        internal Button WelcomeSave,WelcomeSkip;
+
+        // 已有索引的窗口不解析首次选择磁盘的控件树。模板本身保留原事件和动态主题资源。
+        private void EnsureWelcome()
+        {
+            if(WelcomeCard!=null)return;
+            var root=(Grid)((DataTemplate)FindResource("WelcomeContent")).LoadContent();
+            T Get<T>(string name) where T:FrameworkElement=>
+                root.FindName(name) as T??throw new InvalidOperationException(name);
+            WelcomeDisk=Get<ComboBox>(nameof(WelcomeDisk));
+            WelcomeScope=Get<TextBlock>(nameof(WelcomeScope));
+            WelcomeTitle=Get<TextBlock>(nameof(WelcomeTitle));
+            WelcomeError=Get<TextBlock>(nameof(WelcomeError));
+            WelcomeList=Get<ScrollViewer>(nameof(WelcomeList));
+            WelcomeSkip=Get<Button>(nameof(WelcomeSkip));
+            WelcomeSave=Get<Button>(nameof(WelcomeSave));
+            WelcomeCard=Get<GlassSheet>(nameof(WelcomeCard));
+            WelcomeLayer.Children.Add(root);
+        }
         internal bool OfferWelcome()
         {
             if(Data.Volumes.Any(v=>v.Generation>0) || Db.Flag("startedLocal5") || Db.Flag("offeredIndex3"))return false;
+            EnsureWelcome();
             LoadWelcomeDrives();
             WelcomeCard.Capture(ContentArea);
             Rail.IsEnabled=ContentArea.IsEnabled=false;
             WelcomeLayer.Visibility=Visibility.Visible;
-            if(WelcomeDisk.Items.Count>0)WelcomeDisk.Focus();else WelcomeSkip.Focus();
+            // 后台打开的窗口不应因切换欢迎层抢走输入。
+            if(IsActive)
+            {
+                if(WelcomeDisk.Items.Count>0)WelcomeDisk.Focus();else WelcomeSkip.Focus();
+            }
             return true;
         }
         private void LoadWelcomeDrives()
@@ -105,7 +133,7 @@ namespace SpaceManager
             WelcomeLayer.Visibility=Visibility.Collapsed;
             WelcomeCard.Release();
             Rail.IsEnabled=ContentArea.IsEnabled=true;
-            Home.Surface.Focus();
+            if(IsActive)Home.Surface.Focus();
             if(!scan)return;
             if(all){Home.Surface.SelectDrive(VolumeScreen.EveryDisk);await ScanConfirmed(welcomeRoots);}
             else{Home.Surface.SelectDrive(disk.Id);await RefreshDisk(disk);}

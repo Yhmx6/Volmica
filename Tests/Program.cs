@@ -15,9 +15,19 @@ namespace SpaceManager.Tests
         public static int Main(string[] args)
         {
             Console.OutputEncoding = new UTF8Encoding(false);
+            if(args.Length==2 && args[0]=="kernel-check")
+            {
+                try{return KernelCheck(args[1]);}
+                catch(Exception error){Console.Error.WriteLine(error);return 1;}
+            }
             if(args.Length==5 && args[0]=="deployment-only")
             {
                 try{return Volmica.Deployment.DeploymentCases.Run(args);}
+                catch(Exception e){Console.Error.WriteLine(e);return 1;}
+            }
+            if(args.Length==5 && args[0]=="modern-deployment-only")
+            {
+                try{return Volmica.Deployment.DeploymentCases.RunModern(args);}
                 catch(Exception e){Console.Error.WriteLine(e);return 1;}
             }
             if(args.Length==2 && args[0]=="index-benchmark")
@@ -29,6 +39,20 @@ namespace SpaceManager.Tests
             {
                 try{return SearchBenchmark(args[1],args[2]);}
                 catch(Exception error){Console.Error.WriteLine(error);return 1;}
+            }
+            if(args.Length==1 && args[0] is "overlap-only" or "first-pair" or "missing-pair")
+            {
+                RunId=Guid.NewGuid().ToString("N");
+                Root=Path.Combine(Environment.CurrentDirectory,"qa-samples",args[0]+"-"+RunId);
+                Directory.CreateDirectory(Root);
+                if(args[0]=="overlap-only")RefreshOverlapChecks();
+                else
+                {
+                    Require(RustKernel.AutomaticSearch && !RustKernel.LoadAttempted);
+                    AutomaticPair(args[0]=="first-pair");
+                }
+                Console.WriteLine("PASS=" + Passed + "  FAIL=" + Failed);
+                return Failed==0 && Passed>0?0:1;
             }
             if(args.Length==1 && args[0]=="recovery-only")
             {
@@ -90,6 +114,8 @@ namespace SpaceManager.Tests
                     Require(!ToolMarks.IsManager(LocalClassifier.ManagerId,"Volmica Helper"));
                 });
                 DesktopChecks();
+                AppHostChecks();
+                ModernJsonTests();
                 WorkAreaChecks();
                 SystemHistoryTests();
                 RecycleDecisionChecks();
@@ -170,7 +196,7 @@ namespace SpaceManager.Tests
             Console.WriteLine("x64 = " + Environment.Is64BitProcess + ", CLR = " + Environment.Version);
             Console.WriteLine("WPF " + typeof(System.Windows.Window).Assembly.GetName().Version +
                 "  elevated=" + new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator));
-            var supported="base catalog uri usage bin ops twovol ui tree map map-live motion frames ui-soak dpi nuget-rebuild volumes junction interrupt end-to-end stress recorder discover measure full-readonly navigation refresh index index-speed ownership index-ui cross-index ai-mock index-scale index-flow gallery native-sample cross-flow deepseek welcome products artwork libraries refresh-boundaries capacity system-space verified-data rendered-artwork cache-return cleanup-safety cache-flow sustained-watch refresh-benchmark feed-scale system-history history-ui identity-ui density expanded map-move icon-review desktop workspace-bounds explorer questions insights filecommands simple ledger previews object-ui collections collection-ui relations board showcase migration projects-v1 move-ui platforms acceptance".Split(' ');
+            var supported="base catalog uri usage bin ops twovol ui tree map map-live motion frames ui-soak dpi dpi-messages nuget-rebuild volumes junction interrupt end-to-end stress recorder discover measure full-readonly navigation refresh index index-speed ownership index-ui cross-index ai-mock index-scale index-flow gallery native-sample cross-flow deepseek welcome products artwork libraries refresh-boundaries capacity system-space verified-data rendered-artwork cache-return cleanup-safety cache-flow sustained-watch refresh-benchmark feed-scale system-history history-ui identity-ui density expanded map-move icon-review desktop workspace-bounds explorer questions insights filecommands simple ledger previews object-ui collections collection-ui relations board showcase migration projects-v1 move-ui platforms acceptance".Split(' ');
             if(args.Any(a=>!supported.Contains(a))) {Console.Error.WriteLine("未知的测试套件。");return 2;}
             RunId = Guid.NewGuid().ToString("N");
             Root = Path.Combine(Environment.CurrentDirectory, "qa-samples", "空间 测试 " + RunId);
@@ -199,6 +225,8 @@ namespace SpaceManager.Tests
                     LiveMapTests();
                 if (args.Contains("motion"))
                     MotionChecks(args.Contains("frames"));
+                if(args.Contains("dpi-messages"))
+                    Case("T15c • 非交互站单独核对 DPI 消息处理和还原",DpiMessageChecks);
                 if (args.Contains("ui-soak") || args.Contains("dpi"))
                     SoakUi(args.Contains("ui-soak"));
                 if (args.Contains("nuget-rebuild"))

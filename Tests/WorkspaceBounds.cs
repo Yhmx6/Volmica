@@ -21,6 +21,44 @@ namespace SpaceManager.Tests
 
         private static void DesktopChecks()
         {
+            Case("WG01 • 筛选栏和合集分栏沿用四点步长，两端留给可读内容",()=>
+            {
+                for(int w=480;w<=3200;w++)
+                {
+                    double margin=WorkspaceLayout.Inset(w);
+                    Eq(margin,w<760?8d:w<1100?12d:16d);
+                    double inside=w-2*margin;
+                    double filter=WorkspaceLayout.FilterWidth(w);
+                    Require(filter>=128 && filter<=224 && filter%4==0 && inside-filter-12>=288);
+                    if(inside>=800)
+                    {
+                        double sidebar=WorkspaceLayout.ShelfWidth(inside);
+                        Require(sidebar>=224 && sidebar<=336 && sidebar%4==0);
+                        Require(Math.Abs(sidebar-Math.Clamp((inside+12)/4-12,224,336))<=2);
+                        Require(inside-sidebar-12>=556);
+                    }
+                }
+            });
+            Case("WG02 • 顶部筛选组尽量对齐窗口中线，预留展开导航与系统操作的完整空间",()=>
+            {
+                foreach(int width in new[]{620,680,760,840,960,1320,1760})
+                {
+                    var rail=new Grid{Margin=new Thickness(12,0,148,0)};
+                    rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(240)});
+                    rail.ColumnDefinitions.Add(new ColumnDefinition());
+                    rail.ColumnDefinitions.Add(new ColumnDefinition{Width=new GridLength(72)});
+                    var slot=new HeaderSlot{Margin=new Thickness(4,0,4,0)};
+                    Grid.SetColumn(slot,1);rail.Children.Add(slot);
+                    var options=new GlassTray{Width=width<760?136:240,Height=36,HorizontalAlignment=HorizontalAlignment.Center};
+                    slot.Children.Add(options);
+                    rail.Measure(new Size(width,52));rail.Arrange(new Rect(0,0,width,52));
+                    double left=options.TranslatePoint(new Point(),rail).X+rail.Margin.Left;
+                    double right=left+options.ActualWidth;
+                    Require(left>=256-.01 && right<=width-224+.01);
+                    double ideal=(width-options.Width)*.5;
+                    Require(Math.Abs(left-Math.Clamp(ideal,256,width-224-options.Width))<.01);
+                }
+            });
             Case("OS01 • 系统下限、64 位与共用版本号", () =>
             {
                 Require(!DesktopWindows.CanStart(new Version(6, 3, 9600), true));
@@ -34,15 +72,32 @@ namespace SpaceManager.Tests
                 }
                 Require(!DesktopWindows.TryFrame(IntPtr.Zero, true, true));
             });
-            Case("OS02 • Win10 支持 480 窄窗，保留现代窗框既有尺寸", () =>
+            Case("OS02 • Win10 / 11 共用 480 DIP 窄窗下限，支持高缩放分屏", () =>
             {
-                Eq(DesktopWindows.Minimum(new Size(1920, 1040), false), new Size(480, 455));
-                Eq(DesktopWindows.Minimum(new Size(1366, 720), true), new Size(620, 455));
-                Eq(DesktopWindows.Minimum(new Size(820, 460), false), new Size(480, 446));
-                foreach(int width in new[]{479,480,500,619,620,1099,1100})
-                    Eq(DesktopWindows.Minimum(new Size(width, 700), false), new Size(480,455));
-                Eq(DesktopWindows.Minimum(new Size(1024, 400), false), new Size(480,410));
-                Eq(DesktopWindows.Minimum(new Size(820, 460), true), new Size(620, 446));
+                Eq(DesktopWindows.Minimum(new Size(1920, 1040)), new Size(480, 455));
+                Eq(DesktopWindows.Minimum(new Size(1366, 720)), new Size(480, 455));
+                Eq(DesktopWindows.Minimum(new Size(820, 460)), new Size(480, 446));
+                foreach(int width in new[]{479,480,500,512,546,569,619,620,1099,1100})
+                    Eq(DesktopWindows.Minimum(new Size(width, 700)), new Size(480,455));
+                Eq(DesktopWindows.Minimum(new Size(1024, 400)), new Size(480,410));
+            });
+            Case("OS06 • 先命中标题栏缩放外缘，内侧保留系统贴靠命中", () =>
+            {
+                foreach(double scale in new[]{1.0,1.25,1.5,1.75,2.0})
+                foreach(int width in new[]{480,620,1100})
+                {
+                    var size=new Size(width,510);
+                    int Edge(double x,double y)=>DesktopWindows.CaptionEdge(new Point(x,y),size,new Thickness(6));
+                    Eq(Edge(1/scale,1/scale),13);
+                    Eq(Edge(width-1/scale,1/scale),14);
+                    Eq(Edge(width-50,5),12);
+                    Eq(Edge(width-50,6),0);
+                    Eq(Edge(5,7),10);
+                    Eq(Edge(width-6,7),11);
+                    Eq(Edge(width-6-1/scale,7),0);
+                    Eq(Edge(-1,3),0);
+                    Eq(Edge(width,5),0);
+                }
             });
             Case("OS03 • 副屏上的负坐标按有符号值拆解", () =>
             {
@@ -64,6 +119,14 @@ namespace SpaceManager.Tests
         }
         private static void WorkAreaChecks()
         {
+            Case("WA01 • 最大化后自绘内容不能被副屏边框和任务栏遮挡",()=>{
+                var area=new WorkArea.Box{Left=2560,Top=192,Right=4480,Bottom=1224};
+                Eq(WorkArea.ClientInset(area,new Point(2553,185),new Size(1934,1094),1,1),new Thickness(7,7,7,55));
+                Eq(WorkArea.ClientInset(area,new Point(2560,192),new Size(1920,1032),1,1),new Thickness(0));
+                var negative=new WorkArea.Box{Left=-1900,Top=-200,Right=0,Bottom=800};
+                Eq(WorkArea.ClientInset(negative,new Point(-1925,-205),new Size(1544,808),1.25,1.25),new Thickness(20,4,4,4));
+                Eq(WorkArea.ClientInset(area,new Point(-1920,0),new Size(1200,900),1,1),new Thickness(0));
+            });
             Case("WA00 • 负坐标与四边任务栏、自动隐藏及已预留边界",()=>
             {
                 var r=new WorkArea.Box{Left=-1920,Top=-80,Right=0,Bottom=1000};
@@ -154,7 +217,15 @@ namespace SpaceManager.Tests
                             settings.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                             if(w.MoreNav.ContextMenu!=null)w.MoreNav.ContextMenu.IsOpen=false;
                             Pump();Eq(w.Current,PageId.Settings);
-                            Require(!Descendants<RadioButton>(w.ContentArea).Any(b=>b.GroupName is "SkinChoice" or "ModeChoice"));
+                            var settingsPage=w.ContentArea.Content;
+                            Require(settingsPage!=null && settingsPage.IsVisible && settingsPage.IsHitTestVisible);
+                            Require(!Descendants<RadioButton>(settingsPage).Any(b=>b.GroupName is "SkinChoice" or "ModeChoice"));
+                            // PageDeck 在切页后保留已访问页面。隐藏的个性化页不能参与交互。
+                            var oldOptions=Descendants<RadioButton>(w.ContentArea)
+                                .Where(b=>b.GroupName is "SkinChoice" or "ModeChoice").ToArray();
+                            Require(oldOptions.Length==5 && oldOptions.All(b=>!b.IsVisible && !b.IsKeyboardFocusWithin && !b.Focus()),
+                                "个性化选项不应在设置页取得焦点");
+                            Require(w.ContentArea.Children.Cast<UIElement>().All(p=>p==settingsPage || p.Visibility==Visibility.Collapsed));
                             foreach(var key in new[]{"details","sheet:confirm"})
                             {
                                 bool invoked=false;

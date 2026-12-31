@@ -33,6 +33,37 @@ function Assert-FileList([string]$Root,[string[]]$Names) {
         if(!($Names | Where-Object {$_.StartsWith($name,[StringComparison]::Ordinal)})){throw '非分发子目录'}
     }
 }
+# 归档仅使用调用方已核对的清单。固定路径顺序和 ZIP 元数据，不改动源文件日期。
+function New-VolmicaArchive([string]$Root,[string[]]$Names,[string]$Destination) {
+    Assert-OrdinaryPath $Root
+    $output=[IO.Path]::GetFullPath($Destination)
+    Assert-OrdinaryPath ([IO.Path]::GetDirectoryName($output))
+    $fixed=[DateTimeOffset]::new(2000,1,1,0,0,0,[TimeSpan]::Zero)
+    $seen=[Collections.Generic.HashSet[string]]::new([StringComparer]::OrdinalIgnoreCase)
+    [string[]]$order=foreach($item in $Names){
+        $path=$item.Replace('\','/')
+        if(!$path -or $path -match '(^|/)\.{0,2}(/|$)|:' -or !$seen.Add($path)){
+            throw '归档清单包含重复或非法路径。'
+        }
+        $path
+    }
+    [Array]::Sort($order,[StringComparer]::Ordinal)
+    $zip=[IO.Compression.ZipFile]::Open($output,[IO.Compression.ZipArchiveMode]::Create,[Text.Encoding]::UTF8)
+    try{
+        foreach($name in $order){
+            $source=Join-Path $Root $name
+            Assert-OrdinaryPath $source
+            $entry=$zip.CreateEntry($name,[IO.Compression.CompressionLevel]::Optimal)
+            $entry.LastWriteTime=$fixed
+            $entry.ExternalAttributes=32
+            $inputFile=[IO.File]::OpenRead($source)
+            try {
+                $stream=$entry.Open()
+                try{$inputFile.CopyTo($stream)}finally{$stream.Dispose()}
+            }finally{$inputFile.Dispose()}
+        }
+    }finally{$zip.Dispose()}
+}
 function Assert-Image([string]$File,[string]$Version,[string]$Product,[string]$Architecture) {
     Assert-OrdinaryPath $File
     $info=[Diagnostics.FileVersionInfo]::GetVersionInfo($File)

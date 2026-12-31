@@ -184,12 +184,12 @@ namespace SpaceManager.Tests
                 var id=Ntfs.TryTag(folder);
                 Require(!string.IsNullOrEmpty(id) && Ntfs.SafeParents(folder,out _) && Ntfs.Under(folder,Root));
                 using var user=WindowsIdentity.GetCurrent();
-                var acl=Directory.GetAccessControl(folder,AccessControlSections.Access);
+                var acl=new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
                 var deny=new FileSystemAccessRule(user.User,FileSystemRights.CreateFiles,AccessControlType.Deny);
                 acl.AddAccessRule(deny);
                 WorkPlan Prepare()=>worker.Prepare(new[]{original},WorkType.Copy,folder,Conflict.Skip,default);
                 try{
-                    Directory.SetAccessControl(folder,acl);
+                    new DirectoryInfo(folder).SetAccessControl(acl);
                     bool refused=false;
                     try{refused=Prepare().JobCount==0;}
                     catch(System.ComponentModel.Win32Exception e)when(e.NativeErrorCode==5){refused=true;}
@@ -198,7 +198,7 @@ namespace SpaceManager.Tests
                 }
                 finally{
                     Require(Ntfs.TryTag(folder)==id && Ntfs.SafeParents(folder,out _));
-                    acl.RemoveAccessRuleSpecific(deny);Directory.SetAccessControl(folder,acl);
+                    acl.RemoveAccessRuleSpecific(deny);new DirectoryInfo(folder).SetAccessControl(acl);
                 }
                 Eq(worker.Execute(Prepare(),default).State,"已完成");Eq(sink.Calls,0);
             });

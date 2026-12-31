@@ -55,13 +55,13 @@ namespace SpaceManager.Tests
             Case("NATIVE-02 • 枚举被拒时保存上次结果，恢复权限后继续",()=>
             {
                 string folder=fields[32];var v=snap.Drive(disk.Id);
-                var acl=Directory.GetAccessControl(folder,AccessControlSections.Access);
+                var acl=new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
                 var sid=WindowsIdentity.GetCurrent().User;
                 var deny=new FileSystemAccessRule(sid,FileSystemRights.ListDirectory,InheritanceFlags.None,PropagationFlags.None,AccessControlType.Deny);
                 acl.AddAccessRule(deny);
                 try
                 {
-                    Directory.SetAccessControl(folder,acl);
+                    new DirectoryInfo(folder).SetAccessControl(acl);
                     bool blocked=false;
                     try{idx.Update(snap,disk.Id,prefs,default,testRoot:root,changed:new[]{folder});}
                     catch(Exception ex) when(ex is IOException or System.ComponentModel.Win32Exception or UnauthorizedAccessException){blocked=true;}
@@ -70,8 +70,8 @@ namespace SpaceManager.Tests
                 }
                 finally
                 {
-                    var withRule=Directory.GetAccessControl(folder,AccessControlSections.Access);
-                    withRule.RemoveAccessRuleSpecific(deny);Directory.SetAccessControl(folder,withRule);
+                    var withRule=new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
+                    withRule.RemoveAccessRuleSpecific(deny);new DirectoryInfo(folder).SetAccessControl(withRule);
                 }
                 snap=idx.Update(snap,disk.Id,prefs,default,testRoot:root,changed:new[]{folder});
                 Eq(snap.Drive(disk.Id).Files,10001L);

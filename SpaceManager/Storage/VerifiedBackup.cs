@@ -1,11 +1,19 @@
 using System;
 using System.IO;
+using System.ComponentModel;
 using System.Threading;
 using Microsoft.Data.Sqlite;
 using SQLitePCL;
 
 namespace SpaceManager
 {
+    internal sealed class BackupStageException : IOException
+    {
+        internal BackupStageException(string path,Exception prior,Exception cleanup)
+            :base((prior is OperationCanceledException?"操作已取消。":"")+"未生成本次备份。无法核实或移除本机暂存，请在数据目录核对 "+
+                Path.GetFileName(path)+"。",prior==null?cleanup:new AggregateException(prior,cleanup)){}
+    }
+
     // 导出与升级前恢复点共用复制、校验、同目录提交。未移除设置的副本只在主库目录临时存在。
     internal sealed class VerifiedBackup
     {
@@ -71,6 +79,18 @@ namespace SpaceManager
             var local=Ntfs.VolumeAt(profile);
             Report("核对备份位置",0);
             string identity=null;
+            void FinishStage(Exception failure)
+            {
+                string expected=identity;
+                if(expected==null)return;
+                identity=null;
+                try{Ntfs.RemoveBackupStage(temp,expected);}
+                catch(Exception ex)when(ex is IOException or UnauthorizedAccessException or Win32Exception)
+                {
+                    if(failure==null && token.IsCancellationRequested)failure=new OperationCanceledException(token);
+                    throw new BackupStageException(temp,failure,ex);
+                }
+            }
             try
             {
                 using var scratch=new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.ReadWrite);
@@ -98,12 +118,19 @@ namespace SpaceManager
                 scratch.Flush(true);
                 Report("保存备份",.80);
                 Ntfs.PublishBackup(dest,parent,scratch,token,(done,total)=>
-                    Report(done<=total/2?"保存备份":"复读备份",.80+.19*done/total));
+                    Report(done<=total/2?"保存备份":"复读备份",.80+.19*done/total),
+                    ()=>{scratch.Dispose();FinishStage(null);});
             }
-            catch(SqliteException)when(token.IsCancellationRequested){throw new OperationCanceledException(token);}
-            finally
+            catch(SqliteException)when(token.IsCancellationRequested)
             {
-                if(identity!=null)Ntfs.RemoveBackupStage(temp,identity);
+                var cancel=new OperationCanceledException(token);
+                FinishStage(cancel);
+                throw cancel;
+            }
+            catch(Exception error)
+            {
+                FinishStage(error);
+                throw;
             }
         }
 

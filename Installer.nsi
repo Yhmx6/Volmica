@@ -8,7 +8,7 @@ Unicode true
 !define KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\YHMX.SpaceManager"
 !define APP "Volmica"
 !ifndef VERSION
- !define VERSION "1.3.0-rc.3"
+ !define VERSION "1.3.0"
 !endif
 !ifndef PAYLOAD
  !define PAYLOAD "dist\volmica-payload"
@@ -29,10 +29,12 @@ RequestExecutionLevel user
 ManifestSupportedOS all
 SetCompressor /SOLID zlib
 SetOverwrite on
+; Embedded helper and payload are verified by hash. Do not encode build-host file dates.
+SetDateSave off
 ShowInstDetails hide
 ShowUninstDetails hide
 BrandingText "Volmica  ${VERSION}    ·    YHMX"
-VIProductVersion "1.3.0.3"
+VIProductVersion "1.3.0.11"
 VIAddVersionKey /LANG=2052 "ProductName" "${APP}"
 VIAddVersionKey /LANG=2052 "CompanyName" "YHMX"
 VIAddVersionKey /LANG=2052 "FileDescription" "Volmica 安装程序"
@@ -124,9 +126,9 @@ Function .onInit
   StrCpy $ActionTitle "更新 Volmica"
   StrCpy $ActionButton "更新(&U)"
   ${If} $VersionFound == "${VERSION}"
-   StrCpy $ActionText "更新安装组件，补回缺失文件。请先退出程序并备份资料。"
-   StrCpy $ActionTitle "修复 Volmica"
-   StrCpy $ActionButton "修复(&R)"
+   StrCpy $ActionText "将核对安装清单，修复当前版本或更新已识别的旧版。请先退出程序并备份资料。"
+   StrCpy $ActionTitle "修复或更新 Volmica"
+   StrCpy $ActionButton "继续(&R)"
   ${EndIf}
  ${EndIf}
  ClearErrors
@@ -207,6 +209,7 @@ Function OptionsShow
   ${Else}
    ReadINIStr $0 "$Previous\SpaceManager.install.ini" "Installation" "Product"
    ${If} $0 == "YHMX.Volmica.3"
+   ${OrIf} $0 == "YHMX.Volmica.4"
     ReadINIStr $1 "$Previous\SpaceManager.install.ini" "Installation" "DesktopHash"
     ${If} $1 != ""
     ${AndIf} ${FileExists} "$DESKTOP\Volmica.lnk"
@@ -356,6 +359,9 @@ FunctionEnd
 
 Section "安装"
  !insertmacro BeginTransaction
+ !ifdef MODERN_FILES
+ !include /CHARSET=UTF8 "${MODERN_FILES}"
+ !else
  SetOutPath "$PLUGINSDIR\content"
  File "${PAYLOAD}\Volmica.exe"
  File "${PAYLOAD}\Volmica.exe.config"
@@ -366,6 +372,7 @@ Section "安装"
  SetOutPath "$PLUGINSDIR\content\ThirdParty"
  File "${PAYLOAD}\ThirdParty\*.txt"
  IfErrors unpackFailed
+ !endif
  WriteUninstaller "$PLUGINSDIR\content\卸载Volmica.exe"
  IfErrors unpackFailed
  !insertmacro RunTransaction install

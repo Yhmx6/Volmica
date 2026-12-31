@@ -33,12 +33,12 @@ namespace SpaceManager
             var screen = new DockPanel();
             Content = screen;
             AutomationProperties.SetName(this,personalization ? "个性化" : "设置");
-            sections = new StackPanel { MaxWidth = 818, Margin = new Thickness(10, 6, 12, 36) };
+            sections = new StackPanel { MaxWidth = WorkspaceLayout.FormWidth, Margin = new Thickness(0, 8, 0, 24) };
             scroll = new ScrollViewer { VerticalScrollBarVisibility = ScrollBarVisibility.Auto, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled, Content = sections };
             if (personalization) scroll.AddTo(screen);
             else
             {
-                menu = new SettingsMenu(sections, scroll);
+                menu = new SettingsMenu(sections, scroll, PrepareDynamic);
                 menu.AddTo(screen);
             }
             WheelMotion.Attach(scroll);
@@ -52,12 +52,13 @@ namespace SpaceManager
         }
         public void Reload()
         {
-            if(personalization && night!=null)return;
+            if(personalization && appearanceReady)return;
             double y = scroll.VerticalOffset;
             if (personalization)
             {
-                sections.Children.Clear();
-                AddAppearance();
+                WarmAppearance();
+                SyncAppearance();
+                appearanceReady = true;
                 scroll.ScrollToVerticalOffset(y);
                 return;
             }
@@ -71,7 +72,18 @@ namespace SpaceManager
             PrepareGeneral();
             PrepareSpace();
             PrepareHelp();
+            PrepareScan();
+            foreach(var sync in synchronizeChecks.Values)sync();
+            scroll.ScrollToVerticalOffset(y);
+        }
 
+        private bool? missingIndex;
+        private void PrepareScan()
+        {
+            bool missing = host.Data.Volumes.Any(v => v.Supported && (v.Generation == 0 || v.IndexError != null));
+            if(missingIndex == missing)return;
+            missingIndex = null;
+            menu.Page(SettingsPage.Scan).Children.Clear();
             var scan = Group("磁盘扫描", SettingsPage.Scan);
             Link(scan, "扫描报告", host.ScanReport);
             Command(scan, "全部磁盘的变化", "刷新", host.RequestScan, "优先更新变化的文件，必要时重扫。", "刷新全部磁盘");
@@ -82,13 +94,25 @@ namespace SpaceManager
             var index = Group("索引维护", SettingsPage.Scan);
             Check(index, "后台核对目录变化", "watchIndex",
                 "优先读取变更日志。日志不完整时抽查已知目录，文件操作后单独复查。");
-            if (host.Data.Volumes.Any(v => v.Supported && (v.Generation == 0 || v.IndexError != null)))
+            if (missing)
                 Command(index, "未完成索引的磁盘", "补齐索引", () => _ = host.CompleteMissing(), accessible: "补齐未完成的磁盘索引");
             Link(index, "归属更正与撤销", host.ReviewHistory);
             Command(index, "已有索引中的文件", "重新分类", () => _ = host.ReclassifyIndexed(), accessible: "用已有索引重新分类");
             Command(index, "文件索引", "重建索引", host.RebuildIndex,
                 "重新扫描在线磁盘，保留标签、更正和历史记录。", "重建文件索引");
 
+            missingIndex = missing;
+        }
+
+        private void PrepareDynamic(SettingsPage page)
+        {
+            if(menu.Page(page).Children.Count != 0)return;
+            if(page == SettingsPage.Privacy)PreparePrivacy();
+            else if(page == SettingsPage.Review)PrepareReview();
+        }
+
+        private void PreparePrivacy()
+        {
             var privacy = Group("隐私与统计", SettingsPage.Privacy);
             Link(privacy,"隐私空间",host.ShowPrivateSpace,hint:"查看或移出在本程序中隐藏的项目。");
             Link(privacy, "使用统计", () => host.RequestPage(PageId.Stats), "Windows",
@@ -113,7 +137,10 @@ namespace SpaceManager
                     }, accessible: name + "，恢复显示").ToolTip = "恢复 " + name + " 的使用记录显示。";
                 }
             }
+        }
 
+        private void PrepareReview()
+        {
             var model = Group("问答与复核", SettingsPage.Review);
             var service = AiSettings.Load(host.Db);
             Link(model, service.ServiceName, host.ConfigureAi, service.Enabled ? "逐批确认" : "已关闭",
@@ -125,21 +152,19 @@ namespace SpaceManager
             ToolTipService.SetShowOnDisabled(review, true);
             Ui.Explanation("只有你逐批确认的内容会发送给模型。回答不会执行文件操作。", "Hint", "Sub", 13)
                 .Gap(13, 0, 8, 8).AddTo(menu.Page(SettingsPage.Review));
-
-            foreach(var sync in synchronizeChecks.Values)sync();
-            scroll.ScrollToVerticalOffset(y);
         }
         // 空闲时每次仅构造一个固定分组。开关初值等到真正打开时再读取，不会触发写入。
         private readonly Dictionary<string,Action> synchronizeChecks=new Dictionary<string,Action>();
         private int preparedGroups;
         internal bool WarmGroup()
         {
-            if(preparedGroups>=3)return false;
+            if(preparedGroups>=4)return false;
             switch(preparedGroups++)
             {
                 case 0:PrepareGeneral();return true;
                 case 1:PrepareSpace();return true;
                 case 2:PrepareHelp();return true;
+                case 3:PrepareScan();return true;
             }
             return false;
         }
@@ -178,7 +203,8 @@ namespace SpaceManager
             var version = typeof(Info).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()?.InformationalVersion ?? Info.Version;
             var about = Ui.Text(Info.Title + "   v" + version + "   ·   Windows 10 / 11 x64   ·   未签名", "Hint", "Dim", 12.5).Help(
                 "当前系统构建 " + DesktopWindows.Current.Build +
-                "\n.NET Framework 4.8  /  SQLite " + host.Db.SQLiteVersion).Gap(6).AddTo(info);
+                "\n" + System.Runtime.InteropServices.RuntimeInformation.FrameworkDescription +
+                "  /  SQLite " + host.Db.SQLiteVersion).Gap(6).AddTo(info);
             about.TextWrapping = TextWrapping.Wrap;
             about.TextAlignment = TextAlignment.Center;
             about.HorizontalAlignment = HorizontalAlignment.Center;
@@ -188,21 +214,25 @@ namespace SpaceManager
             conditions.TextAlignment=TextAlignment.Center;
             conditions.HorizontalAlignment=HorizontalAlignment.Center;
         }
-        private void AddAppearance()
+        private bool appearanceBuilt, appearanceReady;
+        // 仅预建固定控件。挂载时再按当时的主题、明暗和壁纸同步，预热不写入偏好。
+        internal bool WarmAppearance()
         {
+            if(!personalization || appearanceBuilt)return false;
+            sections.Children.Clear();
             Heading("个性化", true);
-            var row = new UniformGrid { Rows = 1, Columns = themes.Length, Margin = new Thickness(-5, 0, -5, 12) }.AddTo(sections);
+            var row = new UniformGrid { Rows = 1, Columns = themes.Length, Margin = new Thickness(-6, 0, -6, 16) }.AddTo(sections);
             AutomationProperties.SetName(row, "主题");
             void AddSkin(SkinKind skin, string name)
             {
                 var tile = new StackPanel();
-                var preview = new Image { MaxHeight = 108, Stretch = Stretch.Uniform }.AddTo(tile);
+                var preview = new Image { MaxHeight = 144, Stretch = Stretch.Uniform }.AddTo(tile);
                 previews[(int)skin] = preview;
-                var label = Ui.Text(name, "SectionTitle", null, 14).Gap(6).AddTo(tile);
+                var label = Ui.Text(name, "SectionTitle", null, 14).Gap(8).AddTo(tile);
                 label.HorizontalAlignment = HorizontalAlignment.Center;
                 var option = new RadioButton
                 {
-                    Content = tile, Style = Ui.Style("SkinOption"), Margin = new Thickness(5, 0, 5, 0),
+                    Content = tile, Style = Ui.Style("SkinOption"), Margin = new Thickness(6, 0, 6, 0),
                     GroupName = "SkinChoice", Tag = skin
                 }.AddTo(row);
                 AutomationProperties.SetName(option, name);
@@ -230,25 +260,26 @@ namespace SpaceManager
             var modesBox = new Border { Style = Ui.Style("SegmentBox"), Child = SelectionRail.Group(modes) };
             var caption = Ui.Text("显示模式", "Hint", "Ink", 14.5);
             caption.VerticalAlignment = VerticalAlignment.Center;
-            Ui.Pair(caption, modesBox).Gap(8, 8, 17, 12).Help("每套主题分别记住明暗选择。").AddTo(display);
+            Ui.Pair(caption, modesBox).Gap(8, 8, 16, 16).Help("每套主题分别记住明暗选择。").AddTo(display);
             Divider(display);
             finishButton=Ui.Btn("壁纸设置",host.EditMapStyle,"PreferenceLink")
                 .Help("选择预设壁纸、自定义图片或纯色，也可调节玻璃效果。").AddTo(display);
-            finishButton.Padding=new Thickness(15,12,15,12);
+            finishButton.Padding=new Thickness(14.5,12,14.5,12);
             var detail=new Grid();
-            detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(.88,GridUnitType.Star) });
+            detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
             detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
             var words=new StackPanel { VerticalAlignment=VerticalAlignment.Center }.AddTo(detail);
             Ui.Text("壁纸设置","Hint","Ink",15).AddTo(words).FontWeight=FontWeights.SemiBold;
             finishStatus=Ui.Text("","Hint","Sub",13).Gap(6).AddTo(words);
-            finish=new FinishPreview { Height=110, Margin=new Thickness(10,0,14,0) }.AddTo(detail);
+            finish=new FinishPreview { Height=112, Margin=new Thickness(12,0,12,0) }.AddTo(detail);
             Grid.SetColumn(finish,1);
             finishButton.Content=Ui.Pair(detail,Ui.Glyph(ToolSymbol.Next,15,"Dim"));
-            void FitPreview() => finish.Height=ActualHeight<410 ? 66 : ActualHeight<520 ? 90 : 116;
+            void FitPreview() => finish.Height=ActualHeight<410 ? 64 : ActualHeight<520 ? 88 : 116;
             SizeChangedEventHandler adapt=(s,e)=>FitPreview();
             detail.Loaded+=(s,e)=>{SizeChanged+=adapt;FitPreview();};
             detail.Unloaded+=(s,e)=>SizeChanged-=adapt;
-            SyncAppearance();
+            appearanceBuilt = true;
+            return true;
         }
 
         internal void SyncFinish()
@@ -288,8 +319,8 @@ namespace SpaceManager
 
         private void Heading(string title, bool first = false, StackPanel owner = null)
         {
-            var heading = Ui.Text(title, "SectionTitle", "Ink", first ? 19 : 16);
-            if (menu == null) heading.Gap(first ? 4 : 22, 10, 5);
+            var heading = Ui.Text(title, "SectionTitle", "Ink", first ? 20 : 16);
+            if (menu == null) heading.Gap(first ? 0 : 24, 12);
             else heading.SetResourceReference(MarginProperty, first ? SettingsMenu.FirstGap : SettingsMenu.GroupGap);
             heading.AddTo(owner ?? sections);
         }
@@ -298,7 +329,7 @@ namespace SpaceManager
             var owner = page.HasValue ? menu.Page(page.Value) : sections;
             if (title != null) Heading(title, owner.Children.Count == 0, owner);
             var content = new StackPanel();
-            var panel = Ui.Card(content, 3).AddTo(owner);
+            var panel = Ui.Card(content, 4).AddTo(owner);
             panel.BorderThickness = new Thickness(0);
             panel.SetResourceReference(Border.BackgroundProperty, "GroupSurface");
             return content;
@@ -306,7 +337,7 @@ namespace SpaceManager
         private static void Divider(StackPanel parent)
         {
             if (parent.Children.Count == 0) return;
-            var line = new Border { Height = 1, Margin = new Thickness(17, 0, 17, 0), IsHitTestVisible = false };
+            var line = new Border { Height = 1, Margin = new Thickness(16, 0, 16, 0), IsHitTestVisible = false };
             line.SetResourceReference(Border.BackgroundProperty, "Hairline");
             line.AddTo(parent);
         }
@@ -346,11 +377,11 @@ namespace SpaceManager
                 Ui.Explanation(hint, "Hint", "Sub", 12.5).Gap(3).AddTo(words);
             var command = Ui.Btn(verb, action).Help(hint);
             command.Padding = new Thickness(12, 5, 12, 5);
-            command.MinWidth = 94;
+            command.MinWidth = 96;
             command.FontSize = 13.5;
             command.VerticalAlignment = VerticalAlignment.Center;
             AutomationProperties.SetName(command, accessible ?? label);
-            Ui.Pair(words.Gap(0, 0, 0, 15), command).Gap(11, 11, 16, 16).AddTo(parent);
+            Ui.Pair(words.Gap(0, 0, 0, 16), command).Gap(12, 12, 16, 16).AddTo(parent);
             return command;
         }
         private static void SettleSwitches(DependencyObject scope)
@@ -400,7 +431,7 @@ namespace SpaceManager
                 detail.Text=report.Details;
                 feedback.Text="将保存上述摘要和预览为 UTF-8 文本。新事件需刷新后查看。";
                 clear.IsEnabled=report.Count>0;
-                host.PaneScroll.ScrollToTop();
+                if(host.PaneContent.Content==panel)host.PaneScroll.ScrollToTop();
             }
             refresh.Click+=(s,e)=>Preview();
             clear.Click+=(s,e)=>

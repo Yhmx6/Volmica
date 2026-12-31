@@ -14,6 +14,39 @@ using System.IO;
 
 namespace SpaceManager
 {
+    // 4 DIP 基线。只规定工作区控件的对齐，空间地图的面积和间距仍由数据布局决定。
+    internal static class WorkspaceLayout
+    {
+        internal const double FormWidth=1024;
+        internal const double FormGutter=24;
+        internal static double Inset(double width)=>width<760?8:width<1100?12:16;
+
+        // 四枚导航在中窗等距放宽。以紧凑布局的左右留白、返回和更多按钮、
+        // 胶囊内距及三段筛选组宽度为基准，尽量不突破中线两侧的可用空间。
+        internal static double NavigationWidth(double width)
+        {
+            const double reserved=2*(8+36+32+8+6)+248;
+            return width>=1100?60:Math.Clamp(4*Math.Floor((width-reserved)/32),40,52);
+        }
+
+        // 窄窗四列取一列，中窗八列和宽窗十二列各取两列。
+        // 限定筛选控件的可读宽度，其余宽度由搜索或地址栏伸缩吸收。
+        internal static double FilterWidth(double windowWidth)
+        {
+            // 页面切换时旧页的 ActualWidth 仍可能是沉浸地图的全宽，统一取窗口的内边距。
+            double width=windowWidth-2*Inset(windowWidth);
+            return Math.Clamp(Span(width,Columns(width)==4?1:2),128,224);
+        }
+        private static int Columns(double width)=>width<640?4:width<960?8:12;
+        private static double Span(double width,int count)
+        {
+            double cell=(width+12)/Columns(width);
+            return 4*Math.Round((cell*count-12)/4);
+        }
+        // 合集侧栏在双栏模式约占四分之一。保留可读的搜索框，并给长名称留出上限。
+        internal static double ShelfWidth(double width)=>Math.Clamp(Span(width,Columns(width)/4),224,336);
+    }
+
     internal static class Ui
     {
         // 文件行、统计图、合集等直接绑定 Brush，保持画刷引用才能在切换时保留列表状态。
@@ -220,7 +253,7 @@ namespace SpaceManager
         }
         public static Border Card(UIElement inner, int padding = 16, string fill = null)
         {
-            var b = new FrostPanel { Style = Style("Panel"), Child = inner, Padding = new Thickness(padding) };
+            var b = new FrostPanel { Section = fill == null, Style = Style("Panel"), Child = inner, Padding = new Thickness(padding) };
             if (fill != null)
                 UseColor(b, Border.BackgroundProperty, fill);
             return b;

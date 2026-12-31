@@ -115,6 +115,7 @@ namespace SpaceManager
             compareColumns=Mode(true,"竖排比较",ToolSymbol.Columns);
             compareRows=Mode(false,"横排比较",ToolSymbol.Rows);
             Trail.Children.Add(new Border{Style=Ui.Style("SegmentBox"),Padding=new Thickness(2),Child=SelectionRail.Group(strip)});
+            Host.QueuePaperInk();
         }
         private double ComparisonHeading=>Math.Max(134,Math.Min(184,ActualWidth*.165));
         private void FitComparison()
@@ -173,21 +174,28 @@ namespace SpaceManager
             double x=10,mid=h*.5;
             string name=d.Name+"  "+Desk.Label(d);
             var (value,amount)=group==null?(ComparisonValue(d),ComparisonAmount(d)):CategoryMetric(d,group);
-            var ink=title.IsMouseOver?Desk.Focus:Desk.Ink;
+            bool? Light(double at,double y)=>title.IsMouseOver || title.IsKeyboardFocused ? null :
+                Host.Wallpaper.BrightBehind(title,new Point(at,y));
+            SolidColorBrush Text(double at,double y,bool quiet=false)=>Light(at,y) switch {
+                true=>Brush(quiet?"#213548":"#0C192A"),
+                false=>Brush(quiet?"#F1F7FF":"#FFFFFF"),
+                _=>quiet?Desk.Dim:title.IsMouseOver?Desk.Focus:Desk.Ink
+            };
             bool icon=columns?w>=245:w>=160;
             double leading=icon?34:x;
             double top=columns?mid-11:mid-Math.Min(40,h*.274);
-            if(icon)Icon(dc,Desk.Drive,18,top,19,Desk.Dim);
+            var ink=Text(Math.Min(w*.5,leading+46),top);
+            if(icon)Icon(dc,Desk.Drive,18,top,19,Text(18,top,true));
             double sizeValue=w<240?14:16;
             double readWidth=columns?Math.Ceiling(new FormattedText(value,Info.Display,FlowDirection.LeftToRight,Strong,sizeValue,ink,p).Width)+3:0;
             Write(dc,name,leading,top,w-leading-readWidth-x-(columns?7:0),columns && w>=240?15:14,ink,p,Strong);
             if(columns)
             {
-                Write(dc,value,w-x-readWidth,top,readWidth,sizeValue,ink,p,Strong,TextAlignment.Right);
+                Write(dc,value,w-x-readWidth,top,readWidth,sizeValue,Text(w-x-readWidth*.5,top),p,Strong,TextAlignment.Right);
                 if(group==null && ComparisonKnown(d) && Desk.Fit("已用 "+amount,w-2*x,12,Body,p)!=null)
                     amount="已用 "+amount;
             }
-            else Write(dc,value,x,mid,w-2*x,Math.Min(24,h*.20),ink,p,Strong);
+            else Write(dc,value,x,mid,w-2*x,Math.Min(24,h*.20),Text(w*.5,mid),p,Strong);
             double info=columns?mid+12:mid+Math.Min(30,h*.25);
             if(w>=112 && h>=51 && DriveData.ComparisonPart(d,group,comparisonSum) is long part)
             {
@@ -195,17 +203,18 @@ namespace SpaceManager
                 const double label=47;
                 double width=w-2*x-label-6;
                 double length=width*part/comparisonSum.Value;
-                var track=Desk.Dark?Brush("#3BB2C5EA"):Brush("#28436193");
-                var fill=(Brush)title.FindResource("MeterFill");
+                bool light=Light(x+width*.5,info)??!Desk.Dark;
+                var track=Brush(light?"#37213854":"#40A9CCE8");
+                var fill=GlassArt.Active ? Brush(light?"#087D91":"#62E0DE") : (Brush)title.FindResource("MeterFill");
                 double radius=Appearance.Skin==SkinKind.Gilt?0:2.5;
                 dc.DrawRoundedRectangle(track,null,new Rect(x,info-2.5,width,5),radius,radius);
                 if(length>0)dc.DrawRoundedRectangle(fill,null,new Rect(x,info-2.5,length,5),radius,radius);
-                Write(dc,Desk.Percent(part,comparisonSum),w-label-x,info,label,12.5,Desk.Dim,p,Strong,TextAlignment.Right);
+                Write(dc,Desk.Percent(part,comparisonSum),w-label-x,info,label,12.5,Text(w-x-label*.5,info,true),p,Strong,TextAlignment.Right);
                 return;
             }
             double size=columns?12.5:12;
             while(size>10.5 && Desk.Fit(amount,w-2*x,size,Body,p)==null)size-=.5;
-            Write(dc,amount,x,info,w-2*x,size,Desk.Dim,p);
+            Write(dc,amount,x,info,w-2*x,size,Text(Math.Min(65,w*.5),info,true),p);
         }
         private void BindComparison(DiskCanvas chart,Volume disk,bool patch)
         {
@@ -231,6 +240,7 @@ namespace SpaceManager
                 InstallDiskMenu(title,disk.Id,false);
                 title.Click+=(s,e)=>SelectDriveCore(disk.Id,category);
                 chart.Reconcile=()=>Host.ShowBalance(Current());
+                chart.BrowseOther=()=>Host.ShowBalance(Current(),showFiles:true);
                 chart.Connect=tile=>PrivacyMenu(tile,disk.Id);
                 chart.Open=n=>
                 {
@@ -255,10 +265,14 @@ namespace SpaceManager
                 summary.Children.Add(title);
                 summary.Children.Add(chart);
                 compareMaps.Add(chart);
-                var frame=new FrostPanel{Child=summary,Margin=new Thickness(3),Padding=new Thickness(4),BorderThickness=new Thickness(1),BorderBrush=Desk.Line};
-                frame.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
-                frame.SetResourceReference(Border.BackgroundProperty,"GroupSurface");
-                comparison.Children.Add(frame);
+                // 只在相邻磁盘之间画一条分隔线，图块与整张地图共享壁纸。
+                // 两侧总留白保持 8 DIP，横排、竖排切换不改变内容可用面积。
+                bool firstDisk=compareMaps.Count==1;
+                var edge=firstDisk?new Thickness(0):Columns?new Thickness(1,0,0,0):new Thickness(0,1,0,0);
+                var section=new Border{Child=summary,BorderThickness=edge,
+                    Padding=new Thickness(8-edge.Left,8-edge.Top,8,8)};
+                section.SetResourceReference(Border.BorderBrushProperty,"Edge");
+                comparison.Children.Add(section);
             }
             var active=Columns?compareColumns:compareRows;
             if(active!=null)active.IsChecked=true;

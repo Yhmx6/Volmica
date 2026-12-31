@@ -86,6 +86,58 @@ namespace SpaceManager.Tests
             }
         }
 
+
+        // 仅在专用非交互窗口站验证 WPF 收到 DPI 消息后的布局。原 T15b 继续检查系统自动通知。
+        private static void DpiMessageChecks()
+        {
+            Require(OnPrivateTestDesktop(),"请在专用的非交互测试窗口站运行");
+            var screens=Forms.Screen.AllScreens;
+            Require(screens.Length>=2,"需要两块不同缩放的显示器");
+            var app=IsolatedApp();
+            using var db=new Store(Dir("混合缩放"));
+            db.SaveSnapshot(SampleData());
+            var window=QAWindow(db);
+            try
+            {
+                var h=new WindowInteropHelper(window).Handle;
+                var scales=new HashSet<uint>();
+                int injected=0;
+                foreach(bool hidden in new[]{false,true})
+                foreach(var screen in screens.Concat(screens.Take(1)))
+                {
+                    if(hidden){window.Hide();Pump(90);}
+                    var area=screen.WorkingArea;
+                    Require(OnPrivateTestDesktop() && GetWindowThreadProcessId(h,out uint pid)==GetCurrentThreadId() && pid==Environment.ProcessId);
+                    Require(SetWindowPos(h,IntPtr.Zero,area.Left+30,area.Top+24,1120,720,0x14));
+                    Pump(245);
+                    uint dpi=GetDpiForWindow(h);
+                    Require(dpi>0);
+                    scales.Add(dpi);
+                    double before=VisualTreeHelper.GetDpi(window).PixelsPerInchX;
+                    if(Math.Abs(before-dpi)>=1)
+                    {
+                        Require(GetWindowRect(h,out var box));
+                        IntPtr rect=Marshal.AllocHGlobal(Marshal.SizeOf<TestRect>());
+                        try
+                        {
+                            Marshal.StructureToPtr(box,rect,false);
+                            WindowMessage(h,0x02E0,new IntPtr((int)(dpi|(dpi<<16))),rect);
+                            injected++;
+                        }
+                        finally{Marshal.FreeHGlobal(rect);}
+                        Pump(165);
+                    }
+                    if(hidden){window.Show();Pump(210);}
+                    double after=VisualTreeHelper.GetDpi(window).PixelsPerInchX;
+                    Console.WriteLine($"DPI messages hidden={hidden} native={dpi} before={before} after={after} injected={injected}");
+                    Require(window.IsVisible && GetDpiForWindow(h)==dpi && Math.Abs(dpi-after)<1);
+                    Require(window.Frame.ActualWidth>480 && window.Frame.ActualHeight>320);
+                }
+                Require(scales.Count>1,"测试环境没有产生不同的 DPI");
+            }
+            finally{window.Close();app.Shutdown();}
+        }
+
         private static void SoakUi(bool longRun)
         {
             Captures=Path.Combine(Environment.CurrentDirectory,"views");

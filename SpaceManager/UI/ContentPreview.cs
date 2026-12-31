@@ -73,6 +73,13 @@ namespace SpaceManager
             saved.Remove(key);
             age.Remove(item.Node);
         }
+        // 项目可见并不代表单独的封面文件也可见。异步解码期间允许改变隐私设置。
+        internal static async Task<ImageSource> Visible(MainWindow host,CatalogEntry entry,int pixels)
+        {
+            if(host==null || entry==null || host.Privacy.Damaged || host.Privacy.Hidden(entry))return null;
+            var image=await Get(entry,pixels);
+            return host.Privacy.Damaged || host.Privacy.Hidden(entry)?null:image;
+        }
         internal static Task<ImageSource> Get(CatalogEntry entry,int pixels)
         {
             if(entry==null || entry.Offline || entry.Folder || entry.Logical<=0 || !Ntfs.IsDrivePath(entry.Path) ||

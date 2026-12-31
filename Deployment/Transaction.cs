@@ -46,6 +46,19 @@ namespace Volmica.Deployment
             Parents(path);
             if(Exists(path) && !Directory.EnumerateFileSystemEntries(path).Any())Directory.Delete(path,false);
         }
+        private static void CreateFolders(string path,IEnumerable<string> keys)
+        {
+            Parents(path);
+            Directory.CreateDirectory(path);
+            Parents(path);
+            foreach(string name in Folders(keys))
+            {
+                string folder=Path.Combine(path,name);
+                Parents(folder);
+                Directory.CreateDirectory(folder);
+                Parents(folder);
+            }
+        }
         private void Clean(Plan p,string phase)
         {
             string area=Area(p);
@@ -66,12 +79,13 @@ namespace Volmica.Deployment
                     }
                     else Drop(file,pair.Value);
                 }
-                Empty(Path.Combine(dir,"ThirdParty"));
+                foreach(string name in Folders(files.Keys).Reverse())Empty(Path.Combine(dir,name));
                 Empty(dir);
             }
             Empty(area);
             Check(!Exists(area),"暂存中有其他文件，保留现场");
-            if(phase=="done" && p.After.Count==0 || phase!="done" && !p.HadNotices)Empty(Path.Combine(root,"ThirdParty"));
+            var discard=phase!="done"?p.CreatedFolders:p.After.Count==0?p.RemovedFolders:Array.Empty<string>();
+            foreach(string name in discard.OrderByDescending(n=>n.Length))Empty(Path.Combine(root,name));
             if(phase=="done" && p.After.Count==0 || phase!="done" && !p.Existed)Empty(root);
             string journal=Journal(phase);
             Drop(journal,Digest(p.Encode()));
@@ -105,7 +119,7 @@ namespace Volmica.Deployment
             Check(phases.Length==1,"存在多个待核对记录");
             string phase=phases[0],file=Journal(phase);
             Check(new FileInfo(file).Length<=2097152,"恢复记录过大");
-            var p=Plan.Decode(File.ReadAllBytes(file),root);
+            var p=Plan.Decode(File.ReadAllBytes(file),root,package.Permitted);
             Check(p.Build==package.BuildId,"需要与中断前相同的安装包");
             Check(Digest(p.Encode())==Hash(file),"恢复记录已更改");
             if(phase=="active"){Undo(p);phase="restored";}
@@ -146,10 +160,8 @@ namespace Volmica.Deployment
             try{Move(draft,Journal("prepare"),Digest(record));}
             finally{if(Exists(draft))Drop(draft,Digest(record));}
             signal("prepare");
-            Directory.CreateDirectory(Path.Combine(stage,"ThirdParty"));
-            Directory.CreateDirectory(Path.Combine(old,"ThirdParty"));
-            Parents(stage);
-            Parents(old);
+            CreateFolders(stage,incoming.Keys);
+            CreateFolders(old,outgoing.Keys);
             foreach(var pair in incoming)
             {
                 string file=Path.Combine(stage,pair.Key);
@@ -174,7 +186,7 @@ namespace Volmica.Deployment
             Check(Same(entries.Read(),p.Prior),"切换前登记发生变化");
             Verify(root,p.Before,p.After);
             Phase("prepare","active");
-            if(source!=null)Directory.CreateDirectory(Path.Combine(root,"ThirdParty"));
+            if(source!=null)CreateFolders(root,incoming.Keys);
             // 需要替换程序时先撤下可执行文件，备齐旧文件后才投放新版，主程序最后就位。
             foreach(string name in Order(outgoing,false))
             {

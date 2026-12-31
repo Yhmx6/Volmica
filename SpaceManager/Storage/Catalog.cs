@@ -106,9 +106,25 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
         // 对旧索引可读，下一次写入时自动创建大小索引。
         internal CatalogPage CategoryFiles(IEnumerable<Volume> volumes,string kind,int offset,int size,CancellationToken token,PrivateSpace privacy=null)
         {
-            if(!Kind.ByFile(kind) || size is <1 or >512 || offset<0)
-                throw new ArgumentOutOfRangeException();
+            if(!Kind.ByFile(kind))throw new ArgumentOutOfRangeException(nameof(kind));
+            return ChargedPage(volumes,kind,offset,size,token,privacy);
+        }
+
+        // 其他已用只展开主账中可归到具体文件的部分。卷读数与文件账的差额没有目录项。
+        internal CatalogPage OtherFiles(IEnumerable<Volume> volumes,int offset,int size,CancellationToken token,PrivateSpace privacy=null)
+            =>ChargedPage(volumes,null,offset,size,token,privacy);
+
+        private CatalogPage ChargedPage(IEnumerable<Volume> volumes,string kind,int offset,int size,CancellationToken token,PrivateSpace privacy)
+        {
+            if(size is <1 or >512 || offset<0)throw new ArgumentOutOfRangeException();
+            token.ThrowIfCancellationRequested();
             var page=new CatalogPage();
+            var disks=volumes.GroupBy(x=>x.Id,Info.CI).Select(x=>x.First()).OrderBy(x=>x.Id,Info.CI).ToArray();
+            if(disks.Length==0)return page;
+            bool other=kind==null;
+            bool Includes(StoragePart part)=>other?!Kind.OnHome(part.Kind) && part.Kind!=Kind.Residual:part.Kind==kind;
+            string selection=other?Info.Json(disks.SelectMany(v=>v.Breakdown).Where(Includes).Select(x=>x.Kind).Distinct().ToArray()):kind;
+            string Match(string parameter)=>other?"kind IN (SELECT value FROM json_each("+parameter+"))":"kind="+parameter;
             using var db=Read();
             using var cancel=db.CancelOn(token);
             bool ordered=db.Long("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_size'")!=0;
@@ -116,18 +132,39 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
             bool hasEmpty=db.Long("SELECT 1 FROM sqlite_master WHERE type='index' AND name='by_empty_charge'")!=0;
             var scope=new List<Volume>();
             var sources=new List<string>();
-            var args=new List<object>{kind,offset,size+1};
+            var args=new List<object>{selection,offset,size+1};
             string firstPage=null;
             var omitted=new Dictionary<long,HashSet<string>>();
-            if(privacy?.Active==true)
+            if(!other && privacy?.Active==true)
                 db.Db.CreateFunction<long,string,bool>("display_owner",(g,owner)=>!omitted.TryGetValue(g,out var ids) || !ids.Contains(owner));
-            foreach(var v in volumes.GroupBy(x=>x.Id,Info.CI).Select(x=>x.First()).OrderBy(x=>x.Id,Info.CI))
+            foreach(var v in disks)
             {
                 token.ThrowIfCancellationRequested();
-                if(v.Generation<=0 || !v.Breakdown.Any(p=>p.Kind==kind && p.Bytes>0))continue;
+                if(!other && (v.Generation<=0 || !v.Breakdown.Any(p=>p.Kind==kind && p.Bytes>0)))continue;
                 var g=Active(db,v);
-                var parts=v.Breakdown.Where(x=>x.Kind==kind).ToArray();
-                page.TotalBytes=checked(page.TotalBytes+parts.Sum(x=>x.Bytes));
+                var parts=v.Breakdown.Where(Includes).ToArray();
+                long bytes=parts.Sum(x=>x.Bytes);
+                if(bytes==0)continue;
+                page.TotalBytes=checked(page.TotalBytes+bytes);
+                var parameter="$"+args.Count;
+                args.Add(g);
+                if(other && privacy?.Active==true)
+                {
+                    // 一个隐藏的归属可能横跨多个分类，也可能指向整个目录。
+                    // 与文件搜索共用卷内排除条件，计数、合计与排序均在同一读事务内应用它。
+                    string visibleRows=" FROM entry e"+hint+" WHERE e.g="+parameter+" AND "+ChargedFiles+
+                        " AND e.k<>'' AND e.bill IN (SELECT t FROM decision WHERE g="+parameter+" AND "+Match("$0")+")"+
+                        SearchVisibility.Where(db,privacy,v,parameter,args);
+                    db.Read("SELECT count(*),coalesce(sum(e.bytes),0)"+visibleRows,r=>{
+                        page.TotalFiles=checked(page.TotalFiles+r.GetInt64(0));
+                        long shown=r.GetInt64(1);
+                        if(shown>bytes)throw new InvalidDataException("文件占用与分类合计不一致。");
+                        page.HiddenBytes=checked(page.HiddenBytes+(bytes-shown));
+                    },args.ToArray());
+                    sources.Add("SELECT e.g,e.n,e.bytes,"+scope.Count+" AS disk"+visibleRows+" ORDER BY e.bytes DESC,e.n");
+                    scope.Add(v);
+                    continue;
+                }
                 string extra="",skip="";
                 var visible=parts;
                 if(privacy?.Active==true)
@@ -143,7 +180,7 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
                 }
                 bool noEmpty=hasEmpty && db.Long("SELECT 1 FROM entry INDEXED BY by_empty_charge WHERE g=$0 AND "+EmptyFiles+" LIMIT 1",g)==0;
                 long zero=noEmpty?0:db.Long("SELECT count(*) FROM entry "+(hasEmpty?"INDEXED BY by_empty_charge ":"")+
-                    "WHERE g=$0 AND "+EmptyFiles+" AND bill IN (SELECT t FROM decision WHERE g=$0 AND kind=$1"+extra+")",g,kind);
+                    "WHERE g=$0 AND "+EmptyFiles+" AND bill IN (SELECT t FROM decision WHERE g=$0 AND "+Match("$1")+extra+")",g,selection);
                 long total=Math.Max(0,visible.Sum(x=>x.Files)-zero);
                 if(privacy?.HasFiles==true)
                 {
@@ -162,15 +199,14 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
                     if(hidden.Count>0)skip=" AND n NOT IN ("+string.Join(",",hidden.Select(x=>x.ToString(System.Globalization.CultureInfo.InvariantCulture)))+")";
                 }
                 page.TotalFiles=checked(page.TotalFiles+Math.Max(0,total));
-                var parameter="$"+args.Count;
                 // 只在单盘、无隐藏条件、浅页时试读大小索引前段。找不到额外一项时仍执行完整查询。
                 if(scope.Count==0 && ordered && privacy?.Active!=true && (long)offset+size<=256 && total>(long)offset+size)
                     firstPage="SELECT e.g,e.n,e.bytes,0 AS disk FROM (SELECT g,n,bytes,bill FROM entry"+hint+
                         " WHERE g="+parameter+" AND "+ChargedFiles+@" ORDER BY bytes DESC,n LIMIT 1024) e
- CROSS JOIN decision d ON d.t=e.bill AND d.g=e.g WHERE d.kind=$0 ORDER BY e.bytes DESC,e.n";
+ CROSS JOIN decision d ON d.t=e.bill AND d.g=e.g WHERE d."+Match("$0")+" ORDER BY e.bytes DESC,e.n";
                 sources.Add("SELECT g,n,bytes,"+scope.Count+" AS disk FROM entry"+hint+" WHERE g="+parameter+" AND "+ChargedFiles+
-                    " AND bill IN (SELECT t FROM decision WHERE g="+parameter+" AND kind=$0"+extra+")"+skip+" ORDER BY bytes DESC,n");
-                args.Add(g);scope.Add(v);
+                    " AND bill IN (SELECT t FROM decision WHERE g="+parameter+" AND "+Match("$0")+extra+")"+skip+" ORDER BY bytes DESC,n");
+                scope.Add(v);
             }
             if(sources.Count==0)return page;
             // 同大小文件可能有数十万，单盘按索引直接截取，多盘先限制每支，再归并可见页。
@@ -214,14 +250,8 @@ WHERE e.g=$0 AND e.p=$1 AND e.name=$2 COLLATE NOCASE AND e.k<>'' AND e.skip IS N
             var sources=new List<string>();
             var scope=new List<Volume>();
             var args=new List<object>{key,size+1,offset};
-            string pattern=null;
-            if(!pathQuery && db.HasAlias && query.Length<=4096)
-            {
-                pattern="$"+args.Count;
-                args.Add(SearchText.Pattern(key));
-            }
             string byName=pathQuery?@"name_contains(CASE WHEN e.folder=1 THEN e.dir ELSE rtrim(p.dir,'\')||'\'||e.name END,$0)":
-                "($0='' OR "+NameMatch(db,pattern)+")";
+                "($0='' OR "+NameMatch(db,key,args)+")";
             foreach(var v in volumes.Where(v=>v.Generation>0 && v.IndexError==null).GroupBy(v=>v.Id,Info.CI).Select(g=>g.First()).OrderBy(v=>v.Name,Info.CI))
             {
                 token.ThrowIfCancellationRequested();

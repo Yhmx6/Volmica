@@ -75,19 +75,35 @@ namespace SpaceManager
         // 仅用于本程序刚创建、具有独立随机名和已知身份的私有 SQLite 暂存文件。
         internal static void RemoveBackupStage(string path,string identity)
         {
-            if(string.IsNullOrEmpty(identity) || !SafeParents(path,out _) ||
-                !Path.GetFileName(path).StartsWith(".WSM-",StringComparison.Ordinal) ||
-                !path.EndsWith(".part",StringComparison.Ordinal))throw new IOException("无法核实备份暂存，请核对 "+path);
-            using var h=Open(path,ReadAttributes|DeleteAccess,0);
-            DiscardStage(h,path,identity);
+            string name=Path.GetFileName(path);
+            if(string.IsNullOrEmpty(identity) || name==null || name.Length!=42 ||
+                !name.StartsWith(".WSM-",StringComparison.Ordinal) || !name.EndsWith(".part",StringComparison.Ordinal) ||
+                !Guid.TryParseExact(name.AsSpan(5,32),"N",out _))
+                throw new IOException("无法核实备份暂存，请核对 "+path);
+            // SQLite 和源流退出后仍可能有短时共享冲突。只重试独占打开，最多等约半秒。
+            // 每次都复核父路径，取得句柄后再检查身份、链接数和最终路径，绝不按名称兜底删除。
+            for(int delay=8;;delay*=2)
+            {
+                if(!SafeParents(path,out _))throw new IOException("无法核实备份暂存，请核对 "+path);
+                SafeFileHandle handle;
+                try{handle=Open(path,ReadAttributes|DeleteAccess,0);}
+                catch(Win32Exception ex)when(ex.NativeErrorCode==32 && delay<=256)
+                {
+                    Thread.Sleep(delay);
+                    continue;
+                }
+                using(handle)DiscardStage(handle,path,identity);
+                return;
+            }
         }
 
         internal static void PublishBackup(string file,SafeFileHandle parent,FileStream source,
-            CancellationToken token,Action<long,long> report)=>PublishNewFile(file,parent,source,token,report,CheckNewBackup);
+            CancellationToken token,Action<long,long> report,Action finishSource)=>
+            PublishNewFile(file,parent,source,token,report,CheckNewBackup,finishSource);
 
         // 备份与手动诊断导出共用同目录独占暂存、回读和不覆盖改名。各自检查目标冲突。
         internal static void PublishNewFile(string file,SafeFileHandle parent,Stream source,
-            CancellationToken token,Action<long,long> report,Action<string> checkTarget)
+            CancellationToken token,Action<long,long> report,Action<string> checkTarget,Action finishSource=null)
         {
             string directory=Path.GetDirectoryName(file);
             var parentKey=Fact(parent,directory).TagKey;
@@ -136,6 +152,8 @@ namespace SpaceManager
                 var fact=Fact(handle,stage);
                 if(fact.TagKey!=id || fact.Size!=length || source.Length!=length ||
                    fact.Links!=1 || !Same(FinalName(handle),stage))throw new IOException("备份暂存身份变化。");
+                // 复读后不再使用源流。正式改名前先结束本机暂存，再核对目标目录与同名冲突。
+                finishSource?.Invoke();
                 CheckFolder();
                 byte[] name=Encoding.Unicode.GetBytes(file);
                 int offset=IntPtr.Size*2;

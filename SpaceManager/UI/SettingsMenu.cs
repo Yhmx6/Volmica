@@ -35,12 +35,14 @@ namespace SpaceManager
         internal const string FirstGap = "SettingsFirstGap", GroupGap = "SettingsGroupGap";
         internal const string ToggleHeight = "SettingsToggleHeight";
 
-        internal SettingsMenu(StackPanel sections, ScrollViewer scroll)
+        private readonly Action<SettingsPage> prepare;
+        internal SettingsMenu(StackPanel sections, ScrollViewer scroll, Action<SettingsPage> prepare)
         {
+            this.prepare = prepare;
             this.sections = sections;
             content = scroll;
-            MaxWidth = 1016;
-            Margin = new Thickness(16, 10, 16, 10);
+            MaxWidth = WorkspaceLayout.FormWidth;
+            Margin = new Thickness(0, 8, 0, 8);
             ColumnDefinitions.Add(new ColumnDefinition { Width = GridLength.Auto });
             ColumnDefinitions.Add(new ColumnDefinition());
             RowDefinitions.Add(new RowDefinition { Height = GridLength.Auto });
@@ -57,7 +59,7 @@ namespace SpaceManager
             warning.Gap(4, 12, 5, 5).AddTo(sections);
             AutomationProperties.SetLiveSetting(warning, AutomationLiveSetting.Polite);
             var rail = SelectionRail.Group(choices);
-            var frame = Ui.Card(rail, 5, "GroupSurface").AddTo(navigation);
+            var frame = Ui.Card(rail, 4, "GroupSurface").AddTo(navigation);
             frame.BorderThickness = new Thickness(0);
             SetRow(frame, 1);
             AutomationProperties.SetName(choices, "设置分类");
@@ -71,7 +73,7 @@ namespace SpaceManager
                 {
                     GroupName = "SettingsCategories",
                     Style = Ui.Style("SettingsCategory"),
-                    Content = Ui.Row(Ui.Glyph(categories[i].icon, 18).Gap(0, 0, 0, 11), new TextBlock())
+                    Content = Ui.Row(Ui.Glyph(categories[i].icon, 20).Gap(0, 0, 0, 12), new TextBlock())
                 }.AddTo(choices);
                 AutomationProperties.SetName(option, categories[i].label);
                 AutomationProperties.SetAutomationId(option, "settings." + (SettingsPage)i);
@@ -93,10 +95,10 @@ namespace SpaceManager
         {
             warning.Text = message;
             warning.Visibility = Ui.Show(!string.IsNullOrEmpty(message));
-            // 常规、空间、帮助的控件结构固定。开关由 SettingsView 同步，动态页按当前数据重建。
-            Page(SettingsPage.Scan).Children.Clear();
+            // 失效时立即撤下旧资料。当前分类就地刷新，其余动态分类等选中时再构建。
             Page(SettingsPage.Privacy).Children.Clear();
             Page(SettingsPage.Review).Children.Clear();
+            prepare((SettingsPage)selected);
         }
 
         private void NavigateCategory(object sender, KeyEventArgs e)
@@ -122,6 +124,7 @@ namespace SpaceManager
         private void Select(int index)
         {
             if (selected == index) return;
+            prepare((SettingsPage)index);
             pages[selected].Visibility = Visibility.Collapsed;
             selected = index;
             pages[index].Visibility = Visibility.Visible;
@@ -137,26 +140,28 @@ namespace SpaceManager
                 shortPage = tight;
                 // 只收起常规页的补充说明，完整内容仍在工具提示和读屏帮助中。
                 Page(SettingsPage.General).Resources["SettingsHint"] = Ui.Show(!tight);
-                Resources[FirstGap] = tight ? new Thickness(5, 0, 0, 4) : new Thickness(5, 4, 0, 10);
-                Resources[GroupGap] = tight ? new Thickness(5, 9, 0, 4) : new Thickness(5, 22, 0, 10);
+                title.Margin = new Thickness(0, 0, 0, tight ? 4 : 12);
+                Resources[FirstGap] = title.Margin;
+                Resources[GroupGap] = tight ? new Thickness(0, 12, 0, 4) : new Thickness(0, 24, 0, 12);
                 Resources[ToggleHeight] = tight ? 44d : 48d;
-                sections.Margin = new Thickness(1, 0, 8, tight ? 0 : 18);
-                title.Margin = tight ? new Thickness(10, 0, 0, 4) : new Thickness(10, 3, 0, 10);
+                sections.Margin = new Thickness(0, 0, 0, tight ? 0 : 16);
             }
             if (compact == small) return;
             compact = small;
             SetRow(navigation, small ? 0 : 1);
             SetColumnSpan(navigation, small ? 2 : 1);
-            navigation.Width = small ? double.NaN : 202;
-            navigation.Margin = small ? new Thickness(0, 0, 0, 8) : new Thickness(0, 0, 24, 0);
+            // 宽窗左三列、右九列，保留 24 DIP 分栏间距。窄窗分类移至顶部，两行共边。
+            ColumnDefinitions[0].Width = small ? new GridLength(0) : new GridLength(1, GridUnitType.Star);
+            ColumnDefinitions[1].Width = new GridLength(3, GridUnitType.Star);
+            navigation.Margin = small ? new Thickness(0, 0, 0, 12) : new Thickness(0, 0, WorkspaceLayout.FormGutter, 0);
             title.Visibility = Ui.Show(!small);
             choices.Rows = small ? 1 : categories.Length;
             choices.Columns = small ? categories.Length : 1;
             for (int i = 0; i < buttons.Length; i++)
             {
                 var option = buttons[i];
-                option.Height = small ? 34 : 44;
-                option.Padding = small ? new Thickness(1) : new Thickness(14, 0, 10, 0);
+                option.Height = small ? 36 : 44;
+                option.Padding = small ? new Thickness(0) : new Thickness(14.5, 0, 8, 0);
                 option.HorizontalContentAlignment = small ? HorizontalAlignment.Center : HorizontalAlignment.Left;
                 var row = (StackPanel)option.Content;
                 row.Children[0].Visibility = Ui.Show(!small);

@@ -81,6 +81,17 @@ namespace SpaceManager.Tests
                 catch(OperationCanceledException){cancelled=true;}
                 Require(cancelled);
             });
+            Case("NB07 • 批读上限内保留完整目录，再多一项退回",()=>
+            {
+                var rows=new List<DiskItem>(NtfsBatch.RefreshLimit);
+                var row=Record("边界.txt");
+                while(rows.Count<NtfsBatch.RefreshLimit)
+                    Require(NtfsBatch.Decode(row,@"Q:\模拟",123,rows,default,NtfsBatch.RefreshLimit));
+                long before=NtfsBatch.LimitFallbacks;
+                Require(!NtfsBatch.Decode(row,@"Q:\模拟",123,rows,default,NtfsBatch.RefreshLimit));
+                Eq(rows.Count,NtfsBatch.RefreshLimit);
+                Eq(NtfsBatch.LimitFallbacks-before,1L);
+            });
             Case("NB06 • MFT 新目录必须连到本轮可核对的已知父级",()=>
             {
                 byte[] Folder(ulong id,ulong parent,uint flags=16)

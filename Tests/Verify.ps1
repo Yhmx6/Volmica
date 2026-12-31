@@ -14,7 +14,8 @@ param(
 $ErrorActionPreference='Stop'
 [Console]::OutputEncoding=[Text.UTF8Encoding]::new($false)
 $root=Split-Path -Parent $PSScriptRoot
-$runner=Join-Path $PSScriptRoot 'bin\x64\Release\net48\SpaceManager.Tests.exe'
+$tfm=([xml](Get-Content (Join-Path $root 'Directory.Build.props') -Raw)).Project.PropertyGroup.TargetFramework
+$runner=Join-Path $PSScriptRoot "bin\x64\Release\$tfm\SpaceManager.Tests.exe"
 $stage=Join-Path $root 'dist\verification'
 if(-not (Test-Path -LiteralPath $stage)){New-Item -ItemType Directory -Path $stage|Out-Null}
 if((Get-Item -LiteralPath $stage).Attributes -band [IO.FileAttributes]::ReparsePoint){throw 'Use a fresh, regular test directory.'}

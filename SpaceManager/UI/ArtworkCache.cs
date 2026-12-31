@@ -35,6 +35,9 @@ namespace SpaceManager
         private static readonly LinkedList<string> recent=new LinkedList<string>();
         private static readonly ConcurrentDictionary<string,long> misses=new ConcurrentDictionary<string,long>(Info.CI);
         private static readonly ConcurrentQueue<string> insertionOrder=new ConcurrentQueue<string>();
+        internal const int RetainedIcons=512;
+        // 只读观察工作线程的待解码量，不取消其他页面可能共享的请求。
+        internal static bool DecodeBusy=>queue.Count>=48;
         private static int scale=96;
         internal static event Action<string> Invalidated;
         private static long serial;
@@ -113,7 +116,7 @@ namespace SpaceManager
         {
             // 只让已完成的任务进入淘汰队列。大批请求同时入队时，最后一项完成也会收敛至上限。
             insertionOrder.Enqueue(key);
-            while(insertionOrder.Count>512 && insertionOrder.TryDequeue(out var oldest))
+            while(insertionOrder.Count>RetainedIcons && insertionOrder.TryDequeue(out var oldest))
             {
                 if(!icons.TryGetValue(oldest,out var task) || !task.IsCompleted)continue;
                 // 同一个键的失败项可能已过期重试，不能移除刚启动的新任务。

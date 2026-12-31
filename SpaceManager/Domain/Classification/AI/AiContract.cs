@@ -3,7 +3,6 @@ using System.Text;
 using System.Linq;
 using System.IO;
 using System.Collections.Generic;
-using System.Web.Script.Serialization;
 using System.Globalization;
 
 namespace SpaceManager
@@ -99,7 +98,7 @@ namespace SpaceManager
             try
             {
                 Ensure(!string.IsNullOrWhiteSpace(value) && value.Length<=524288);
-                var dict=new JavaScriptSerializer{MaxJsonLength=524288,RecursionLimit=24}.DeserializeObject(value) as Dictionary<string,object>;
+                var dict=JsonContract.Object(value,524288,24);
                 return dict??throw Reject();
             }
             catch(Exception){throw Reject();}

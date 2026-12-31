@@ -10,6 +10,183 @@ namespace SpaceManager.Tests
     {
         private static void SearchBoundaryChecks()
         {
+            if(RustKernel.AutomaticSearch)AutomaticSearchChecks();
+            if(!RustKernel.AutomaticSearch && RustKernel.Enabled(RustKernel.Search))NativeSearchChecks();
+            else Case("S11 • 默认翻页复用计数，实时合入应用，清空、隐私和取消不留旧总数",()=>
+            {
+                using var s=new SearchSample(Dir("sql-count"));
+                s.Batch(131072);
+                s.AddDisk(2,@"Y:\");
+                s.Add(8,"PrivateProject-末项",1,false,2);
+                using(var write=s.Index.Write())write.Checkpoint();
+                int reused=0;
+                void Probe(string phase){if(phase=="search-count-reused")reused++;}
+                s.Index.Phase=Probe;
+                Eq(s.Find().Total,131073);Eq(reused,0);
+                var end=s.Find(page:2048);
+                Eq(end.Items.Single().Volume,"vol2");Eq(reused,1);
+                Eq(s.Find(page:2049).Items.Count,0);Eq(reused,2);
+                s.Data.Apps.Add(new Installed{Id="current",Name="PrivateProject 应用",Publisher="当前",Kind="示例"});
+                var page=s.Find();
+                Eq(page.Total,131074);Eq(page.Items[0].Owner,"current");Eq(page.Items[1].Key,"id2");Eq(reused,3);
+                s.Data.Apps.Clear();
+                var hidden=new PrivateSpace(new[]{new PrivateItem{Key="id2",Volume="vol1",Category=Kind.Docs,Name="hidden"}});
+                Eq(s.Find(hidden:hidden).Total,131072);
+                Eq(s.Find().Total,131073);Eq(reused,3);
+                s.Index.ClearSearchCache();
+                using var cancel=new CancellationTokenSource();
+                s.Index.Phase=phase=>{Probe(phase);if(phase=="search-closed")cancel.Cancel();};
+                try{s.Find(token:cancel.Token);throw new Exception("未处理关闭时的取消");}
+                catch(OperationCanceledException ex){Eq(ex.CancellationToken,cancel.Token);}
+                s.Index.Phase=phase=>{Probe(phase);if(phase=="search-page")s.Index.ClearSearchCache();};
+                Eq(s.Find().Total,131073);Eq(reused,3);
+                s.Index.Phase=Probe;
+                Eq(s.Find().Total,131073);Eq(reused,3);
+                Eq(s.Find(page:1).Total,131073);Eq(reused,4);
+                using(var writer=s.Index.Write())
+                {
+                    writer.Begin();
+                    writer.Exec("UPDATE entry SET name='复查_100%', search_alias=NULL WHERE g=2 AND n=8");
+                    writer.Exec("UPDATE scan SET rev=rev+1 WHERE g=2");
+                    writer.Commit();
+                    try{s.Find();throw new Exception("旧修订可读");}catch(IOException){}
+                    s.Data.Volumes[1].Revision++;
+                    Eq(s.Find().Total,131072);
+                    Eq(s.Find().Total,131072);
+                    Eq(reused,4);
+                    writer.Checkpoint();
+                }
+                Require(s.Find("复查_100%").CanAccelerate);
+                Eq(s.Find("复查_100%").Total,1);Eq(reused,4);
+                Eq(s.Index.AccelerateSearch(default),1L);
+                using(var db=s.Index.Write())db.Checkpoint();
+                Eq(s.Find("复查_100%").Items.Single().Volume,"vol2");
+                Eq(s.Find("复查_100%").Total,1);Eq(reused,5);
+                Eq(s.Find("复查_100_").Total,0);Eq(reused,5);
+                s.Index.ClearSearchCache();
+            });
+            if(RustKernel.AutomaticSearch || !RustKernel.Enabled(RustKernel.Search))
+                Case("S12 • 计数与前几页编号分开命中，跨卷同号和局部重叠不漏项",()=>
+                {
+                    using var s=new SearchSample(Dir("sql-page"));
+                    s.Batch(131072);
+                    s.AddDisk(2,@"Y:\");
+                    s.Add(2,"PrivateProject-别卷同号",9000,false,2);
+                    s.Add(3,"PrivateProject-别卷目录",8192,true,2);
+                    using(var writer=s.Index.Write())writer.Checkpoint();
+                    var reference=s.Find(size:1025);
+                    var tail=s.Find(page:255,size:513);
+                    int reused=0,expectedHits=0;
+                    s.Index.Phase=phase=>{if(phase=="search-page-reused")reused++;};
+                    void Check(int page,int size,bool hit)
+                    {
+                        var actual=s.Find(page:page,size:size);
+                        if(hit)expectedHits++;
+                        Eq(reused,expectedHits);
+                        Eq(actual.Total,reference.Total);
+                        int offset=page*size;
+                        var control=offset>=255*513?tail:reference;
+                        int position=control==tail?offset-255*513:offset;
+                        var expected=control.Items.Skip(position).Take(size).ToArray();
+                        Eq(expected.Length,Math.Clamp(reference.Total-offset,0,size),"SQL 对照范围");
+                        Require(actual.Items.Select(r=>(r.Volume,r.Key,r.Bytes,r.Directory,r.Name))
+                            .SequenceEqual(expected.Select(r=>(r.Volume,r.Key,r.Bytes,r.Directory,r.Name))),
+                            $"page={page} size={size} count={actual.Items.Count}");
+                    }
+                    Check(0,64,false);Check(0,64,true);Check(2,5,true);Check(3,16,true);
+                    Check(3,20,true);Check(1,64,true);Check(2,64,true);Check(3,64,true);
+                    Check(3,70,false);Check(4,64,true);Check(0,512,false);Check(0,64,true);
+                    Check(7,64,false);Check(8,64,true);Check(9,64,true);Check(4,64,false);Check(0,64,true);
+                    Check(13,64,false);Check(12,64,false);Check(11,64,true);Check(10,64,true);Check(9,64,true);
+                    Check(8,64,false);Check(7,64,true);Check(6,64,true);Check(5,64,true);
+                    Check(2046,64,false);Check(2047,64,true);Check(2048,64,true);Check(2049,64,false);
+                    Check(0,64,true);
+                    using var cts=new CancellationTokenSource();
+                    s.Index.Phase=phase=>{if(phase=="search-page-reused")cts.Cancel();};
+                    try{s.Find(token:cts.Token);throw new Exception("命中时未处理取消");}
+                    catch(OperationCanceledException ex){Eq(ex.CancellationToken,cts.Token);}
+                    s.Index.Phase=null;
+                    s.Index.ClearSearchCache();
+                });
+            Case("S13 • 三卷反向、任意页长、对象改变、空目录和稀疏编号按完整 SQL 顺序交付",()=>
+            {
+                using var s=new SearchSample(Dir("range-order"));
+                s.Batch(114688);
+                s.AddDisk(2,@"Y:\");s.AddDisk(3,@"Z:\");
+                using(var db=s.Index.Write())
+                {
+                    db.Begin();
+                    db.Exec(@"UPDATE entry SET name=printf('窗口_%05d',n),bytes=(n%13)*4096
+ WHERE g=1 AND n BETWEEN 2 AND 1191");
+                    foreach(int disk in new[]{2,3})
+                        db.Exec(@"INSERT INTO entry(g,n,p,depth,name,k,folder,bytes,logical,tag,bill,search_alias)
+ SELECT $0,n*3,1,1,name,k,0,bytes,logical,$0,$0,'' FROM entry WHERE g=1 AND n BETWEEN 2 AND 1191",disk);
+                    db.Commit();
+                }
+                s.Add(120000,"窗口_目录",8192,true);
+                s.Add(4001,"窗口_空",null,true,2);
+                s.Add(4002,"窗口_无汇总",null,true,3);
+                using(var db=s.Index.Write())db.Checkpoint();
+                s.Data.Volumes.Reverse();
+                var baseline=s.Find("窗口_",size:4096);
+                Eq(baseline.Total,3573);
+                Eq(baseline.Items.Count,3573);
+                var length=new[]{1,2,17,61,64,65,81,127,128,129,193,256,511,512};
+                var random=new Random(923);
+                for(int step=0;step<70;step++)
+                {
+                    int size=length[step%length.Length];
+                    int objects=step%7;
+                    s.Data.Apps.Clear();
+                    for(int j=0;j<objects;j++)s.Data.Apps.Add(new Installed{Id="app"+j,Name="窗口_"+j,Publisher="测试"});
+                    int total=objects+baseline.Total;
+                    int page=(step%5) switch
+                    {
+                        0=>0,1=>1,2=>random.Next(total/size+2),3=>(total-1)/size,_=>Math.Max(0,(total-1)/size-1)
+                    };
+                    var part=s.Find("窗口_",size:size,page:page);
+                    int start=page*size;
+                    Eq(part.Total,total);Eq(part.Items.Count,Math.Clamp(total-start,0,size));
+                    int prefix=Math.Clamp(objects-start,0,size);
+                    Eq(part.Items.Count(row=>row.Mode=="app"),prefix);
+                    var expected=baseline.Items.Skip(Math.Max(0,start-objects)).Take(size-prefix);
+                    Require(part.Items.Skip(prefix).Select(t=>(t.Volume,t.Key,t.Name,t.Directory,t.Bytes))
+                        .SequenceEqual(expected.Select(t=>(t.Volume,t.Key,t.Name,t.Directory,t.Bytes))),
+                        $"step={step} page={page} size={size} objects={objects}");
+                    if(step%17==8)s.Index.ClearSearchCache();
+                }
+                s.Index.ClearSearchCache();
+            });
+            Case("RUST04 • 热索引包含目录、中文和组合字符，切隐私后不复用，写入后重取",()=>
+            {
+                using var s=new SearchSample(Dir("packed-search"));
+                s.Batch(131072);
+                s.Add(200001,"样本-Écran_%.txt",5000);
+                s.Add(200002,"样本-e\u0301cran_%",9000,true);
+                s.Add(200003,"样本-空",null,true);
+                using(var db=s.Index.Write())db.Checkpoint();
+                // 第一次打开后已存在只读 WAL 伴随文件。
+                long prior=RustKernel.Calls(RustKernel.Search);
+                Eq(s.Find("样本").Total,3);
+                Eq(s.Find("éCRAN_%").Items.First().Key,"id200002");
+                Eq(s.Find("样本",page:2,size:1).Items.Single().Key,"id200003");
+                Eq(s.Find("样本",page:3,size:1).Items.Count,0);
+                long hot=RustKernel.Calls(RustKernel.Search);
+                if(RustKernel.AutomaticSearch)Eq(hot,prior);
+                else if(RustKernel.Enabled(RustKernel.Search))Require(hot>prior);
+                var hide=new PrivateSpace(new[]{new PrivateItem{Key="id200002",Name="hidden",Volume="vol1",Category=Kind.Docs}});
+                Eq(s.Find("样本",hidden:hide).Total,2);
+                Eq(RustKernel.Calls(RustKernel.Search),hot);
+                Eq(s.Index.CachedSearchBytes,0);
+                Eq(s.Find("样本").Total,3);
+                using(var db=s.Index.Write())
+                {
+                    db.Exec("UPDATE entry SET name='样本-新增',search_alias='' WHERE g=1 AND n=2");
+                    db.Checkpoint();
+                }
+                Eq(s.Find("样本").Total,4);
+                Eq(s.Find("新增").Items.Single().Key,"id2");
+            });
             Case("D10 • 固定盘大索引只读映射、并发写、通配符、旧修订及关闭释放",()=>{
                 using var s=new SearchSample(Dir("mapped-read"));
                 s.Batch(131072);
@@ -212,10 +389,12 @@ namespace SpaceManager.Tests
             {
                 using var s=new SearchSample(Dir("legacy-fold"));
                 string[] names={"普通-YeAR_100%.txt","Year100A","e\u0301","E","é","KiTe","kite","𠀀🌱","X_0","X%0",
-                    "x00","临界一\u9fff","a\u030a","Å","汉字_foo","A-文件夹","foo[bar]","test-ab","x 0","ßİiı","αθήνα"};
+                    "x00","临界一\u9fff","a\u030a","Å","汉字_foo","A-文件夹","foo[bar]","test-ab","x 0","ßİiı","αθήνα",
+                    "数据-000012-%.txt","春_%.项","👩‍💻 试验","窗口_百分号100%","符号％","资料-A7","临界000012"};
                 for(int i=0;i<names.Length;i++)s.Add(i+2,names[i]);
                 using(var db=s.Index.Write())db.Exec("DROP INDEX by_search_size; ALTER TABLE entry DROP COLUMN search_alias");
-                var terms=new[]{"e","É","year_","%","100%","_","一","\u9fff","x_0","x%0","x 0","kite","a","å","𠀀","[bar]","foo","İ","ß","ΑΘΉΝΑ","x\0q"};
+                var terms=new[]{"e","É","year_","%","100%","_","一","\u9fff","x_0","x%0","x 0","kite","a","å","𠀀","[bar]","foo","İ","ß","ΑΘΉΝΑ","x\0q",
+                    "000012","_%","🌱","👩‍💻","％","口_百","资料-a7","数据-","A7","符号%","-000"};
                 void Compare()
                 {
                     foreach(var word in terms)

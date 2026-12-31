@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Linq;
 using System.Windows;
 using System.Windows.Controls;
@@ -12,13 +13,55 @@ namespace SpaceManager.Tests
 {
     internal static partial class Program
     {
+
+        [DllImport("user32.dll")] private static extern IntPtr GetProcessWindowStation();
+        [DllImport("user32.dll")] private static extern IntPtr GetThreadDesktop(uint id);
+        [DllImport("kernel32.dll")] private static extern uint GetCurrentThreadId();
+        [DllImport("user32.dll",ExactSpelling=true)]
+        private static extern bool GetUserObjectInformationW(IntPtr h,int index,byte[] buffer,int len,out int used);
+        [DllImport("user32.dll")] private static extern IntPtr SetCapture(IntPtr h);
+        [DllImport("user32.dll")] private static extern IntPtr GetCapture();
+        [DllImport("user32.dll")] private static extern bool ReleaseCapture();
+        [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(IntPtr h,out uint pid);
+        private static bool OnPrivateTestDesktop()
+        {
+            var station=GetProcessWindowStation();
+            var data=new byte[512];
+            if(!GetUserObjectInformationW(station,1,data,data.Length,out int n) || n<12 || (BitConverter.ToUInt32(data,8)&1)!=0)return false;
+            if(!GetUserObjectInformationW(station,2,data,data.Length,out n) || n<=2 || n>data.Length)return false;
+            string name=System.Text.Encoding.Unicode.GetString(data,0,n).TrimEnd('\0');
+            if(string.IsNullOrWhiteSpace(name) || name.Equals("WinSta0",StringComparison.OrdinalIgnoreCase))return false;
+            if(!GetUserObjectInformationW(GetThreadDesktop(GetCurrentThreadId()),2,data,data.Length,out n) || n<=2 || n>data.Length)return false;
+            string desktop=System.Text.Encoding.Unicode.GetString(data,0,n).TrimEnd('\0');
+            return System.Text.RegularExpressions.Regex.IsMatch(desktop,@"^WSM_Visual_[a-f0-9]{32}$");
+        }
+        // 非交互站没有系统光标。仅对本站、当前线程的菜单提供一条模拟移动，
+        // 让 WPF 在打开菜单时自行进入菜单模式。不点击、不关闭，也不移动系统指针。
+        private static void PrimeMenu(object sender,SourceChangedEventArgs args)
+        {
+            if(!OnPrivateTestDesktop() || args.NewSource is not System.Windows.Interop.HwndSource source)return;
+            IntPtr h=source.Handle;
+            Require(h!=IntPtr.Zero && GetWindowThreadProcessId(h,out uint pid)==GetCurrentThreadId() && pid==Environment.ProcessId);
+            if(GetCapture()!=IntPtr.Zero)return;
+            SetCapture(h);
+            try
+            {
+                Require(GetCapture()==h);
+                WindowMessage(h,0x0200,IntPtr.Zero,new IntPtr(0x00080008));
+            }
+            finally{if(GetCapture()==h)ReleaseCapture();}
+            Require(Mouse.PrimaryDevice.ActiveSource==source,"菜单输入源未就绪");
+        }
         private static void ChooseAnalysis(VolumeScreen screen,string title,MapButton target=null)
         {
             var tab=target??(screen.IsCombined?screen.AllDisks:screen.DiskTabs.Children.OfType<MapButton>().Single(x=>(x.Tag as Volume)?.Id==screen.Selected));
             var menu=tab.ContextMenu;
             menu.PlacementTarget=tab;
             menu.Placement=System.Windows.Controls.Primitives.PlacementMode.Bottom;
-            menu.IsOpen=true;Pump();
+            bool isolated=OnPrivateTestDesktop();
+            if(isolated)PresentationSource.AddSourceChangedHandler(menu,PrimeMenu);
+            try { menu.IsOpen=true;Pump(); }
+            finally { if(isolated)PresentationSource.RemoveSourceChangedHandler(menu,PrimeMenu); }
             Require(menu.IsOpen && menu.PlacementTarget==tab,"磁盘右键菜单未打开");
             var item=menu.Items.OfType<MenuItem>().Single(m=>(string)m.Header==title);
             var point=new Point(item.ActualWidth/2,item.ActualHeight/2);
@@ -26,8 +69,12 @@ namespace SpaceManager.Tests
                 Ui.Parent<MenuItem>(menu.InputHitTest(item.TranslatePoint(point,menu)) as DependencyObject)==item,"分析菜单未命中 "+title);
             var peer=new System.Windows.Automation.Peers.MenuItemAutomationPeer(item);
             var invoke=(System.Windows.Automation.Provider.IInvokeProvider)peer.GetPattern(System.Windows.Automation.Peers.PatternInterface.Invoke);
+            Require(invoke!=null && (!isolated || menu.IsMouseCaptureWithin),"分析菜单尚未准备好");
+            int chosen=0;
+            item.Click+=(s,e)=>chosen++;
             invoke.Invoke();
             Pump(65);
+            Eq(chosen,1,"分析菜单命令触发次数");
             Require(!menu.IsOpen,"分析菜单在执行后未关闭");
         }
         private static void DesktopTests()
@@ -202,14 +249,18 @@ namespace SpaceManager.Tests
                             {
                                 w.SetAppearance(dark);
                                 Pump(140);
-                                Eq(((SolidColorBrush)w.Frame.Background).Color,dark?Colors.Black:Colors.White);
+                            Require(w.Frame.Background.IsFrozen && ReferenceEquals(w.Frame.Background,FrostedPaper.Get(dark)));
                                 Eq(((SolidColorBrush)w.Background).Color,dark?Colors.Black:Colors.White);
                                 var controls=w.Home.Disks.Children.OfType<MapButton>().Where(b=>b.IsVisible).ToArray();
                                 Require(controls.Length>=3,"盘签不足");
                                 foreach(var b in controls)
                                 {
                                     var layer=VisualTreeHelper.GetDrawing(b);
-                                    Require(layer!=null && Ink(layer).Contains((b.Tag as Volume)?.Online==false?Desk.Dim.Color:Desk.Ink.Color),
+                                    var disk=b.Tag as Volume;
+                                bool selected=(disk?.Id??"")==(w.Scope??"");
+                                var expected=disk?.Online==false?Desk.Dim.Color:
+                                    selected && !SystemParameters.HighContrast ? ((SolidColorBrush)w.FindResource("NavInk")).Color : Desk.Ink.Color;
+                                Require(layer!=null && Ink(layer).Contains(expected),
                                         "盘签仍使用上一种明暗的字色 "+b.ToolTip);
                                 }
                                 Eq(w.Scope,original);
@@ -247,8 +298,9 @@ namespace SpaceManager.Tests
                             Require(violet.GradientStops.Count==2 &&
                                 violet.GradientStops.All(x=>x.Color.B>x.Color.R && x.Color.R>x.Color.G &&
                                     x.Color.B-x.Color.G>(night ? 175 : 218)),"紫色玻璃主色丢失或发灰");
-                            Require(violet.GradientStops[0].Color.A==(night ? 83 : 63) &&
-                                violet.GradientStops[1].Color.A==(night ? 112 : 84),"增艳时不应加厚色层");
+                            // 轻染两端的实际透光率与主色分别核对。
+                            Require(violet.GradientStops[0].Color.A==(night ? 50 : 38) &&
+                                violet.GradientStops[1].Color.A==(night ? 67 : 49),"增艳时不应加厚色层");
                         }
                         var original=Desk.Dark;
                         try
@@ -303,7 +355,9 @@ namespace SpaceManager.Tests
                                     Require(material.Body.GradientStops.All(x=>x.Color.A>0 && x.Color.A<255));
                                     var drawing=VisualTreeHelper.GetDrawing(t);
                                     bool ContainsBody(DrawingGroup g)=>g.Children.Any(d=>
-                                        d is GeometryDrawing shape && ReferenceEquals(shape.Brush,material.Body) ||
+                                        d is GeometryDrawing shape && (night
+                                            ? shape.Brush is SolidColorBrush tint && tint.Color==GlassLens.DarkTint(material.Accent,true,true)
+                                            : ReferenceEquals(shape.Brush,material.Body)) ||
                                         d is DrawingGroup group && ContainsBody(group));
                                     Eq(ContainsBody(drawing),GlassArt.Active,"分类色层和当前主题不一致 "+t.Node.Name);
                                 }
@@ -367,6 +421,8 @@ namespace SpaceManager.Tests
                             var progress=ready.Task.Result;
                             var beam=Beam();
                             Require(beam!=null && beam.Moving && w.Bar.IsIndeterminate && !w.ProgressPercent.IsVisible);
+                            Require(beam.Fill is SolidColorBrush && ReferenceEquals(beam.Fill,w.FindResource("MeterFill")),
+                                "任务条没有使用当前玻璃主题的进度色");
                             foreach(var ratio in new[]{0,.29,.999999,1})
                             {
                                 progress.Report(new ProgressInfo{Stage="核对示例",Progress=ratio,Count=87});
@@ -378,6 +434,8 @@ namespace SpaceManager.Tests
                             progress.Report(new ProgressInfo{Stage="建立文件索引",Detail="正在读取属性",Count=528193});
                             Pump(80);Require(beam.Moving && !w.ProgressPercent.IsVisible);
                             w.SetAppearance(!dark);Pump();Require(Beam().Moving);
+                            Require(ReferenceEquals(Beam().Fill,w.FindResource("MeterFill")) &&
+                                w.ProgressArea.Background is SolidColorBrush,"切换明暗后任务条仍在使用旧颜色");
                             w.SetSkin(SkinKind.Gel);Pump();Require(!beam.Moving && Beam()==null);
                             w.SetSkin(SkinKind.Glass);Pump();beam=Beam();Require(beam.Moving);
                             db.Toggle("disableMotion",true);w.UpdateProgressMotion();Require(!beam.Moving);
@@ -404,7 +462,8 @@ namespace SpaceManager.Tests
                             Require(picture.IsFrozen,"缩略图需可复用");
                             var brushes=((DrawingGroup)picture.Drawing).Children.OfType<GeometryDrawing>().Select(x=>x.Brush).ToList();
                             foreach(string key in Kind.Main.Concat(new[]{Kind.System}))
-                                Require(brushes.Contains(CategoryGlass.For(key,night).Body),"缺少分类 "+key);
+                                Require(night ? brushes.OfType<SolidColorBrush>().Any(b=>b.Color==GlassLens.DarkTint(CategoryGlass.For(key,true).Accent,true,true))
+                                : brushes.Contains(CategoryGlass.For(key,false).Body),"缺少分类 "+key);
                         }
                         try
                         {

@@ -105,7 +105,7 @@ namespace SpaceManager
     }
     public partial class FilesView : UserControl, ISpaceView, IDisposable
     {
-        public static readonly DependencyProperty RowHeightProperty=DependencyProperty.Register(nameof(RowHeight),typeof(double),typeof(FilesView),new PropertyMetadata(38d));
+        public static readonly DependencyProperty RowHeightProperty=DependencyProperty.Register(nameof(RowHeight),typeof(double),typeof(FilesView),new PropertyMetadata(42d));
         public double RowHeight {get=>(double)GetValue(RowHeightProperty);set=>SetValue(RowHeightProperty,value);}
         public static readonly DependencyProperty ShortDateProperty=DependencyProperty.Register(nameof(ShortDate),typeof(bool),typeof(FilesView),new PropertyMetadata(false));
         public bool ShortDate {get=>(bool)GetValue(ShortDateProperty);set=>SetValue(ShortDateProperty,value);}
@@ -393,17 +393,15 @@ namespace SpaceManager
                 Resources[name] = new GridLength(value);
             }
             bool narrow = host.ActualWidth < 620;
-            Column("FileTagWidth", narrow ? 0 : ShortDate ? 75 : tight ? 93 : 110);
-            Column("FileDateWidth", ShortDate ? 92 : 158);
-            Column("FileSizeWidth", ShortDate ? 90 : 110);
-            SearchArea.Width = narrow ? 130 : ShortDate ? 158 : tight ? 180 : 222;
+            Column("FileTagWidth", narrow ? 0 : ShortDate ? 76 : tight ? 92 : 112);
+            Column("FileDateWidth", ShortDate ? 92 : 160);
+            Column("FileSizeWidth", ShortDate ? 92 : 112);
+            SearchArea.Width = WorkspaceLayout.FilterWidth(host.ActualWidth);
             Order.Visibility=Ui.Show(host.ActualWidth>=750);
             foreach(var btn in new[]{Locate,AskFile,MoveSelected,TagItem})
                 btn.Padding=new Thickness(tight ? 7 : 10,5,tight ? 7 : 10,5);
             bool small=ActualHeight<560;
-            RowHeight=small?32:38;
-            PathStrip.Margin=new Thickness(0,0,0,small?6:10);
-            FileColumns.Height=small?30:38;
+            RowHeight=small?34:42;
             if(targetPath!=null && !reading)
             {
                 var hi=source.FirstOrDefault(r=>r.Highlight);
@@ -421,7 +419,10 @@ namespace SpaceManager
         }
         private void DropBar()
         {
-            var drives = host.Data.Volumes.Where(v => v.CanChange && !Info.CI.Equals(currentId, v.Id) && !Info.CI.Equals(Ntfs.Root(current), v.Root)).ToList();
+            // 首次布局前宽度为零。SizeAdapt 会在取得实际宽度后构造拖放目标。
+            if (ActualWidth <= 0) return;
+            var root = Ntfs.Root(current);
+            var drives = host.Data.Volumes.Where(v => v.CanChange && !Info.CI.Equals(currentId, v.Id) && !Info.CI.Equals(root, v.Root)).ToList();
             const double minTarget = 151;
             double action = Math.Min(500, Math.Max(0, ActualWidth - TrashSelected.Width));
             bool stacked = ActualWidth - action - TrashSelected.Width < minTarget * Math.Min(2, drives.Count);
@@ -708,10 +709,10 @@ namespace SpaceManager
             if (!initialized || reading)
                 return;
             FinishPick(true);
-            var previous=new HashSet<FileRow>(Selected());
+            var previous=Listing.SelectedItems.Count==0 ? null : new HashSet<FileRow>(Listing.SelectedItems.Cast<FileRow>());
             lastFilter=(Search.Text,Order.SelectedIndex);
             string query = SearchText.Key(Search.Text.Trim());
-            var filtered = source.Where(f => query.Length == 0 || SearchText.Contains(f.Name,query) || SearchText.Contains(f.Tags,query));
+            var filtered = query.Length == 0 ? source : source.Where(f => SearchText.Contains(f.Name,query) || SearchText.Contains(f.Tags,query));
             var list = (Order.SelectedIndex switch
             {
                 1 => filtered.OrderByDescending(f => f.Measured ? f.Allocation : f.Folder ? (long?)null : f.Length).ThenBy(f => f.Name),
@@ -725,7 +726,7 @@ namespace SpaceManager
             }).ToList();
             Listing.Visibility=Visibility.Visible;
             Listing.ItemsSource=list;
-            if(previous.Count>0) Listing.Replace(list.Where(previous.Contains).ToArray());
+            if(previous!=null) Listing.Replace(list.Where(previous.Contains).ToArray());
             SortMarks();
             FileEmpty.Visibility = Ui.Show(list.Count == 0);
             if (list.Count == 0)
@@ -794,7 +795,8 @@ namespace SpaceManager
         {
             if (!initialized)
                 return;
-            var list = Selected();
+            var list = Listing.SelectedItems;
+            bool hasFolder = list.Count != 0 && list.Cast<FileRow>().Any(x => x.Folder);
             Locate.IsEnabled = TagItem.IsEnabled = AskFile.IsEnabled = list.Count == 1 && !reading && !unavailable;
             HeaderSelection.IsEnabled = Listing.Items.Count>0 && !reading;
             HeaderSelection.IsChecked = list.Count==0 ? false : list.Count==Listing.Items.Count ? true : (bool?)null;
@@ -803,8 +805,8 @@ namespace SpaceManager
             SelectionActions.Visibility = list.Count > 0 ? Visibility.Visible : Visibility.Hidden;
             Locate.Visibility = TagItem.Visibility = AskFile.Visibility = Ui.Show(list.Count == 1);
             SelectedNote.Text = list.Count == 0 ? Listing.Items.Count.ToString("N0", Info.Display) + " 项" : $"已选 {list.Count:N0} 项  ·  " +
-                (list.Any(x => x.Folder) ? "含文件夹" : Info.Bytes(list.Sum(x => x.Length)));
-            SelectedNote.Help(SelectedNote.Text + (list.Any(x => x.Folder) ? "\n预览时核算目录大小" : "\nCtrl 或 Shift 多选，双击进入目录"));
+                (hasFolder ? "含文件夹" : Info.Bytes(list.Cast<FileRow>().Sum(x => x.Length)));
+            SelectedNote.Help(SelectedNote.Text + (hasFolder ? "\n预览时核算目录大小" : "\nCtrl 或 Shift 多选，双击进入目录"));
         }
         private void Previous(object s, RoutedEventArgs e)=>BackOne();
         internal bool BackOne()

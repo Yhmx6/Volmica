@@ -57,6 +57,28 @@ namespace SpaceManager.Tests
                 Eq(files.At(files.Top(files.Count-1)),files.Count-1);
                 Require(files.Spots(files.Count-1)==null && files.Height(files.Count-1)==312);
             });
+            Case("EL04 • 首屏预画覆盖每一条可见行，视口边缘保留小数缩放余量",()=>
+            {
+                var apps=Sample(Enumerable.Range(1,163).Select(i=>(long?)(22000000000/Math.Pow(i,1.18))).ToArray());
+                foreach(int width in new[]{316,640,925,1078,1370,1940})
+                {
+                    var plan=new ExpandedLayout(width,apps.Length,apps);
+                    var all=Enumerable.Range(0,plan.Count).SelectMany(plan.Spots).ToArray();
+                    foreach(double height in new[]{320,455,555.2,738.4,854.4,plan.Top(1)-1,plan.Top(1)-.01,plan.Top(plan.Count)})
+                    {
+                        int count=plan.FirstViewCount(all,height);
+                        Require(count>0 && count<=apps.Length);
+                        for(int i=0;i<all.Length;i++)
+                        {
+                            double y=plan.Top(i/plan.PerBand)+all[i].Slot.Top;
+                            Eq(i<count,y<height+1);
+                            if(i>=count)Require(y>=height);
+                        }
+                        var front=all.Take(Math.Min(all.Length,(plan.At(height)+1)*plan.PerBand)).ToArray();
+                        Eq(plan.FirstViewCount(front,height),Math.Min(count,front.Length));
+                    }
+                }
+            });
             Case("EL03 • 密集单屏最小边裁切后按可见面积核对容量",()=>{
                 foreach(int n in new[]{3,7,9,10,27,58,91,180})
                 {

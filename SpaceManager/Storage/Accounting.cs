@@ -4,6 +4,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Threading;
 using System.Diagnostics;
+using System.Runtime.InteropServices;
 
 namespace SpaceManager
 {
@@ -69,16 +70,21 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     continue;
                 }
                 children.Clear();
-                // 增量通过键维护 touched。全量只有人工规则和文件登记需要解码每个子项的身份字符串。
-                bool readKeys=!all || classifier.NeedsChildKeys(folder);
+                // 无人工规则及登记文件时，局部核对只需要旧分类。仅在分类改变时，
+                // 在同一事务内把对应的文件身份交给硬链接核对，不逐项解码未变的键。
+                bool needKeys=classifier.NeedsChildKeys(folder);
+                bool tagOnly=!all && !needKeys;
+                bool fresh=staging && all && !needKeys;
                 const string scope=" FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1 AND skip IS NULL ORDER BY n";
-                bool fresh=staging && all && !readKeys;
-                db.Read(fresh?"SELECT n,name,folder,marker"+scope:"SELECT n,name,folder,marker,k,tag,bill"+scope,r=>
+                string query=fresh?"SELECT n,name,folder,marker"+scope:
+                    tagOnly?"SELECT n,name,folder,marker,tag"+scope:"SELECT n,name,folder,marker,k,tag,bill"+scope;
+                db.Read(query,r=>
                 {
                     if((children.Count&255)==0)token.ThrowIfCancellationRequested();
                     var child=new IndexedChild{Id=r.GetInt64(0),Name=r.GetString(1),Folder=r.GetInt32(2)==1,
                         Marker=r.IsDBNull(3)?"":r.GetString(3)};
-                    if(!fresh)
+                    if(tagOnly)child.Tag=r.GetInt64(4);
+                    else if(!fresh)
                     {
                         child.Key=r.GetString(4);child.Tag=r.GetInt64(5);child.Bill=r.GetInt64(6);
                     }
@@ -98,7 +104,7 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     if(child.Tag!=tag || all && child.Bill!=tag)
                     {
                         db.AssignEntry(g,child.Id,tag);
-                        if(!all)db.Exec("INSERT OR IGNORE INTO touched VALUES($0)",child.Key);
+                        if(!all)db.TouchEntry(g,child.Id);
                     }
                     if(staging && (steps>=24576 || (steps&255)==0 && commit.ElapsedMilliseconds>=450))
                     {
@@ -119,32 +125,54 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
             Summarize(db,g,staging,token,progress,patchRoot);
             db.Phase?.Invoke("summarized");
         }
-        private static IEnumerable<string> TouchedKeys(IndexSql db)
+        private static IEnumerable<string> TouchedKeys(IndexSql db,long g,bool all)
         {
             // 同一事务内 touched 到此已固定。用主键续读，避免一次持有全部文件身份。
+            // 批量改归属可能触及数千项。只剩一个有效路径且已经按其分类计量时，
+            // Apply 没有任何字段要改。多路径、主路径刚被移除后未重新计量的行、旧库空值及异常类型仍逐一读取。
+            bool filter=!all && db.Long("SELECT 1 FROM touched LIMIT 1 OFFSET 127")!=0;
+            const string pending=@"SELECT k FROM touched t WHERE t.k>$0 AND (
+ SELECT count(*)>1 OR max(e.tag IS NOT e.bill OR typeof(e.n)<>'integer' OR typeof(e.p)<>'integer'
+  OR typeof(e.tag)<>'integer' OR typeof(e.bill)<>'integer' OR typeof(e.changed)<>'integer'
+  OR typeof(e.bytes)<>'integer' OR typeof(e.logical)<>'integer' OR typeof(e.links)<>'integer')
+ FROM entry e INDEXED BY by_identity WHERE e.g=$1 AND e.k=t.k AND e.k<>'' AND e.folder=0 AND e.skip IS NULL)
+ ORDER BY t.k LIMIT 1024";
             var page=new List<string>(1024);
             string after="";
             do
             {
                 page.Clear();
-                db.Read("SELECT k FROM touched WHERE k>$0 ORDER BY k LIMIT 1024",r=>page.Add(r.GetString(0)),after);
+                if(filter)db.Read(pending,r=>page.Add(r.GetString(0)),after,g);
+                else db.Read("SELECT k FROM touched WHERE k>$0 ORDER BY k LIMIT 1024",r=>page.Add(r.GetString(0)),after);
                 foreach(var key in page)yield return key;
                 if(page.Count!=1024)yield break;
                 after=page[page.Count-1];
             }while(true);
         }
+        private readonly record struct LinkDetail(long Id,long Parent,long Tag,long Bytes,long Bill,long Changed,long Logical,long Links)
+        {
+            internal bool NewerThan(LinkDetail other)=>Changed>other.Changed || Changed==other.Changed && Id>other.Id;
+        }
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly record struct LinkInput(long Id,long Changed,long Bill,long Charge);
+        [StructLayout(LayoutKind.Sequential)]
+        private readonly record struct LinkGroup(long Start,long Latest,long End,long Charge);
         private static bool ResolveLinks(IndexSql db,long g,Definitions defs,bool all,CancellationToken token)
         {
             bool rootChanged=false;
             // 先从身份索引筛出重复键，再在下方核对有效文件。唯一键不必逐个回表。
             if(all)db.Exec(@"INSERT OR IGNORE INTO touched SELECT k FROM entry INDEXED BY by_identity WHERE g=$0 AND k<>'' GROUP BY k HAVING count(*)>1",g);
-            var links=new List<(long Id,long Parent,long Tag,long Bytes,long Bill,long Changed,long Logical,long Links)>();
-            foreach(string key in TouchedKeys(db))
+            var links=new List<LinkDetail>();
+            bool native=RustKernel.Enabled(RustKernel.Links);
+            var batch=native?new List<LinkDetail>():null;
+            var input=native?new List<LinkInput>():null;
+            var groups=native?new List<LinkGroup>():null;
+            foreach(string key in TouchedKeys(db,g,all))
             {
                 token.ThrowIfCancellationRequested();
                 links.Clear();
                 db.Read(@"SELECT n,p,tag,bytes,bill,changed,logical,links FROM entry INDEXED BY by_identity WHERE g=$0 AND k=$1 AND k<>'' AND folder=0 AND skip IS NULL ORDER BY n",
-                    r=>links.Add((r.GetInt64(0),r.GetInt64(1),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5),r.GetInt64(6),r.GetInt64(7))),g,key);
+                    r=>links.Add(new LinkDetail(r.GetInt64(0),r.GetInt64(1),r.GetInt64(2),r.GetInt64(3),r.GetInt64(4),r.GetInt64(5),r.GetInt64(6),r.GetInt64(7))),g,key);
                 if(links.Count==0)continue;
                 long bill=links[0].Tag;
                 if(links.Count>1)
@@ -157,14 +185,56 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                         bill=defs.Index(Ownership.Shared("同一文件多个路径","同卷文件标识相同，跨对象只记一次。",parties));
                     }
                 }
-                // 后写入的路径可能只有别名。把最新属性同步到所有路径，原主记账行也要重新汇总。
-                var latest=links[0];
-                for(int i=1;i<links.Count;i++)
-                    if(links[i].Changed>latest.Changed || links[i].Changed==latest.Changed && links[i].Id>latest.Id)
-                        latest=links[i];
-                foreach(var link in links)
+                if(!native || links.Count>8192){Apply(links,0,links.Count,bill,-1);continue;}
+                if(batch.Count+links.Count>8192)Flush();
+                groups.Add(new LinkGroup(batch.Count,-1,batch.Count+links.Count,bill));
+                batch.AddRange(links);
+                for(int i=0;i<links.Count;i++)
+                    input.Add(new LinkInput(links[i].Id,links[i].Changed,links[i].Bill,i==0?bill:0));
+            }
+            if(native)Flush();
+            return rootChanged;
+
+            void Flush()
+            {
+                if(groups.Count==0)return;
+                var result=new LinkGroup[groups.Count];
+                int n=RustKernel.Process(RustKernel.Links,MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(input)),
+                    MemoryMarshal.AsBytes(result.AsSpan()),token);
+                bool valid=n==groups.Count;
+                for(int j=0;valid && j<n;j++)
                 {
-                    var charge=link.Id==links[0].Id?bill:0;
+                    var r=result[j];
+                    valid=r.Start==groups[j].Start && r.End==groups[j].End && r.Charge==groups[j].Charge &&
+                        r.Latest>=r.Start && r.Latest<r.End;
+                    // 边界合法的编号仍可能指向旧属性。写入前核对时间和同时间下的编号优先级。
+                    if(valid)
+                    {
+                        var latest=batch[(int)r.Latest];
+                        for(int i=(int)r.Start;i<r.End;i++)
+                            if(batch[i].NewerThan(latest)){valid=false;break;}
+                    }
+                }
+                for(int j=0;j<groups.Count;j++)
+                {
+                    token.ThrowIfCancellationRequested();
+                    var r=valid?result[j]:groups[j];
+                    Apply(batch,(int)r.Start,(int)r.End,r.Charge,(int)r.Latest);
+                }
+                batch.Clear();groups.Clear();input.Clear();
+            }
+
+            // 每个卷、每个实体单独按 n 升序。主计费路径与最新属性来源可能不同。
+            void Apply(List<LinkDetail> rows,int start,int end,long bill,int source)
+            {
+                var latest=rows[source<0?start:source];
+                if(source<0)
+                    for(int i=start+1;i<end;i++)
+                        if(rows[i].NewerThan(latest))latest=rows[i];
+                for(int i=start;i<end;i++)
+                {
+                    var link=rows[i];
+                    var charge=i==start?bill:0;
                     if(charge==link.Bill && link.Bytes==latest.Bytes && link.Logical==latest.Logical && link.Links==latest.Links &&
                        link.Changed==latest.Changed)continue;
                     db.Exec("UPDATE entry SET bill=$2,bytes=$3,logical=$4,changed=$5,links=$6 WHERE g=$0 AND n=$1",
@@ -173,7 +243,6 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                     if(link.Parent==1)rootChanged=true;
                 }
             }
-            return rootChanged;
         }
 
         // 只读出本次处理的一级子目录，改动前减、改动后加，计算每个归属在根目录的净变化。
@@ -209,18 +278,15 @@ INSERT INTO roll(g,n,t,bytes,logical,files)
                 db.Exec(@"CREATE TEMP TABLE root_delta(t INTEGER PRIMARY KEY,bytes INTEGER,logical INTEGER,files INTEGER);
 INSERT INTO root_delta(t,bytes,logical,files) "+BranchTotals,g);
             var sw=Stopwatch.StartNew();int count=0;
+            RollBatch batch=null;
             foreach(var dir in ids)
             {
                 token.ThrowIfCancellationRequested();
                 if(patchRoot && dir==1 && ApplyRootDelta(db,g))continue;
-                db.Exec(@"DELETE FROM roll WHERE g=$0 AND n=$1;
+                if(!RustKernel.Enabled(RustKernel.Totals) || !TryTotals(db,g,dir,token,batch??=new RollBatch()))
+                    db.Exec(@"DELETE FROM roll WHERE g=$0 AND n=$1;
 INSERT INTO roll(g,n,t,bytes,logical,files)
-SELECT $0,$1,t,sum(bytes),sum(logical),sum(files) FROM (
- SELECT bill t,bytes,logical,1 files FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1 AND bill>0
- UNION ALL
- SELECT r.t,r.bytes,r.logical,r.files FROM entry c INDEXED BY by_parent CROSS JOIN roll r ON r.g=c.g AND r.n=c.n
- WHERE c.g=$0 AND c.p=$1 AND c.folder=1
-) GROUP BY t;",g,dir);
+SELECT $0,$1,t,sum(bytes),sum(logical),sum(files) FROM ("+RollInput+") GROUP BY t;",g,dir);
                 if(staging && ++count%4000==0){db.Commit();db.Begin();}
                 if(sw.ElapsedMilliseconds>240)
                 {
@@ -228,6 +294,67 @@ SELECT $0,$1,t,sum(bytes),sum(logical),sum(files) FROM (
                     sw.Restart();
                 }
             }
+        }
+        internal const string RollInput=@"SELECT bill t,bytes,logical,1 files FROM entry INDEXED BY by_parent WHERE g=$0 AND p=$1 AND bill>0
+ UNION ALL
+ SELECT r.t,r.bytes,r.logical,r.files FROM entry c INDEXED BY by_parent CROSS JOIN roll r ON r.g=c.g AND r.n=c.n
+ WHERE c.g=$0 AND c.p=$1 AND c.folder=1";
+        [StructLayout(LayoutKind.Sequential)]
+        internal readonly record struct RollRow(long Tag,long Bytes,long Logical,long Files);
+        private sealed class RollBatch
+        {
+            internal readonly List<RollRow> Rows=new();
+            internal RollRow[] Result=Array.Empty<RollRow>();
+            private readonly Dictionary<long,(long Bytes,long Logical,long Files)> remaining=new();
+
+            // 在替换原账目前按标签逐项扣回，防止有效长度掩盖错误数值或漏组。
+            internal bool Matches(ReadOnlySpan<RollRow> output,CancellationToken token)
+            {
+                remaining.Clear();
+                long last=0;
+                foreach(var item in output)
+                {
+                    if(item.Tag<=last || item.Bytes<0 || item.Logical<0 || item.Files<=0)return false;
+                    remaining.Add(item.Tag,(item.Bytes,item.Logical,item.Files));
+                    last=item.Tag;
+                }
+                int step=0;
+                foreach(var row in Rows)
+                {
+                    if((step++&255)==0)token.ThrowIfCancellationRequested();
+                    if(!remaining.TryGetValue(row.Tag,out var sum) || row.Bytes<0 || row.Logical<0 || row.Files<=0 ||
+                       row.Bytes>sum.Bytes || row.Logical>sum.Logical || row.Files>sum.Files)return false;
+                    if(row.Files==sum.Files)
+                    {
+                        if(row.Bytes!=sum.Bytes || row.Logical!=sum.Logical)return false;
+                        remaining.Remove(row.Tag);
+                    }
+                    else remaining[row.Tag]=(sum.Bytes-row.Bytes,sum.Logical-row.Logical,sum.Files-row.Files);
+                }
+                return remaining.Count==0;
+            }
+        }
+
+        private static bool TryTotals(IndexSql db,long g,long dir,CancellationToken token,RollBatch batch)
+        {
+            // 仍由 C# 在同一事务内读写，仅借出当前目录的整数。无效输入及溢出走原 SQL。
+            var rows=batch.Rows;
+            rows.Clear();
+            if(!db.ReadRollRows(g,dir,rows,token) || rows.Count==0)return false;
+            if(batch.Result.Length<rows.Count)batch.Result=new RollRow[rows.Capacity];
+            var result=batch.Result.AsSpan(0,rows.Count);
+            result.Clear();
+            int n=RustKernel.Process(RustKernel.Totals,MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(rows)),
+                MemoryMarshal.AsBytes(result),token);
+            if(n<1 || n>result.Length || !batch.Matches(result[..n],token))return false;
+            db.Exec("DELETE FROM roll WHERE g=$0 AND n=$1",g,dir);
+            for(int i=0;i<n;i++)
+            {
+                token.ThrowIfCancellationRequested();
+                var r=result[i];
+                db.Exec("INSERT INTO roll(g,n,t,bytes,logical,files) VALUES($0,$1,$2,$3,$4,$5)",g,dir,r.Tag,r.Bytes,r.Logical,r.Files);
+            }
+            return true;
         }
         internal const int PositionLimit=180;
         private static IEnumerable<StoragePart> Compact(IEnumerable<StoragePart> original)

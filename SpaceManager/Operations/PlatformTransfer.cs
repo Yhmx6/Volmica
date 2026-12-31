@@ -4,7 +4,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Threading;
 using System.Runtime.InteropServices;
-using System.Web.Script.Serialization;
+using System.Text.Json.Serialization;
 
 namespace SpaceManager
 {
@@ -29,7 +29,7 @@ namespace SpaceManager
         public bool VerifiedLocation {get;set;}
         public long ConfirmedAt {get;set;}
         public bool Abandoned {get;set;}
-        [ScriptIgnore] public string Summary=>(Ntfs.Root(PreviousPath).TrimEnd('\\'))+" → "+
+        [JsonIgnore] public string Summary=>(Ntfs.Root(PreviousPath).TrimEnd('\\'))+" → "+
             TargetRoot.TrimEnd('\\')+"  ·  "+Info.Bytes(Current??Before,2);
     }
 

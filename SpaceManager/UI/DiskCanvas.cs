@@ -28,11 +28,47 @@ namespace SpaceManager
             int x=Math.Max(1,(int)(r.Width/95)),y=Math.Max(1,(int)(r.Height/77));
             return Math.Min(180,Math.Max(1,x*y));
         }
+        internal (int perBand,int size) FileWindow(Size? viewport)
+        {
+            var area=Plot(viewport??RenderSize);
+            int perBand=3*SpaceManager.ExpandedLayout.Columns(ExpandedMap.InnerWidth(area.Width));
+            // 首尾各有可能只露出部分行。只读一段视口，不突破存储层的单次上限。
+            int bands=1+(int)Math.Ceiling(area.Height/SpaceManager.ExpandedLayout.FileBandHeight);
+            return (perBand,Math.Min(512,perBand*bands));
+        }
+        internal static bool SameProjects(SpaceLeaf[] before,SpaceLeaf[] after)
+        {
+            if(before==null || after==null || before.Length!=after.Length)return false;
+            for(int i=0;i<before.Length;i++)
+            {
+                var a=before[i];var b=after[i];
+                // 合并视图的 Id 含跨分类序号，其他分类增减不改变当前目录的身份。
+                if(a.Origin!=b.Origin)return false;
+                if(a.Source is OneScreenLayout.Overflow left && b.Source is OneScreenLayout.Overflow right &&
+                    left.First==right.First && left.Count==right.Count)continue;
+                if(a.Source is not StoragePart p || b.Source is not StoragePart q || p.Kind!=Kind.Project ||
+                    q.Kind!=Kind.Project || p.Owner!=q.Owner || string.IsNullOrEmpty(p.Owner) ||
+                    p.Path!=q.Path || string.IsNullOrEmpty(p.Path))return false;
+            }
+            return true;
+        }
         internal void Expand(DriveData data,string level,long count,int anchor,
             Func<int,int,System.Threading.CancellationToken,System.Threading.Tasks.Task<SpaceLeaf[]>> load,
-            SpaceLeaf[] items=null,double fraction=0,Size? viewport=null)
+            SpaceLeaf[] items=null,double fraction=0,Size? viewport=null,
+            SpaceLeaf[] initial=null,int initialOffset=0,
+            Func<SpaceLeaf[],System.Threading.CancellationToken,System.Threading.Tasks.Task<SpaceLeaf[]>> posters=null,
+            bool refreshProjects=false)
         {
             PageObjects=Array.Empty<SpaceLeaf>();PageNote="";FitAll=false;
+            // 项目不能按显示名或序号复用。只要卷、归属、目录或顺序变化，就重新建立交互控件。
+            if(refreshProjects && level==Kind.Project && posters!=null && Expanded!=null && Group?.Name==level &&
+                Data?.Disk.Id==data.Disk.Id && SameProjects(Group.Items,items) && Expanded.TryRefresh(items,load))
+            {
+                Data=data;Group=data.Group(level);
+                Expanded.RefreshProjects(posters);
+                RefreshValues();
+                return;
+            }
             if(Expanded!=null && items!=null && (level is Kind.App or Kind.Game) &&
                 Data?.Disk.Id==data.Disk.Id && Group?.Name==level && Group.Items.Length==items.Length &&
                 Group.Items.Zip(items,(a,b)=>Info.CI.Equals(a.Id,b.Id) && Info.CI.Equals(a.Origin,b.Origin) &&
@@ -50,16 +86,40 @@ namespace SpaceManager
             }
             Bind(data,level,false,null,"",false);
             if(Layer!=null){Children.Remove(Layer);Layer=null;}
-            Expanded=new ExpandedMap(count,anchor,load,Tiles,leaf=>{
-                var node=SpaceNode.One(leaf);
-                var tile=new SpaceTile(node,Desk.Focus,false,false){Basis=Group?.Bytes??0};
-                DescribeTile(tile,node);Attach(tile);
-                return tile;
-            },items,fraction);
+            var reuse=TakeFirstBands(data,level,items,anchor);
+            var area=Plot(viewport??RenderSize).Size;
+            var prepared=TakePreview(Group,area,anchor);
+            if(reuse!=null || items!=Group?.Items || count!=items?.Length || load!=null || posters!=null ||
+                initial!=null || fraction!=0)prepared=null;
+            Expanded=prepared?.Viewer??new ExpandedMap(count,anchor,load,Tiles,CreateExpandedTile,
+                items,fraction,initial,initialOffset,posters,UpdateExpandedTile,reuse);
+            if(viewport is Size next && level==Kind.App && data.Disk.Id==VolumeScreen.EveryDisk &&
+                Field!=null && !Sliding && !Resizing && GlassArt.Active && next.Width==RenderSize.Width)
+                SetField(Field.ShiftDown(RenderSize.Height-next.Height,PreviousField));
             Children.Insert(0,Expanded);
-            // 本地应用与游戏已在内存，首屏与旧视图在同一帧交接，不等滚动计时器。
-            if(items!=null && (level is Kind.App or Kind.Game))Expanded.Prime(Plot(viewport??RenderSize).Size);
+            TrackFirstBands(data,level,items);
+            // 可见数据与旧视图在同一帧交接。项目封面和邻带不阻塞正文。
+            preparedTiles=prepared?.Tiles;
+            try{Expanded.Prime(area,prepared?.Layout);}
+            finally{preparedTiles=null;}
             InvalidateMeasure();
+        }
+        private Dictionary<SpaceLeaf,SpaceTile> preparedTiles;
+        private SpaceTile CreateExpandedTile(SpaceLeaf leaf)
+        {
+            if(preparedTiles==null || !preparedTiles.TryGetValue(leaf,out var tile))
+            {
+                tile=new SpaceTile(SpaceNode.One(leaf),Desk.Focus,false,false,Expanded){Basis=Group?.Bytes??0};
+                DescribeTile(tile,tile.Node);
+            }
+            Attach(tile);
+            return tile;
+        }
+        private void UpdateExpandedTile(SpaceTile tile,SpaceLeaf leaf)
+        {
+            var node=SpaceNode.One(leaf);
+            tile.UpdateNode(node,Group?.Bytes??0);
+            DescribeTile(tile,node);
         }
         internal DetailLines Lines;
         internal Rect Region,Free,SummaryBox;
@@ -68,6 +128,7 @@ namespace SpaceManager
         internal bool CategorySummary=>!Overview && Group!=null && CompareGroup!=null;
         internal Action<SpaceNode> Open;
         internal Action Reconcile;
+        internal Action BrowseOther;
         internal bool Automatic,ExpandedLayout,FitAll;
         internal readonly MapButton OtherUsed=new MapButton();
         internal readonly MapLight Light;
@@ -89,11 +150,16 @@ namespace SpaceManager
         internal readonly MapButton freeInfo = new MapButton();
         private readonly GlassLens freeLens = new GlassLens(), otherLens = new GlassLens();
         internal GlassField Field { get; private set; }
+        // 总览和展开的侧栏只差一行路径高度。保留上一次取景，用于同一底片的往返。
+        internal GlassField PreviousField { get; private set; }
         internal void SetField(GlassField field)
         {
             if (field==Field) return;
+            PreviousField=!Resizing && Data?.Disk.Id==VolumeScreen.EveryDisk && field?.SamePhoto(Field)==true ? Field:null;
             Field = field;
-            foreach(var tile in Tiles) tile.InvalidateVisual();
+            // 滚动地图的底片只由视口投影。重采样时无需让每块文字和图标再绘制一遍。
+            if(Expanded!=null && GlassArt.Active)Expanded.InvalidateVisual();
+            else foreach(var tile in Tiles)tile.InvalidateVisual();
             freeInfo.InvalidateVisual();
             OtherUsed.InvalidateVisual();
         }
@@ -116,10 +182,11 @@ namespace SpaceManager
             freeInfo.Click+=(s,e)=>Reconcile?.Invoke();
             freeInfo.Draw=PaintFree;
             OtherUsed.Draw=PaintOther;
-            OtherUsed.Click+=(s,e)=>{if(CategorySummary)CompareGroup();else Reconcile?.Invoke();};
+            OtherUsed.Click+=(s,e)=>{if(CategorySummary)CompareGroup();else (BrowseOther??Reconcile)?.Invoke();};
         }
         internal void Bind(DriveData data,string level,bool tail,IEnumerable<SpaceLeaf> hits,string search,bool animate)
         {
+            if(Data!=data || level!="" && level!=Kind.App || hits!=null)DiscardPreview();
             Data=data;
             Group=Data?.Group(level);
             query=search??"";
@@ -199,6 +266,7 @@ namespace SpaceManager
         // 身份集合不变时保留现有 Button、焦点、顺序和材质。结构变化不播放入场动效。
         internal void Patch(DriveData next, string level)
         {
+            DiscardPreview();
             var group = next.Group(level);
             var nodes = group == null ? next.Primary : DriveData.Visible(group, shown);
             if (Lines == null && Layer != null && Tiles.Count == nodes.Count &&
@@ -228,12 +296,13 @@ namespace SpaceManager
             Bind(next, level, Remainder != null, null, "", false);
             if (Lines != null) Lines.Move(page - Lines.Page);
         }
-        private void DescribeTile(SpaceTile tile, SpaceNode n,UsageSplit split=null)
+        private void DescribeTile(SpaceTile tile, SpaceNode n,UsageSplit split=null,SpaceNode openingGroup=null)
         {
+            var group=openingGroup??Group;
             string hint = tile.BaseHint;
             if(n.Leaf?.Source is OneScreenLayout.Overflow)hint="点击从剩余项目开始滚动浏览";
             if(CategoryOnly && n.Key=="tail")hint="点击打开本盘完整的"+Kind.Display(Group.Name)+"分类";
-            if (Overview)
+            if (openingGroup==null && Overview)
             {
                 string action = n.Name == Kind.Residual && !Data.Classified ? "建立文件索引，核对本盘" : "点击查看明细";
                 split??=Data.Split;
@@ -242,7 +311,7 @@ namespace SpaceManager
                 hint = Kind.Display(n.Name) + "   " + tile.CardValue + "   " + percent + "\n" + action;
             }
             else
-                hint = n.Name + "   " + tile.CardValue + "   " + Desk.Percent(n.Bytes, Group.Bytes) + "（占当前" + Kind.Display(Group.Name) + "）\n" + hint;
+                hint = n.Name + "   " + tile.CardValue + "   " + Desk.Percent(n.Bytes, group.Bytes) + "（占当前" + Kind.Display(group.Name) + "）\n" + hint;
             if(n.Leaf?.OriginLabel?.Length>0)hint+="\n所在磁盘  "+n.Leaf.OriginLabel;
             if(!CategoryOnly && MapSelection.FromTile(Data?.Disk,n)!=null)
                 hint+="\n拖到顶部其他磁盘，选择目标目录并预览。混合目录需先选择具体内容。";
@@ -267,6 +336,7 @@ namespace SpaceManager
         }
         private void Recompose(Size view)
         {
+            ParkFirstBands();
             Expanded?.Stop();Expanded=null;
             Layer?.Stop();
             ParkLayer();
@@ -446,7 +516,7 @@ namespace SpaceManager
                 OtherUsed.InvalidateVisual();return;
             }
             var s=Data.Split;
-            OtherUsed.Describe("其他已用 "+Info.Bytes(s.Other,2)+"，查看构成",
+            OtherUsed.Describe("其他已用 "+Info.Bytes(s.Other,2)+"，查看文件和构成",
                 s.Inconsistent?"文件与整卷读数不一致，点击查看核对方式。":
                 !s.Other.HasValue?"整卷读数或文件索引不完整，点击查看各盘状态。":
                 $"磁盘已用 {Info.Bytes(s.Used,2)} 减去主页分类合计 {Info.Bytes(s.Visible,2)}\n"+
@@ -497,7 +567,7 @@ namespace SpaceManager
             string value=s.Inconsistent || !s.Other.HasValue?"待核对":UsageSplit.Comparable(s.Other,s.Used);
             double digits=Math.Min(22,Math.Max(11,(w-24)/Math.Max(6,value.Length)/.6));
             double icon=h<112?0:Math.Min(Math.Min(w*.29,56),h*.26);
-            int count=BarCount(h);
+            int count=BarCount(h,distribution.Length);
             double mid=(h-count*37)/2+(icon>0?icon*.56+4:0);
             if (icon > 0)
             {
@@ -509,7 +579,7 @@ namespace SpaceManager
             }
             Write(dc,"其他已用",6,mid-fs*.75,w-12,fs,ink,px,Strong,TextAlignment.Center);
             WriteQuantity(dc,value,w*.5,mid+digits*.63,w-14,digits,ink,px,Strong);
-            PaintBars(dc,count,w,mid+digits*.63+35,px,ink);
+            PaintBars(dc,count,w,mid+digits*.63+35,px,ink,distribution);
         }
         private void PaintFree(DrawingContext dc,double w,double h,double px)
         {
@@ -517,6 +587,7 @@ namespace SpaceManager
             PaintFreeSurface(dc,w,h,px);
             PaintFreeReading(dc,w,h,px);
         }
+        private static Color FreeTint=>Brush(Desk.Dark?"#275264":"#A4CCD2").Color;
         internal void PaintFreeSurface(DrawingContext dc,double w,double h,double px)
         {
             var r=new Rect(4,4,w-8,h-8);
@@ -535,7 +606,7 @@ namespace SpaceManager
                 var bounds=r;
                 bounds.Offset(Free.X,Free.Bottom-h);
                 double curve=GlassArt.Corner(r);
-                freeLens.Draw(dc,r,curve,px,Brush(Desk.Dark?"#275264":"#A4CCD2").Color,bounds,Field,true,freeInfo.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
+                freeLens.Draw(dc,r,curve,px,FreeTint,bounds,Field,true,freeInfo.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
             }
             else
             {
@@ -557,7 +628,20 @@ namespace SpaceManager
             var ink=SystemParameters.HighContrast?SystemColors.WindowTextBrush:Desk.Ink;
             bool detailed=GlassArt.Active && MapFinish.For(this)?.Mode is "color" or "picture";
             var dim=SystemParameters.HighContrast?ink:detailed?Brush(Desk.Dark?"#F2F7FF":"#243249"):Desk.Dim;
-            reading.Paint(dc,w,h,px,ink,dim);
+            if(!GlassArt.Active || Resizing || SystemParameters.HighContrast)
+            {
+                reading.Paint(dc,w,h,px,ink,dim);
+                return;
+            }
+            var key=(w,h,px,Desk.Dark,(Brush)ink,(Brush)dim,reading.Total,reading.Used,reading.Available);
+            if(capacityText==null || capacityKey!=key)
+            {
+                var drawing=new DrawingGroup();
+                using(var copy=drawing.Open())reading.Paint(copy,w,h,px,ink,dim);
+                capacityText=drawing;
+                capacityKey=key;
+            }
+            dc.DrawDrawing(capacityText);
         }
         private void PaintTrash(DrawingContext dc,double w,double h,double px)
         {

@@ -15,7 +15,7 @@ namespace SpaceManager
     {
         private static byte[] Context(WorkPlan job,PlanItem item)
         {
-            string binding=Info.Json(new {version="cache-return-v1",job.Id,job.Type,job.RuleId,job.RuleVersion,job.FormatStamp,
+            string binding=JsonContract.RecoveryBinding(new {version="cache-return-v1",job.Id,job.Type,job.RuleId,job.RuleVersion,job.FormatStamp,
                 item.SourceVolume,item.Source,item.ParentKey,item.Count,item.Allocated,item.Length,
                 files=item.Files.Select(f=>new{f.Key,f.Folder,f.Relative,f.Size,f.Created,f.Digest}).ToArray()});
             using var sha=SHA256.Create();

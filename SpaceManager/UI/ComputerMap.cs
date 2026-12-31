@@ -206,7 +206,7 @@ namespace SpaceManager
                 Render(false);Map.Lines?.Move(p.Page-Map.Lines.Page);
             }
         }
-        internal void ShowDisks(bool browse,IReadOnlyList<SpaceEvidence> reports=null)
+        internal void ShowDisks(bool browse,IReadOnlyList<SpaceEvidence> reports=null,bool showFiles=false)
         {
             var panel=new StackPanel();
             var snapshot=Host.Data;
@@ -230,6 +230,7 @@ namespace SpaceManager
                 "在线 "+all.Included+" 块    ·    总容量 "+Info.Bytes(all.Disk.Total)+"    ·    可用 "+Info.Bytes(all.Disk.Available),"Body","Ink",15).AddTo(panel);
             if(!browse)
             {
+                if(showFiles)Host.AddOtherFiles(panel,EveryDisk);
                 SummaryOutsideMap(panel,all,reports);
                 Ui.Section("逐盘查看").AddTo(panel);
             }

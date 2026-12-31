@@ -51,7 +51,7 @@ namespace SpaceManager
                 int mine=++revision;
                 ImageSource art=null;
                 if(software)art=await Icons.ForOwner(owner,Data);
-                else if(leaf.Source is StoragePart part)art=await ContentPreview.Get(part.Poster??part.Entry,160);
+                else if(leaf.Source is StoragePart part)art=await ContentPreview.Visible(this,part.Poster??part.Entry,160);
                 if(shuttingDown || mine!=revision)return;
                 if(software)
                 {

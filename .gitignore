@@ -5,6 +5,7 @@ dist/
 *.suo
 *.csproj.user
 .vs/
+/Native/target/
 .idea/
 .cache/
 *.db

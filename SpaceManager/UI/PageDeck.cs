@@ -32,6 +32,7 @@ namespace SpaceManager
 
         private void InvalidatePages()
         {
+            otherFilesChanged?.Invoke();
             fresh.Clear();
             if(views.TryGetValue(PageId.Home,out var x))
             {
@@ -74,6 +75,7 @@ namespace SpaceManager
                 SkinPreview.Draw(skin,dark,MapStyle);
                 return true;
             }
+            if(warmViews.TryGetValue(PageId.Personalization,out var appearance) && ((SettingsView)appearance).WarmAppearance())return true;
             if(warmViews.TryGetValue(PageId.Settings,out var settings) && ((SettingsView)settings).WarmGroup())return true;
             return !views.ContainsKey(PageId.Apps) && Home.WarmRows();
         }

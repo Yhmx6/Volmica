@@ -39,10 +39,10 @@
   <Button x:Name="OpenBin" Style="{StaticResource ToolIcon}" Click="OpenBinClick" AutomationProperties.Name="打开回收站" ToolTip="打开回收站">
    <local:ToolGlyph Symbol="Trash"/>
   </Button>
-  <Grid Margin="0,0,0,10">
-   <TextBox x:Name="Find" AutomationProperties.Name="搜索文件名或任务状态" Padding="33,5,114,5" VerticalContentAlignment="Center"/>
-   <local:ToolGlyph Symbol="Search" Foreground="{DynamicResource Dim}" Width="17" Height="17" HorizontalAlignment="Left" Margin="11,0"/>
-   <TextBlock x:Name="Placeholder" Margin="34,0,100,0" Style="{StaticResource Hint}" IsHitTestVisible="False" Text="搜索记录"/>
+  <Grid Style="{StaticResource WorkspaceToolbar}">
+   <TextBox x:Name="Find" AutomationProperties.Name="搜索文件名或任务状态" Padding="32,5,112,5" VerticalContentAlignment="Center"/>
+   <local:ToolGlyph Symbol="Search" Foreground="{DynamicResource Dim}" Width="16" Height="16" HorizontalAlignment="Left" Margin="12,0"/>
+   <TextBlock x:Name="Placeholder" Margin="32,0,100,0" Style="{StaticResource Hint}" IsHitTestVisible="False" Text="搜索记录"/>
    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,0,12,0">
     <Button x:Name="Clear" Click="ClearClick" Style="{StaticResource ToolIcon}" AutomationProperties.Name="清空搜索" ToolTip="清空搜索" Visibility="Collapsed">
      <local:ToolGlyph Symbol="Close" Width="15" Height="15"/>
@@ -56,10 +56,10 @@
     <ListBox.ItemTemplate>
      <DataTemplate>
       <StackPanel>
-       <TextBlock Text="{Binding Day}" Margin="16,12,15,2" Style="{StaticResource ColumnLabel}" Visibility="{Binding ShowDay}"/>
+       <TextBlock Text="{Binding Day}" Margin="12,12,12,4" Style="{StaticResource ColumnLabel}" Visibility="{Binding ShowDay}"/>
        <Button Click="OpenJob" Style="{StaticResource JobLink}" AutomationProperties.Name="{Binding Description}" ToolTip="{Binding Description}">
         <Grid>
-         <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition/><ColumnDefinition Width="102"/><ColumnDefinition Width="70"/><ColumnDefinition Width="25"/></Grid.ColumnDefinitions>
+         <Grid.ColumnDefinitions><ColumnDefinition Width="40"/><ColumnDefinition/><ColumnDefinition Width="104"/><ColumnDefinition Width="72"/><ColumnDefinition Width="24"/></Grid.ColumnDefinitions>
          <Grid.RowDefinitions><RowDefinition/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
          <Border Width="32" Height="32" CornerRadius="{DynamicResource TagRadius}" HorizontalAlignment="Left">
           <Border.Style>

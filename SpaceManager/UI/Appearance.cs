@@ -28,7 +28,13 @@ namespace SpaceManager
         internal static bool PreferredDark(Store db, SkinKind skin) =>
             db.Flag("night." + skin, DefaultDark(skin));
 
-        internal static void Load(Store db)
+        internal static void Load(Store db) => Load(db, false);
+        internal static void Load(Store db, bool deferPaper)
+        {
+            var (skin,dark)=ReadTheme(db);
+            Apply(skin,dark,deferPaper);
+        }
+        internal static (SkinKind Skin,bool Dark) ReadTheme(Store db)
         {
             var skin = db.Get("skin") switch
             {
@@ -36,12 +42,22 @@ namespace SpaceManager
                 nameof(SkinKind.Gilt) => SkinKind.Gilt,
                 _ => SkinKind.Glass
             };
-            Apply(skin, db.Flag("night", PreferredDark(db, skin)));
+            return (skin,db.Flag("night",PreferredDark(db,skin)));
         }
 
         internal static SolidColorBrush Raw(string color)
         {
-            var b = (SolidColorBrush)new BrushConverter().ConvertFromString(color);
+            // 主题中重复出现的 #RRGGBB、#AARRGGBB 不需要经过通用的 XAML 类型转换。
+            // 简写、命名颜色和其他 WPF 语法仍交给原转换器。
+            SolidColorBrush b;
+            if(color?.Length is 7 or 9 && color[0]=='#' &&
+                uint.TryParse(color.AsSpan(1),System.Globalization.NumberStyles.AllowHexSpecifier,
+                    System.Globalization.CultureInfo.InvariantCulture,out uint value))
+            {
+                byte alpha=color.Length==9?(byte)(value>>24):(byte)255;
+                b=new SolidColorBrush(Color.FromArgb(alpha,(byte)(value>>16),(byte)(value>>8),(byte)value));
+            }
+            else b=(SolidColorBrush)new BrushConverter().ConvertFromString(color);
             b.Freeze();
             return b;
         }
@@ -94,7 +110,8 @@ namespace SpaceManager
         }
 
         public static void Apply(bool dark) => Apply(Skin, dark);
-        internal static void Apply(SkinKind skin, bool dark)
+        internal static void Apply(SkinKind skin, bool dark) => Apply(skin, dark, false);
+        internal static void Apply(SkinKind skin, bool dark, bool deferPaper)
         {
             Skin = skin;
             Desk.Dark = dark;
@@ -199,13 +216,16 @@ namespace SpaceManager
             if (GlassArt.Active)
             {
                 GlassArt.Apply(resources, dark);
+                if(!deferPaper)resources["WindowLight"]=FrostedPaper.Get(dark);
                 resources["BoardPattern"] = BoardPattern(Brushes.Transparent,(Brush)resources["Hairline"]);
             }
             resources["QuietInk"]=resources[GlassArt.Active?"Ink":"Sub"];
             resources["SegmentSurface"]=GlassArt.Active?Brushes.Transparent:resources["Paper"];
             resources["SegmentEdge"]=GlassArt.Active?Brushes.Transparent:resources["Edge"];
             resources["FileFace"]=resources[GlassArt.Active?"PanelSurface":"Paper"];
-            resources["FileEdge"]=resources[GlassArt.Active?"PanelEdge":"Edge"];
+            resources["ContentEdge"]=GlassArt.Active?Brushes.Transparent:resources["PanelEdge"];
+            resources["FileEdge"]=GlassArt.Active?Brushes.Transparent:resources["Edge"];
+            resources["SegmentRail"]=GlassArt.Active?Raw(dark?"#AB192F49":"#97DBE8F8"):resources["Pale"];
             resources["GroupSurface"] = gel || gilt || SystemParameters.HighContrast ? resources["Paper"] :
                 resources["PanelSurface"];
             Set("SwitchOn", gilt ? (dark ? "#8E6727" : "#23395F") : gel ? (dark ? "#057C9E" : "#007996") : dark ? "#1479ED" : "#0867D7");

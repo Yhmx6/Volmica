@@ -49,6 +49,10 @@ namespace SpaceManager
         internal bool HasAlias => hasAlias??=Long("SELECT 1 FROM pragma_table_info('entry') WHERE name='search_alias'")!=0;
         internal bool HasSearchIndex => HasAlias && Long("SELECT 1 FROM sqlite_schema WHERE type='index' AND name='by_search_size' AND tbl_name='entry'")!=0;
         internal IndexSql(string file,bool write,bool firstScan=false,bool existingOnly=false,bool searchReader=false)
+            :this(file,write,firstScan,existingOnly,searchReader,null){}
+        internal static IndexSql OpenSearch(string file,Action afterOpen)=>
+            new IndexSql(file,false,false,false,true,afterOpen);
+        private IndexSql(string file,bool write,bool firstScan,bool existingOnly,bool searchReader,Action afterOpen)
         {
             if(searchReader && (write || firstScan) || existingOnly && (!write || firstScan))throw new ArgumentException();
             bool existed=Ntfs.CheckDatabasePath(file);
@@ -60,6 +64,7 @@ namespace SpaceManager
             try
             {
                 Db.Open();
+                afterOpen?.Invoke();
                 Exec("PRAGMA trusted_schema=OFF; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=6000; PRAGMA cache_size=-32768; PRAGMA temp_store=FILE;");
                 if(write)
                 {
@@ -253,7 +258,7 @@ PRAGMA user_version=1;");
         internal void Checkpoint()=>Exec("PRAGMA wal_checkpoint(PASSIVE)");
         public void Dispose()
         {
-            insertEntry?.Dispose();assignEntry?.Dispose();insertDecision?.Dispose();
+            insertEntry?.Dispose();assignEntry?.Dispose();insertDecision?.Dispose();touchEntry?.Dispose();readRoll?.Dispose();
             foreach(var cmd in prepared.Values)cmd.Dispose();
             tx?.Dispose();Db.Dispose();
             Phase?.Invoke("writer-closed");

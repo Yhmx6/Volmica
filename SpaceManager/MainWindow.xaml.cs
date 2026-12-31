@@ -104,22 +104,37 @@ namespace SpaceManager
             startupVolumes=drives;
             Index = new FileIndex(db);
             Icons.UseProfile(db);
-            Appearance.Load(db);
+            bool prepare=Environment.ProcessorCount>=4;
+            // 在主库交给后台前读完主题设置。构造画刷不再串在读快照和解码之前。
+            var (skin,dark)=Appearance.ReadTheme(db);
+            var paper=prepare && skin==SkinKind.Glass ? Task.Run(()=>FrostedPaper.Prepare(dark)) : null;
             startupRead=Task.Run(()=>new StartupState(db,Index,drives));
-            InitializeComponent();
+            Appearance.Apply(skin,dark,deferPaper:prepare);
+            using(var warm=FirstView.PrepareGraphics())
+            {
+                // 仅在加载 BAML 时暂缓样式对字形渲染的首次请求，布局前恢复原样式。
+                if(warm!=null)TextOptions.SetTextRenderingMode(this,TextRenderingMode.Auto);
+                InitializeComponent();
+                if(warm!=null)ClearValue(TextOptions.TextRenderingModeProperty);
+            }
             Wheel=new WheelMotion(this);
-            WheelMotion.Attach(PaneScroll);
             StyleNavigation();
             PrepareNavigation();
             PreviewMouseDown+=(s,e)=>{
                 if(e.ChangedButton==MouseButton.XButton1 && !e.Handled)e.Handled=TryBack();
                 if(e.ChangedButton==MouseButton.XButton2 && !e.Handled && Current==PageId.Files && !Shade.IsVisible)e.Handled=Files.ForwardOne();
             };
+            // 导航不使用底图。先构造控件，在挂到窗口背景前再等待冻结的图像。
+            if(paper!=null)
+            {
+                paper.GetAwaiter().GetResult();
+                Application.Current.Resources["WindowLight"]=FrostedPaper.Get(dark);
+            }
             Frame.SetResourceReference(Border.BackgroundProperty, "WindowLight");
             Background=Desk.Paper;
             nav = new[] { HomeNav, FilesNav, StatsNav, AppsShortcut, JobsNav, SetNav, CollectionsNav, PersonalNav };
             var max = SystemParameters.WorkArea;
-            var minimum = DesktopWindows.Minimum(max.Size, DesktopWindows.ModernFrame);
+            var minimum = DesktopWindows.Minimum(max.Size);
             MinWidth = minimum.Width;
             MinHeight = minimum.Height;
             Width = Math.Max(MinWidth, Math.Min(1320, max.Width * .92));
@@ -148,6 +163,7 @@ namespace SpaceManager
                 if(!ReferenceEquals(e.OriginalSource,this) || e.NewDpi.PixelsPerDip==e.OldDpi.PixelsPerDip)return;
                 Icons.SetScale(e.NewDpi.PixelsPerDip);
                 if(initialized)RefreshArtwork(null);
+                CheckWorkArea();
             };
             ConfigureDesktopFrame();
             if (DesktopWindows.ModernFrame)
@@ -371,11 +387,36 @@ namespace SpaceManager
             Navigate(PageId.Stats);
             ((StatsView)views[PageId.Stats]).OpenApp(id);
         }
+        // 部分页面在打开侧栏之前就用 Content 比较请求归属，因此容器始终可读。
+        internal readonly ContentControl PaneContent=new ContentControl
+            {Name="PaneContent",Focusable=false,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        internal GlassSheet Drawer;
+        internal Border SheetShadow,PaneFoot;
+        internal Button Dismiss;
+        internal ScrollViewer PaneScroll;
+        internal TextBlock PaneTitle;
+        private void EnsureDrawer()
+        {
+            if(Drawer!=null)return;
+            var root=(Grid)((DataTemplate)FindResource("DrawerContent")).LoadContent();
+            T Get<T>(string name) where T:FrameworkElement=>
+                root.FindName(name) as T??throw new InvalidOperationException(name);
+            SheetShadow=Get<Border>(nameof(SheetShadow));
+            PaneFoot=Get<Border>(nameof(PaneFoot));
+            Dismiss=Get<Button>(nameof(Dismiss));
+            PaneTitle=Get<TextBlock>(nameof(PaneTitle));
+            PaneScroll=Get<ScrollViewer>(nameof(PaneScroll));
+            PaneScroll.Content=PaneContent;
+            WheelMotion.Attach(PaneScroll);
+            Drawer=Get<GlassSheet>(nameof(Drawer));
+            Shade.Children.Add(root);
+        }
         internal void ShowPanel(string title, FrameworkElement content, UIElement footer = null, double width = 453, string key = "")
         {
             Wheel.Stop();
             departure.Stop();
             CancelQuestion();StopSpaceTool();StopSheet();
+            EnsureDrawer();
             bool opening=!Shade.IsVisible;
             bool sheet=key.StartsWith("sheet:",StringComparison.Ordinal);
             bool changedMode=sheet!=(Drawer.HorizontalAlignment==HorizontalAlignment.Center);
@@ -396,10 +437,10 @@ namespace SpaceManager
             Drawer.VerticalAlignment=sheet?VerticalAlignment.Center:VerticalAlignment.Stretch;
             if(rounded)Drawer.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
             else Drawer.CornerRadius=new CornerRadius(0);
-            Drawer.Margin=sheet?new Thickness(16,10,16,18):rounded?new Thickness(6,4,10,10):new Thickness(0);
+            Drawer.Margin=sheet?new Thickness(16,12,16,20):rounded?new Thickness(8,4,8,8):new Thickness(0);
             Drawer.BorderThickness=rounded?new Thickness(1):new Thickness(1,0,0,0);
             SheetShadow.Visibility=Ui.Show(sheet);
-            PaneScroll.Padding=sheet?new Thickness(22,12,22,14):new Thickness(22,16,22,24);
+            PaneScroll.Padding=sheet?new Thickness(20,12,20,16):new Thickness(20,16,20,24);
             Drawer.Width = width;
             Drawer.MaxWidth = DrawerLimit;
             System.Windows.Automation.AutomationProperties.SetName(Dismiss,sheet?"关闭弹窗":"关闭侧栏");
@@ -654,11 +695,13 @@ namespace SpaceManager
         }
         private void WindowSized(object sender, SizeChangedEventArgs e)
         {
+            if(WindowState==WindowState.Maximized)CheckWorkArea();
             if (initialized)
             {
                 StopTransitions();
-                Drawer.MaxWidth = DrawerLimit;
+                if(Drawer!=null)Drawer.MaxWidth = DrawerLimit;
                 Adapt();
+                QueuePaperInk();
             }
         }
         // 每页只挂载自己的一组上下文工具。未使用的标题栏区域继续响应 Windows 拖动和双击。
@@ -685,26 +728,28 @@ namespace SpaceManager
             Adapt(true);
         }
         private bool NarrowHeader => ActualWidth < 620;
-        private double DrawerLimit => Math.Max(360, ActualWidth - (NarrowHeader ? 16 : 65));
+        private double DrawerLimit => Math.Max(360, ActualWidth - (NarrowHeader ? 16 : 64));
         private void Adapt(bool moving=false)
         {
             bool compact=ActualWidth<760;
             bool wide=ActualWidth>=1100;
-            double navWidth=compact?41:wide?62:54;
-            double gap=compact?8:wide?16:12;
+            // 地图继续使用原来的盘签和导航尺寸。其他页在中等宽度渐进放宽导航，
+            // 为三段筛选留下整窗居中的空间。展开时宽度不变，不推挤筛选按钮。
+            double navWidth=immersive ? (compact?41:wide?62:54) : WorkspaceLayout.NavigationWidth(ActualWidth);
+            double gap=WorkspaceLayout.Inset(ActualWidth);
             Rail.Margin=new Thickness(gap,0,compact?111:149,0);
             Mini.Width=Maxi.Width=Quit.Width=compact?35:46;
-            MoreNav.Width=compact?31:wide?40:35;
+            MoreNav.Width=wide?40:immersive?(compact?31:35):compact?32:36;
             CollectionsNav.Width=StatsNav.Width=JobsNav.Width=navWidth;
             HomeNav.Width=AppsShortcut.Width=FilesNav.Width=((Grid)FilesNav.Parent).Width=navWidth;
             if(views.TryGetValue(PageId.Home,out var overview))((HomeView)overview).Surface.ResizeTabs();
             FitNavigation(moving);
-            ProgressArea.Margin = new Thickness(gap,0,gap,compact?6:9);
+            ProgressArea.Margin = new Thickness(gap,0,gap,compact?4:8);
             ProgressDetail.Visibility = Ui.Show(ActualWidth>=900);
-            ProgressDetail.MaxWidth = Math.Min(285,ActualWidth*.23);
-            ProgressStage.MaxWidth = NarrowHeader?88:compact?120:174;
-            ProgressCount.MaxWidth = NarrowHeader?105:compact?158:232;
-            ContentArea.Margin=immersive?new Thickness(0):new Thickness(gap,ActualHeight<670?6:10,gap,gap);
+            ProgressDetail.MaxWidth = Math.Min(284,4*Math.Floor(ActualWidth*.23/4));
+            ProgressStage.MaxWidth = NarrowHeader?88:compact?120:176;
+            ProgressCount.MaxWidth = NarrowHeader?104:compact?156:232;
+            ContentArea.Margin=immersive?new Thickness(0):new Thickness(gap,ActualHeight<670?8:12,gap,gap);
         }
         private void StyleNavigation()
         {
@@ -713,23 +758,19 @@ namespace SpaceManager
             Resources["NavInk"] = glass ? MapPaint.Brush(dark ? "#FAFAFC" : "#0959B9") :
                 gilt ? Brushes.White : Desk.Ink;
             Resources["NavRest"] = glass ? MapPaint.Brush(dark ? "#D2D4DB" : "#33363D") : Desk.Ink;
-            Resources["NavSelected"] = glass ? Appearance.Gradient(82,
-                (0,dark?"#7E98B5D8":"#E5FFFFFF"),(.50,dark?"#545E7697":"#BDFDFEFF"),
-                (1,dark?"#655B7497":"#CCE8F4FF")) : FindResource(gilt ? "Action" : "Mint");
-            Resources["NavEdge"] = glass ? Appearance.Gradient(90,
-                (0,dark?"#BDFFFFFF":"#FFFFFFFF"),(.52,dark?"#4355799E":"#9BF5FCFF"),
-                (1,dark?"#60456183":"#684D81AB")) : FindResource("Trim");
-            Resources["BarSurface"] = glass ? Appearance.Gradient(76,
-                (0,dark?"#53768DAB":"#8AFFFFFF"),(.5,dark?"#3F1D2C48":"#50F3F8FF"),
-                (1,dark?"#56354861":"#61DBEAF9")) : FindResource(gel ? "ControlSurface" : "PanelSurface");
-            Resources["RailEdge"] = glass ? Appearance.Gradient(74,
-                (0,dark?"#42627892":"#284B6884"),(.53,dark?"#23364E6A":"#15557391"),
-                (1,dark?"#36031930":"#1D496585")) : FindResource("PanelEdge");
+            Resources["NavSelected"] = glass ? MapPaint.Brush(dark?"#408DBCF4":"#B8FFFFFF") : FindResource(gilt ? "Action" : "Mint");
+            Resources["NavEdge"] = glass ? Brushes.Transparent : FindResource("Trim");
+            Resources["BarSurface"] = glass ? MapPaint.Brush(dark?"#C01B2B41":"#D6F3F8FF") : FindResource(gel ? "ControlSurface" : "PanelSurface");
+            Resources["RailEdge"] = glass ? MapPaint.Brush(dark?"#38C5DDF4":"#30556C8B") : FindResource("PanelEdge");
             if (GelPane.Active) GelPane.Style(Resources);
             Resources["IslandSurface"]=Resources["BarSurface"];
             Resources["IslandEdge"]=Resources["RailEdge"];
             Resources["IslandShadow"]=Brushes.Transparent;
-            Resources["TaskTrack"] = MapPaint.Brush(dark ? "#373943" : "#CDD1DC");
+            // 与盘签同色系，任务条在明亮图片前仍有独立、均匀的文字对比度。
+            Resources["TaskSurface"] = glass ? MapPaint.Brush(dark?"#D9193046":"#E8F3F9FF") : Resources["BarSurface"];
+            Resources["TaskInk"] = glass ? MapPaint.Brush(dark?"#F2FCFF":"#153F5B") : FindResource("Accent");
+            Resources["TaskDetail"] = glass ? MapPaint.Brush(dark?"#D5E6F2":"#354E64") : FindResource("Sub");
+            Resources["TaskTrack"] = MapPaint.Brush(dark?"#408AB7D0":"#37618BAA");
             if(glass)Bar.Template=(ControlTemplate)FindResource("GlassProgress");
             else Bar.ClearValue(Control.TemplateProperty);
             Bar.Height=glass?18:5;
@@ -871,6 +912,7 @@ namespace SpaceManager
                 return;
             bool max = WindowState == WindowState.Maximized;
             if (max) CheckWorkArea();
+            else Frame.Margin=default;
             Maxi.Content = max ? "\uE923" : "\uE922";
             Maxi.ToolTip = max ? "还原" : "最大化";
             System.Windows.Automation.AutomationProperties.SetName(Maxi,Maxi.ToolTip.ToString());
@@ -891,7 +933,9 @@ namespace SpaceManager
         {
             if (tray == null)
             {
-                trayIcon = System.Drawing.Icon.ExtractAssociatedIcon(typeof(MainWindow).Assembly.Location);
+                trayIcon = (System.IO.File.Exists(LocalProgram.Executable)
+                    ? System.Drawing.Icon.ExtractAssociatedIcon(LocalProgram.Executable) : null)
+                    ?? (System.Drawing.Icon)System.Drawing.SystemIcons.Application.Clone();
                 tray = new Forms.NotifyIcon { Icon = trayIcon, Text = Info.Title };
                 tray.DoubleClick += (s, e) => Dispatcher.Invoke(Reveal);
                 var menu = new Forms.ContextMenuStrip();
@@ -1035,6 +1079,8 @@ namespace SpaceManager
             if (exiting)
                 return;
             exiting = true;
+            Index?.ClearSearchCache();
+            GlassLens.ClearEdges();
             Db.Dispose();
             if (!IsTest)
                 Application.Current.Shutdown();

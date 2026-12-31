@@ -11,12 +11,22 @@ namespace SpaceManager
         private readonly double width,baseArea;
         private readonly double[] tops;
         private const double Gap=5;
+        internal const double FileBandHeight=312;
+        internal static int Columns(double width)=>Math.Max(1,Math.Min(64,(int)(width/125)));
         internal readonly int PerBand,Count;
-        internal double Top(int number)=>tops==null?number*312d:tops[number];
+        internal double Top(int number)=>tops==null?number*FileBandHeight:tops[number];
         internal double Height(int number)=>Top(number+1)-Top(number);
+        // 预画和正式打开共用同一个边界，保留 1 DIP 余量接住非整数缩放下的最后一行。
+        internal static bool InFirstView(double bandTop,TileSpot spot,double height)=>bandTop+spot.Slot.Top<height+1;
+        internal int FirstViewCount(TileSpot[] slots,double height)
+        {
+            int count=0;
+            while(count<slots.Length && InFirstView(Top(count/PerBand),slots[count],height))count++;
+            return count;
+        }
         internal int At(double y)
         {
-            if(tops==null)return Math.Max(0,Math.Min(Count-1,(int)(y/312)));
+            if(tops==null)return Math.Max(0,Math.Min(Count-1,(int)(y/FileBandHeight)));
             int index=Array.BinarySearch(tops,y);
             return Math.Max(0,Math.Min(Count-1,index<0?~index-1:index));
         }
@@ -44,7 +54,7 @@ namespace SpaceManager
         internal ExpandedLayout(double available,long total,SpaceLeaf[] items)
         {
             width=Math.Max(16,available);
-            int columns=Math.Max(1,Math.Min(64,(int)(width/125)));
+            int columns=Columns(width);
             PerBand=columns*3;
             Count=checked((int)((total-1)/PerBand+1));
             if(items==null)return;

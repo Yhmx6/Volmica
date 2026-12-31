@@ -34,9 +34,44 @@ namespace SpaceManager
             double pct=100d*part.Value/total.Value;
             return pct>0 && pct<.05?"<0.1%":pct.ToString("0.#",Info.Display)+"%";
         }
-        internal static string Fit(string text,double width,double size,Typeface type,double ppd)
+        private static double Measure(string text,double size,Typeface type,double ppd)=>
+            new FormattedText(text??"",Info.Display,FlowDirection.LeftToRight,type,size,Ink,ppd).WidthIncludingTrailingWhitespace;
+        internal static string Fit(string text,double width,double size,Typeface type,double ppd)=>
+            Measure(text,size,type,ppd)<=width?text:null;
+
+        // 先根据原始宽度定位，再由 WPF 实测边界。仍用逐次减去 .35 的原字号序列，
+        // 不把近似值直接用于绘制。最小字号也放不下时仍用原字号省略。
+        internal static double FitTitle(string text,double width,double preferred,double ppd)
         {
-            return new FormattedText(text??"",Info.Display,FlowDirection.LeftToRight,type,size,Ink,ppd).WidthIncludingTrailingWhitespace<=width?text:null;
+            var face=Strong;
+            double measured=Measure(text,preferred,face,ppd);
+            if(measured<=width)return preferred;
+            double floor=Math.Max(11.2,preferred*.84),estimate=preferred*width/measured;
+            double candidate=preferred,prior;
+            do
+            {
+                prior=candidate;
+                candidate=Math.Max(floor,candidate-.35);
+            }
+            while(candidate>floor && candidate>estimate);
+            if(Measure(text,candidate,face,ppd)>width)
+            {
+                while(candidate>floor)
+                {
+                    candidate=Math.Max(floor,candidate-.35);
+                    if(Measure(text,candidate,face,ppd)<=width)return candidate;
+                }
+                return preferred;
+            }
+            if(prior==preferred || Measure(text,prior,face,ppd)>width)return candidate;
+            // 回退字体或取整可能使估算偏小，从原序列起点复核。
+            candidate=preferred;
+            while(candidate>prior)
+            {
+                candidate=Math.Max(prior,candidate-.35);
+                if(Measure(text,candidate,face,ppd)<=width)break;
+            }
+            return candidate;
         }
     }
 
@@ -89,6 +124,10 @@ namespace SpaceManager
         private GlassLens lens;
         internal Color GlowColor => Overview ? (GelPane.Active ? GelColor(Node.Name) : CategoryPaint(Node.Name).Color) :
             frost != null ? Frost.Paint(frost.Hue, frost.Sat, .54) : (panelTint ?? Desk.Line).Color;
+        private void RefreshTint()
+        {
+            if(panelTint==null || sampled!=logo){panelTint=PanelColor();sampled=logo;frost=null;}
+        }
         internal void DrawStorage(DrawingContext dc,double width,double height,double ppd,bool active,bool floating=false)
         {
             double w=Spot.Square.Width,h=Spot.Square.Height;
@@ -124,7 +163,7 @@ namespace SpaceManager
             bool location=Node.Leaf?.Source is StoragePart || (!Node.IsGroup && Node.Leaf?.App==null);
             bool objectTile=location && !Overview && Node.Category is Kind.Game or Kind.Project or Kind.App;
             bool plain=Overview || Tail || location && !objectTile;
-            if(panelTint==null || sampled!=logo){panelTint=PanelColor();sampled=logo;frost=null;}
+            RefreshTint();
             bool deform = !floating && shell != null && (GlassArt.Active || GelPane.Active);
             if(logo!=null && visualEntry!=null && !Overview && !Tail)
             {
@@ -219,14 +258,8 @@ namespace SpaceManager
             bool balance=Overview&&Node.Name==Kind.Residual;
             if(balance || Overview && Node.Name==Kind.System)
                 while(fs>10.4 && Desk.Fit(name,tw,fs,Strong,ppd)==null)fs-=.35;
-            if(!Overview && h>=76 && h<=135 && tw>=78 && name.Length<=26 && fs>11.2 &&
-                Desk.Fit(name,tw,fs,Strong,ppd)==null)
-            {
-                // 只在小幅收窄字号就能放下完整名称时缩字，长路径仍使用省略号和原有提示。
-                double floor=Math.Max(11.2,fs*.84);
-                if(Desk.Fit(name,tw,floor,Strong,ppd)!=null)
-                    while(fs>floor && Desk.Fit(name,tw,fs,Strong,ppd)==null)fs=Math.Max(floor,fs-.35);
-            }
+            if(!Overview && h>=76 && h<=135 && tw>=78 && name.Length<=26 && fs>11.2)
+                fs=Desk.FitTitle(name,tw,fs,ppd);
             bool stacked=tw>67 && h>135 && Desk.Fit(name,tw,fs,Strong,ppd)==null;
             string[] lines={name};
             if(balance && h>=75 && Desk.Fit(name,tw,fs,Strong,ppd)==null)lines=new[]{"文件统计","以外的占用"};

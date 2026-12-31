@@ -120,6 +120,9 @@ namespace SpaceManager
             bool changed = Spots.Length != result.Length || result.Where((t,i) => t.Slot != Spots[i].Slot).Any();
             if (changed && playing) Stop();
             Spots = result;
+            if(changed && Dense && Automatic && !FitAll && !Comparison && !Overview && tiles.Count>=8 &&
+                tiles[0].CanvasOwner?.Expanded!=null && GlassArt.Active && Environment.ProcessorCount>=4)
+                GlassLens.PrepareBand(tiles,result,VisualTreeHelper.GetDpi(this).PixelsPerDip);
             for (int i = 0; i<tiles.Count; i++)
             {
                 tiles[i].Place(result[i]);

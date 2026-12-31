@@ -46,7 +46,24 @@ namespace SpaceManager
                     {Home.ShowApplicationMenu(tile.Node.Leaf.App);e.Handled=true;}
                 };
             }
-            if(IsCombined){ConnectLocalHold(tile);TileInfo(tile);PrivacyMenu(tile,Selected);return;}
+            if(IsCombined)
+            {
+                ConnectLocalHold(tile);
+                string scope=Selected;
+                // 大分类首屏会出现上百项。只有真正请求菜单时才为位置项构造命令。
+                if(Map.Expanded!=null && tile.Node.Leaf?.Source is StoragePart part &&
+                    !string.IsNullOrWhiteSpace(part.Path))
+                {
+                    tile.ContextMenu=new ContextMenu();
+                    tile.ContextMenuOpening+=(s,e)=>{
+                        if(tile.ContextMenu.Items.Count!=0)return;
+                        TileInfo(tile);
+                        PrivacyMenu(tile,scope);
+                    };
+                }
+                else{TileInfo(tile);PrivacyMenu(tile,scope);}
+                return;
+            }
             if(tile.Node.Leaf?.App==null && !tile.Node.IsGroup && tile.Node.Leaf?.Source is not StoragePart)return;
             MapSelection CurrentPick()=>MapSelection.FromTile(Map.Data?.Disk,tile.Node);
             ConnectSource(tile,CurrentPick,tile);

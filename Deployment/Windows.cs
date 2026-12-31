@@ -175,7 +175,9 @@ namespace Volmica.Deployment
                 try
                 {
                     string source=args[0]=="install"?Path.Combine(AppDomain.CurrentDomain.BaseDirectory,"content"):null;
-                    var package=new Package(Resource("version").Trim(),ReadMap(Resource("payload")),ReadMap(Resource("legacy")));
+                    string local=Assembly.GetExecutingAssembly().GetManifestResourceInfo("local-predecessor")==null?
+                        null:Resource("local-predecessor").Trim();
+                    var package=new Package(Resource("version").Trim(),ReadMap(Resource("payload")),ReadMap(Resource("legacy")),local);
                     var action=new Transaction(args[1],package,new WindowsEntries());
                     int code=action.Run(source,args[2]=="silent",desktop);
                     if(code==0 || code==6 && action.Result!=Feedback.Normal)return (int)action.Result;

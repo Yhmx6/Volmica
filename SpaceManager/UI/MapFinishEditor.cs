@@ -81,7 +81,7 @@ namespace SpaceManager
             var apply=Ui.Btn("应用",()=>Try(()=>{ SaveMapStyle(f); HideDrawer(); }),"Primary");
             apply.MinWidth=88;
             var done=new StackPanel{Orientation=Orientation.Horizontal};
-            Ui.Btn("取消",HideDrawer,"Quiet").Gap(0,0,0,10).AddTo(done).MinWidth=74;
+            Ui.Btn("取消",HideDrawer,"Quiet").Gap(0,0,0,12).AddTo(done).MinWidth=76;
             apply.AddTo(done);
             bool updating=false;
             bool loading=false;
@@ -209,7 +209,7 @@ namespace SpaceManager
                 button.Content=Ui.Row(swatch.Gap(0,0,0,custom?9:5),new TextBlock{Text=label},check);
                 button.ToolTip=value=="picture"?"选择本机 JPG、PNG 或 BMP 图片":value=="color"?"自定义纯色壁纸":name;
                 button.Padding=new Thickness(1,4,1,4);
-                button.Margin=new Thickness(3,0,3,0);
+                button.Margin=new Thickness(4,0,4,0);
                 button.MinWidth=0;button.MinHeight=34;button.FontSize=custom?14:13;
             }
             reset.Click+=(s,e)=>{revision++;loading=false;f=new MapFinish();Sync(true);};

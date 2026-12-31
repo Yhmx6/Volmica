@@ -4,7 +4,7 @@ using System.Linq;
 using System.Collections.Generic;
 using System.Threading;
 using System.Threading.Tasks;
-using System.Web.Script.Serialization;
+using System.Text.Json.Serialization;
 using Microsoft.Data.Sqlite;
 
 namespace SpaceManager
@@ -138,11 +138,11 @@ namespace SpaceManager
             get; set;
         }
         public List<ManifestFile> Files { get; set; } = new List<ManifestFile>();
-        [ScriptIgnore,System.Runtime.Serialization.IgnoreDataMember] public string Review { get; set; } = "";
-        [ScriptIgnore] public bool Included => Step != ItemStep.Skipped;
-        [ScriptIgnore] public string Name => Path.GetFileName(Source);
-        [ScriptIgnore] public string SizeText => Info.Bytes(Length);
-        [ScriptIgnore]
+        [JsonIgnore,System.Runtime.Serialization.IgnoreDataMember] public string Review { get; set; } = "";
+        [JsonIgnore] public bool Included => Step != ItemStep.Skipped;
+        [JsonIgnore] public string Name => Path.GetFileName(Source);
+        [JsonIgnore] public string SizeText => Info.Bytes(Length);
+        [JsonIgnore]
         public string StateText => Restored?"已恢复":Returning?"恢复待核对":Step switch
         {
             ItemStep.Skipped => "跳过",
@@ -169,7 +169,7 @@ namespace SpaceManager
         public long Began { get; set; }
         public long Ended { get; set; }
         public long Required { get; set; }
-        [ScriptIgnore] public long? Delta => After-Before;
+        [JsonIgnore] public long? Delta => After-Before;
     }
 
     public sealed class SpaceForecast
@@ -182,7 +182,7 @@ namespace SpaceManager
         public long Recycle {get;set;}
         public bool Source {get;set;}
         public bool Target {get;set;}
-        [ScriptIgnore] public long After=>Math.Max(0,Before-CopyBytes);
+        [JsonIgnore] public long After=>Math.Max(0,Before-CopyBytes);
     }
 
     public sealed class WorkPlan
@@ -235,24 +235,24 @@ namespace SpaceManager
         internal bool Prepared;
         internal string Fingerprint;
         internal volatile bool Executing;
-        [ScriptIgnore] public int JobCount => Items.Count(i => i.Included);
-        [ScriptIgnore] public long FileCount => Items.Where(i => i.Included).Sum(i => (long)i.Count);
-        [ScriptIgnore] public long Total => Items.Where(i => i.Included).Sum(i => i.Length);
-        [ScriptIgnore] public long TotalAllocated => Items.Where(i=>i.Included).Sum(i=>i.Allocated);
-        [ScriptIgnore] public long SentAllocated => Items.Where(i=>i.Recycled).Sum(i=>i.Allocated);
-        [ScriptIgnore] public long Sent => Items.Where(i => i.Recycled).Sum(i => i.Length);
-        [ScriptIgnore] public int Skips => Items.Count(i => !i.Included);
-        [ScriptIgnore] public string Action => Type switch
+        [JsonIgnore] public int JobCount => Items.Count(i => i.Included);
+        [JsonIgnore] public long FileCount => Items.Where(i => i.Included).Sum(i => (long)i.Count);
+        [JsonIgnore] public long Total => Items.Where(i => i.Included).Sum(i => i.Length);
+        [JsonIgnore] public long TotalAllocated => Items.Where(i=>i.Included).Sum(i=>i.Allocated);
+        [JsonIgnore] public long SentAllocated => Items.Where(i=>i.Recycled).Sum(i=>i.Allocated);
+        [JsonIgnore] public long Sent => Items.Where(i => i.Recycled).Sum(i => i.Length);
+        [JsonIgnore] public int Skips => Items.Count(i => !i.Included);
+        [JsonIgnore] public string Action => Type switch
         {
             WorkType.Platform=>Platform?.Provider+" 迁移核对",
             WorkType.Copy=>string.IsNullOrEmpty(ReturnOf)?"复制":"复制回原位置",WorkType.Rename=>"重命名",WorkType.NewFolder=>"新建文件夹",
             WorkType.Move=>Items.Any(i=>i.Included && i.LocalMove)?
                 Items.Any(i=>i.Included && !i.LocalMove)?"移动":"同盘移动":"跨盘移动",WorkType.Cache=>"缓存回收",_=>"移入回收站"
         };
-        [ScriptIgnore] public string When => Info.Time(new DateTime(Started, DateTimeKind.Utc));
-        [ScriptIgnore] public string Status => Finished ? State : "中断待核对";
-        [ScriptIgnore] public string Label => Type==WorkType.Platform?Platform?.Title??"平台任务":Type==WorkType.Cache ? CacheBook.Label(RuleId) : Items.Count == 0 ? Action : Items.Count == 1 ? Items[0].Name : Items[0].Name + " 等 " + Items.Count + " 项";
-        [ScriptIgnore] public string Summary => Type==WorkType.Platform?Platform?.Summary??"缺少平台记录":Type==WorkType.NewFolder?"新建了一个空文件夹":Type==WorkType.Rename?"原位置更名，未创建副本":JobCount + " 个项目 · " + FileCount.ToString("N0", Info.Display) + " 个文件 · " + Info.Bytes(Type==WorkType.Cache?TotalAllocated:Total)+(Type==WorkType.Cache?" 实际占用":"");
+        [JsonIgnore] public string When => Info.Time(new DateTime(Started, DateTimeKind.Utc));
+        [JsonIgnore] public string Status => Finished ? State : "中断待核对";
+        [JsonIgnore] public string Label => Type==WorkType.Platform?Platform?.Title??"平台任务":Type==WorkType.Cache ? CacheBook.Label(RuleId) : Items.Count == 0 ? Action : Items.Count == 1 ? Items[0].Name : Items[0].Name + " 等 " + Items.Count + " 项";
+        [JsonIgnore] public string Summary => Type==WorkType.Platform?Platform?.Summary??"缺少平台记录":Type==WorkType.NewFolder?"新建了一个空文件夹":Type==WorkType.Rename?"原位置更名，未创建副本":JobCount + " 个项目 · " + FileCount.ToString("N0", Info.Display) + " 个文件 · " + Info.Bytes(Type==WorkType.Cache?TotalAllocated:Total)+(Type==WorkType.Cache?" 实际占用":"");
         internal string FreezeKey()
         {
             // .NET Framework 的反射顺序会随缓存变化。预检仅在内存中比较，使用按名称

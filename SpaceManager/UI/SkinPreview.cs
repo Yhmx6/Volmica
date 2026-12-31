@@ -43,16 +43,23 @@ namespace SpaceManager
                     var surface = CategoryGlass.For(name, dark);
                     var region = new Rect((r.X - 4) / 204, (r.Y - 16) / 74, r.Width / 204, r.Height / 74);
                     double radius = System.Math.Min(5, r.Height * .2);
-                    var rim = Gradient(63, (0, dark ? "#CCDAFBFF" : "#BA8AB9DE"),
-                        (.42, dark ? "#4D6296BC" : "#536490BA"), (1, dark ? "#866FB8DE" : "#709DCAE4"));
+                    var rim = dark ? GlassLens.DarkEdge :
+                        new Pen(Gradient(63,(0,"#BA8AB9DE"),(.42,"#536490BA"),(1,"#709DCAE4")),.7);
                     var finish=standard?null:wallpaper;
                     double strength=finish==null?1:finish.Coating*finish.Tint*.01;
                     if(finish?.Opaque!=true)
                     {
+                        if(dark && finish?.Custom==true)
+                            dc.DrawRoundedRectangle(GlassLens.DarkProtection(finish),null,r,radius,radius);
                         if(strength<1)dc.PushOpacity(strength);
-                        dc.DrawRoundedRectangle(surface.Body, null, r, radius, radius);
-                        dc.DrawRoundedRectangle(surface.Bloom, null, r, radius, radius);
-                        dc.DrawRoundedRectangle(surface.Reflection(region), null, r, radius, radius);
+                        if(dark)
+                            dc.DrawRoundedRectangle(new SolidColorBrush(GlassLens.DarkTint(surface.Accent,true,true)),null,r,radius,radius);
+                        else
+                        {
+                            dc.DrawRoundedRectangle(surface.Body, null, r, radius, radius);
+                            dc.DrawRoundedRectangle(surface.Bloom, null, r, radius, radius);
+                            dc.DrawRoundedRectangle(surface.Reflection(region), null, r, radius, radius);
+                        }
                         if(strength<1)dc.Pop();
                     }
                     if(finish!=null && (finish.Solid>0 || finish.Vibrance>0))
@@ -60,7 +67,7 @@ namespace SpaceManager
                         var fill=new SolidColorBrush(Frost.TileFill(surface.SolidColor,dark,finish)){Opacity=finish.Coating};
                         dc.DrawRoundedRectangle(fill,null,r,radius,radius);
                     }
-                    dc.DrawRoundedRectangle(null, new Pen(rim, .7), r, radius, radius);
+                    if(finish?.Shine!=0)dc.DrawRoundedRectangle(null,rim,r,radius,radius);
                     CategoryMark.Draw(dc, surface, center, size);
                 }
                 Tile(Kind.Game, new Rect(4, 16, 111, 43), 23);

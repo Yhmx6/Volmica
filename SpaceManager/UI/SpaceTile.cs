@@ -4,6 +4,7 @@ using System.Windows;
 using System.Windows.Media;
 using System.Windows.Controls;
 using System.Windows.Input;
+using System.Threading.Tasks;
 using static SpaceManager.MapPaint;
 
 namespace SpaceManager
@@ -13,6 +14,8 @@ namespace SpaceManager
         public SpaceNode Node { get; private set; }
         internal string BaseHint { get; private set; }
         private int iconTicket;
+        private bool awaitingIcon;
+        internal bool IconDeferred { get; private set; }
         public TileSpot Spot { get; private set; }
         public bool Linked, Muted, Matched, Selected;
         private ImageSource logo;
@@ -20,6 +23,8 @@ namespace SpaceManager
         private readonly Brush accent;
         private bool unknown;
         public SpaceTile(SpaceNode node, Brush drive, bool filtered, bool gray)
+            : this(node,drive,filtered,gray,null) { }
+        internal SpaceTile(SpaceNode node, Brush drive, bool filtered, bool gray, ExpandedMap opening)
         {
             Node = node;
             accent = drive;
@@ -27,7 +32,7 @@ namespace SpaceManager
             Muted = filtered && node.Matches == 0;
             Matched = filtered && !Muted;
             Draw = DrawTile;
-            BindContent(node);
+            BindContent(node,opening);
             SizeChanged+=(s,e)=>{if(visualEntry!=null)RequestContent(visualEntry);};
         }
         internal void UpdateNode(SpaceNode node, long basis)
@@ -44,7 +49,7 @@ namespace SpaceManager
                 if (redraw) InvalidateVisual();
             }
         }
-        private void BindContent(SpaceNode node)
+        private void BindContent(SpaceNode node,ExpandedMap opening=null)
         {
             bool filtered = Matched || Muted;
             var full = node.Name + (node.IsGroup ? "  ·  " + node.Items.Length + " 项" : "") + "  ·  " + (node.Leaf?.File?.Size ?? node.Amount);
@@ -62,14 +67,13 @@ namespace SpaceManager
                 var purpose = row.Purpose;
                 summary = row.Hint + "\n" + (string.IsNullOrEmpty(purpose.Subtitle) ? "" : purpose.Subtitle + "  ·  ") + purpose.Reason
                     + "\n" + (row.Bytes.HasValue ? Info.Bytes(row.Bytes, 2) + "  ·  " : "") + row.SizeHint;
-                RequestIcon(row.RequestImage());
+                BindAppIcon(opening);
             }
             else if(node.Leaf.Source is StoragePart part)
             {
                 summary=full+"\n"+part.Reason+"\n"+part.Path;
                 if(part.Kind is Kind.Game or Kind.App)
-                    RequestIcon(node.Leaf.ArtworkCatalog is Snapshot catalog
-                        ? Icons.ForOwner(part.Owner,catalog) : Icons.ForPart(part));
+                    BindAppIcon(opening);
                 else
                 {
                     var entry=part.Poster??part.Entry;
@@ -101,19 +105,66 @@ namespace SpaceManager
             if(drives.Any(d=>HasProduct(previous,d) || HasProduct(latest,d)))
                 RequestIcon(Icons.ForOwner(id,latest));
         }
-        private async void RequestIcon(System.Threading.Tasks.Task<ImageSource> request)
+        private void BindAppIcon(ExpandedMap opening)
+        {
+            if(opening?.DelayScrollIcon()==true)
+            {
+                IconDeferred=awaitingIcon=true;
+                return;
+            }
+            RequestIcon(AppIcon(),opening);
+        }
+        private Task<ImageSource> AppIcon()
+        {
+            var leaf=Node.Leaf;
+            if(leaf.App is AppRow row)return row.RequestImage();
+            var part=(StoragePart)leaf.Source;
+            return leaf.ArtworkCatalog is Snapshot catalog ? Icons.ForOwner(part.Owner,catalog) : Icons.ForPart(part);
+        }
+        internal void ResumeScrollIcon(ExpandedMap owner)
+        {
+            if(IconDeferred && CanvasOwner?.Expanded==owner)RequestIcon(AppIcon(),owner);
+        }
+        private void RequestIcon(Task<ImageSource> request,ExpandedMap opening=null)
         {
             int mine = ++iconTicket;
-            var image = await request;
-            void ApplyIcon()
+            awaitingIcon=IconDeferred || !request.IsCompleted;
+            IconDeferred=false;
+            if(awaitingIcon && opening!=null && Node.Category is Kind.App or Kind.Game)
+                opening.WaitForIcon(this,mine,request);
+            else CompleteIcon(mine,request);
+        }
+        internal async void CompleteIcon(int mine,Task<ImageSource> request)
+        {
+            if(mine!=iconTicket)return;
+            var image=await request;
+            if (Dispatcher.CheckAccess()) ApplyIcon(mine,image);
+            else if (!Dispatcher.HasShutdownStarted) await Dispatcher.InvokeAsync(()=>ApplyIcon(mine,image));
+        }
+        private void ApplyIcon(int mine,ImageSource image)
+        {
+            if(mine!=iconTicket)return;
+            bool placeholder=awaitingIcon && logo==null;
+            awaitingIcon=false;
+            if(ReferenceEquals(image,logo))
             {
-                if (mine != iconTicket || ReferenceEquals(image, logo)) return;
-                logo = image;
-                InvalidateVisual();
-                if (IsLoaded) ArtChanged?.Invoke();
+                if(placeholder)InvalidateVisual();
+                return;
             }
-            if (Dispatcher.CheckAccess()) ApplyIcon();
-            else if (!Dispatcher.HasShutdownStarted) await Dispatcher.InvokeAsync(ApplyIcon);
+            if(image!=null && logo==null && Node.Category is Kind.App or Kind.Game && IsLoaded &&
+                CanvasOwner?.Expanded?.QueueFirstIcon(this,mine,image)==true)return;
+            PublishIcon(mine,image);
+        }
+        internal bool PublishIcon(int mine,ImageSource image)
+        {
+            if(mine!=iconTicket || ReferenceEquals(image,logo))return false;
+            logo=image;
+            // 先释放旧图绘制命令。首张图标到达后，本次刷新需要重新准备材质。
+            appFace=null;
+            appStyle=default;
+            InvalidateVisual();
+            if(IsLoaded)ArtChanged?.Invoke();
+            return true;
         }
         public void Place(TileSpot spot)
         {
@@ -164,6 +215,15 @@ namespace SpaceManager
             MarkBounds=new Rect(x-side*.5,y-side*.5,side,side);
             PaintMark(dc,x,y,size,ink,ppd);
         }
+        private static readonly Brush lightPlate=SoftPlate(Colors.White);
+        private static readonly Brush shadowPlate=SoftPlate(Color.FromRgb(23,32,48));
+        private static Brush SoftPlate(Color color)
+        {
+            var brush=new RadialGradientBrush(color,Color.FromArgb(0,color.R,color.G,color.B));
+            brush.GradientStops.Add(new GradientStop(color,.56));
+            brush.Freeze();
+            return brush;
+        }
         private void PaintMark(DrawingContext dc,double x,double y,double size,Brush ink,double ppd)
         {
             var file = Node.Leaf?.File;
@@ -181,7 +241,9 @@ namespace SpaceManager
                     double radius=side*.24;
                     var plate=new Rect(x-side*.5,y-side*.5,side,side);
                     dc.PushOpacity(iconPlate);
-                    dc.DrawRoundedRectangle(Frost.Luminance(tone)>.70?Brush("#172030"):Brushes.White,null,plate,radius,radius);
+                    bool pale=Frost.Luminance(tone)>.70;
+                    Brush support=Desk.Dark?(pale?Brush("#172030"):Brushes.White):(pale?shadowPlate:lightPlate);
+                    dc.DrawRoundedRectangle(support,null,plate,radius,radius);
                     dc.Pop();
                     side*=1-.22*iconPlate;
                 }
@@ -193,7 +255,8 @@ namespace SpaceManager
                         backing=IconContrast.Support(logo,darkPaper);
                     if(backing!=null)
                     {
-                        double reach=Math.Min(side*.82,Math.Min(x,y));
+                        // 深色玻璃只在原图标范围内托亮透明笔画，外侧保持一致的底色。
+                        double reach=Math.Min(side*(GlassArt.Active && darkPaper?.50:.82),Math.Min(x,y));
                         if(reach>0)dc.DrawEllipse(backing,null,new Point(x,y),reach,reach);
                     }
                 }
@@ -250,11 +313,94 @@ namespace SpaceManager
         protected override HitTestResult HitTestCore(PointHitTestParameters parameters) =>
             new Rect(RenderSize).Contains(parameters.HitPoint) ? base.HitTestCore(parameters) : null;
 
+        // 反复展开同一应用分类或切回一屏应用时，重新挂载会使 WPF 再次请求绘制。
+        // 滚动视口独立投影，固定面板还必须同时匹配底片、取光位置和布局。
+        private DrawingGroup appFace;
+        private Rect appMark;
+        private (SpaceNode node,ImageSource image,Size size,Rect square,double scale,bool dark,
+            int frost,int transparency,int tint,int shine,int solid,int vibrance,
+            bool fit,GlassField field,Point origin,bool picture,bool projected) appStyle;
+        // 第一次图标解码尚未完成时使用同一块按钮和槽位。先画名称、容量，
+        // 不为随即要被图标替换的临时颜色计算一遍像素边缘。
+        private bool PendingApp=>awaitingIcon && logo==null && CanvasOwner?.Expanded?.IsAppViewport==true &&
+            GlassArt.Active && !SystemParameters.HighContrast;
+        private void DrawPendingApp(DrawingContext dc,double ppd)
+        {
+            var slot=Spot.Square;
+            double w=slot.Width,h=slot.Height;
+            if(w<2 || h<2)return;
+            var r=new Rect((ActualWidth-w)/2,(ActualHeight-h)/2,w,h);
+            double radius=GlassArt.Corner(r);
+            dc.DrawRoundedRectangle(Brush(Desk.Dark?"#BE1D3249":"#C8E6F3FB"),null,r,radius,radius);
+            if(w<38 || h<22)return;
+            double y=r.Top+h*.5;
+            if(h>=44)Write(dc,Node.Name,r.Left+4,y-9,w-8,Math.Min(15,w*.16),Desk.Ink,ppd,Strong,TextAlignment.Center);
+            Write(dc,CardValue,r.Left+3,h>=44?y+10:y,w-6,Math.Min(13,w*.16),Desk.Ink,ppd,Body,TextAlignment.Center);
+        }
+        internal bool DeferredFace;
+        internal bool CanParkInScroll=>!awaitingIcon && !DeferredFace && !IsPressed && !Lifted &&
+            !IsMouseOver && !IsKeyboardFocusWithin && !IsMouseCaptured && ContextMenu?.IsOpen!=true;
+        internal bool CanDeferFace=>appFace==null && Node.Category==Kind.App && !Line && !Overview;
+        internal bool UnpaintedIcon=>CanDeferFace && !awaitingIcon && logo!=null && !IsLoaded;
+        internal void StageFirstIcon(ExpandedMap view)
+        {
+            // 仅用于刚创建、从未在窗口显示过的首批按钮。沿用已有图片和请求序号，
+            // 不重复读盘或解码。若图标已被替换，旧序号的回调会自动失效。
+            var image=logo;
+            logo=null;
+            awaitingIcon=true;
+            view.WaitForIcon(this,iconTicket,Task.FromResult(image));
+        }
+        private bool preparingFace;
+        internal void PrepareAppFace(double dpi,MapFinish finish)
+        {
+            if(awaitingIcon)return;
+            preparingFace=true;
+            try{DrawAppFace(null,dpi,finish);}
+            finally{preparingFace=false;}
+        }
+        private bool ScrollFace=>preparingFace || CanvasOwner?.Expanded!=null;
+        private bool ProjectedFace=>preparingFace?CanvasOwner.Field!=null:CanvasOwner?.Expanded?.Projected==true;
+        private bool DrawAppFace(DrawingContext dc,double ppd,MapFinish prepared=null)
+        {
+            if(Node.Category is not (Kind.App or Kind.Game) || Node.IsGroup || CanvasOwner==null ||
+                IsPressed || Lifted || Muted || shell!=null || contact!=null || CanvasOwner.Resizing ||
+                SystemParameters.HighContrast || (prepared??MapFinish.For(this)) is not MapFinish finish)return false;
+            bool grid=!ScrollFace;
+            if(finish.Mode!="default" && (grid || !finish.HasPicture))return false;
+            if(grid && !CanvasOwner.HasReusableGrid)return false;
+            // 首图尚未返回时直接绘制占位内容。图标到达后再保留可复用的绘制组。
+            if(!grid && logo==null && awaitingIcon && appFace==null)
+            {
+                if(PendingApp)DrawPendingApp(dc,ppd);
+                else DrawStorage(dc,ActualWidth,ActualHeight,ppd,false);
+                return true;
+            }
+            var size=preparingFace?Spot.Slot.Size:RenderSize;
+            var key=(Node,logo,size,Spot.Square,ppd,Desk.Dark,finish.FrostLevel,finish.Transparency,
+                finish.Tint,finish.Shine,finish.Solid,finish.Vibrance,grid,grid?CanvasOwner.Field:null,CanvasOwner.Region.TopLeft,
+                finish.HasPicture,finish.HasPicture && ProjectedFace);
+            if(appFace==null || appStyle!=key)
+            {
+                var face=new DrawingGroup();
+                using(var draw=face.Open())DrawStorage(draw,size.Width,size.Height,ppd,false);
+                appFace=face;
+                appStyle=key;
+                appMark=MarkBounds;
+            }
+            MarkBounds=appMark;
+            dc?.DrawDrawing(appFace);
+            return true;
+        }
         private void DrawTile(DrawingContext dc, double width, double height, double ppd)
         {
             MarkBounds=Rect.Empty;
             bool hover = IsKeyboardFocused || IsMouseOver;
             bool active = hover || Linked || Selected || Matched;
+            if(DeferredFace && !active && !IsPressed && !Lifted)return;
+            if(!active && !Line && DrawAppFace(dc,ppd))return;
+            appFace=null;
+            appStyle=default;
             var value = Node.Leaf;
             SolidColorBrush baseColor = unknown ? Brush("#78888E") :
                 Node.Category == null || Node.Key.StartsWith("size:",StringComparison.Ordinal) ? (SolidColorBrush)accent : Tone(Node.Category);

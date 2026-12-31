@@ -1,5 +1,6 @@
 using System;
 using System.Windows;
+using System.Windows.Media;
 
 namespace SpaceManager.Tests
 {
@@ -7,6 +8,25 @@ namespace SpaceManager.Tests
     {
         private static void GlassOpticsChecks()
         {
+            Case("GL14 • 复用同一底片的两处取景，壁纸、尺寸和透明度变化均重新取样",()=>
+            {
+                var pixels=new byte[64];
+                var photo=System.Windows.Media.Imaging.BitmapSource.Create(4,4,96,96,PixelFormats.Pbgra32,null,pixels,16);
+                photo.Freeze();
+                var board=new Size(1320,854.4);
+                var sheet=new GlassField(photo,board,.94,pixels);
+                var point=new Point(.8,48.8);
+                var initial=sheet.At(point);
+                var detail=initial.ShiftDown(49.6,null);
+                var origin=detail.OriginAt(new Point(209.4464,0));
+                Require(Math.Abs(origin.X+210.2464)<1e-7 && Math.Abs(origin.Y+98.4)<1e-7);
+                Require(sheet.At(point,detail,initial)==initial && initial.ShiftDown(49.6,detail)==detail);
+                Require(sheet.At(new Point(.8,98.4+1e-9),detail)==detail);
+                Require(sheet.At(new Point(.8,98.41),detail)!=detail);
+                Require(new GlassField(photo,board,.94).At(point,initial)!=initial);
+                Require(new GlassField(photo,new Size(1321,854.4),.94,pixels).At(point,initial)!=initial);
+                Require(new GlassField(photo,board,.97,pixels).At(point,initial)!=initial);
+            });
             Case("GL01 • 透光调节不改变底图，镀色层连续减弱",()=>
             {
                 foreach(var preset in MapFinish.Backgrounds)
@@ -141,6 +161,133 @@ namespace SpaceManager.Tests
                         double ratio=(Math.Max(l,label)+.05)/(Math.Min(l,label)+.05);
                         Require(colors.Add(c) && Frost.DarkInk(c)!=dark && ratio>=4.5,$"{category} dark={dark} contrast={ratio}");
                     }
+                }
+            });
+            Case("GL09 • 方块字号与逐档测量一致，包含混排、临界宽度与窄框",()=>
+            {
+                foreach(string label in new[]{"备份 2026.zip","照片 E\u0301cran   ","演示 🧭 目录","한글 计划","مجلد 2026","AV.W–1234.txt"})
+                foreach(double dpi in new[]{1,1.25,1.5,2})
+                foreach(double size in new[]{11.3,13.6,17})
+                {
+                    double floor=Math.Max(11.2,size*.84);
+                    double boundary=new FormattedText(label,Info.Display,FlowDirection.LeftToRight,MapPaint.Strong,
+                        Math.Max(floor,size-.7),Brushes.Black,dpi).WidthIncludingTrailingWhitespace;
+                    foreach(double width in new[]{1d,Math.BitDecrement(boundary),boundary,Math.BitIncrement(boundary),500})
+                    {
+                        bool Fits(double value)=>Desk.Fit(label,width,value,MapPaint.Strong,dpi)!=null;
+                        double original=size;
+                        if(!Fits(size) && Fits(floor))
+                            while(original>floor && !Fits(original))original=Math.Max(floor,original-.35);
+                        Eq(Desk.FitTitle(label,width,size,dpi),original,$"{label} / {dpi} / {width}");
+                    }
+                }
+            });
+            Case("GL10 • 银边只复用同位置同外观的冻结图，按总字节数及数量逐出",()=>
+            {
+                var image=new DrawingImage();image.Freeze();
+                var moved=new DrawingImage();moved.Freeze();
+                var key=(new Rect(12,36,52,100),6d,1.25,Colors.CornflowerBlue,true,false);
+                var other=key;other.Item1.Offset(.5,0);
+                var edges=new EdgeCache(10,2);
+                edges.KeepEdge(key,new DrawingImage(),3);
+                edges.KeepEdge(key,image,11);
+                Require(!edges.TryEdge(key,out _));
+                edges.KeepEdge(key,image,7);
+                Require(edges.TryEdge(key,out var token) && ReferenceEquals(image,token));
+                var scale=key;scale.Item3=1.5;
+                var light=key;light.Item5=false;
+                var tint=key;tint.Item4=Colors.Teal;
+                var category=key;category.Item6=true;
+                foreach(var k in new[]{other,scale,light,tint,category})Require(!edges.TryEdge(k,out _));
+                edges.KeepEdge(other,moved,5);
+                Require(!edges.TryEdge(key,out _) && edges.TryEdge(other,out _));
+                edges.KeepEdge(scale,image,1);
+                edges.KeepEdge(tint,image,1);
+                Require(edges.TryEdge(scale,out _) && !edges.TryEdge(other,out _) && edges.TryEdge(tint,out _));
+            });
+            Case("GL11 • 静态转场与原控件的画刷、裁切和遮罩互相独立",()=>
+            {
+                // 离屏排版，无窗口、无输入、无素材文件。
+                var clip=new RectangleGeometry(new Rect(1,2,126,70));
+                var ink=new SolidColorBrush(Colors.Teal);
+                var veil=new SolidColorBrush(Colors.White);
+                var board=new System.Windows.Controls.Border { Background=ink,Clip=clip,OpacityMask=veil };
+                board.Measure(new Size(140,90));
+                board.Arrange(new Rect(0,0,140,90));
+                var image=MapFrame.Record(board);
+                Require(image!=null && image.IsFrozen && !clip.IsFrozen && !ink.IsFrozen && !veil.IsFrozen);
+                var before=image.Drawing.Bounds;
+                clip.Rect=new Rect(4,4,10,10);ink.Color=Colors.Red;veil.Opacity=.5;
+                Require(image.Drawing.Bounds==before);
+                bool HasTeal(Drawing d)
+                {
+                    if(d is GeometryDrawing { Brush:SolidColorBrush b })return b.Color==Colors.Teal;
+                    if(d is DrawingGroup group)
+                        foreach(var child in group.Children)if(HasTeal(child))return true;
+                    return false;
+                }
+                Require(HasTeal(image.Drawing));
+            });
+            Case("GL13 • 单行文字居中与原排版逐像素一致，包含省略号和多种缩放",()=>
+            {
+                foreach(double dpi in new[]{1d,1.25,1.5,1.75,2})
+                {
+                    byte[] Paint(bool original)
+                    {
+                        var visual=new DrawingVisual();
+                        var ink=new SolidColorBrush(Color.FromArgb(219,175,197,227));
+                        using(var dc=visual.RenderOpen())
+                        {
+                            int row=0;
+                            foreach(string name in new[]{"资料 0123.zip","资料-多语言-很长的中文标签和备份.7z",
+                                "E\u0301cran 源文件","مرحبا 2026","テスト 目录","计划 🌊","第一行\n第二行","1.2 G","待核实"})
+                            foreach(var face in new[]{MapPaint.Body,MapPaint.Strong})
+                            {
+                                int column=0;
+                                foreach(var align in new[]{TextAlignment.Left,TextAlignment.Center,TextAlignment.Right})
+                                {
+                                    double x=5.27+141.11*column++,y=14.19+26.35*row;
+                                    const double width=117.76,size=13.15;
+                                    if(!original)MapPaint.Write(dc,name,x,y,width,size,ink,dpi,face,align);
+                                    else
+                                    {
+                                        var text=new FormattedText(name,Info.Display,FlowDirection.LeftToRight,face,size,ink,dpi)
+                                        {
+                                            MaxTextWidth=width,MaxLineCount=1,Trimming=TextTrimming.CharacterEllipsis,TextAlignment=align
+                                        };
+                                        dc.DrawText(text,new Point(x,Math.Round((y-text.Height/2)*dpi)/dpi));
+                                    }
+                                }
+                                row++;
+                            }
+                        }
+                        Require(!ink.IsFrozen);
+                        var image=new System.Windows.Media.Imaging.RenderTargetBitmap((int)(430*dpi),(int)(490*dpi),
+                            96*dpi,96*dpi,PixelFormats.Pbgra32);
+                        image.Render(visual);
+                        var pixels=new byte[image.PixelWidth*image.PixelHeight*4];
+                        image.CopyPixels(pixels,image.PixelWidth*4,0);
+                        Require(Array.Exists(pixels,x=>x!=0));
+                        return pixels;
+                    }
+                    Require(Paint(true).AsSpan().SequenceEqual(Paint(false)),"单行文字位置变化 "+dpi);
+                }
+            });
+            Case("GL12 • 玻璃小图、分组尾部与并行分割线保持每个通道一致",()=>
+            {
+                var random=new Random(385);
+                foreach(int count in new[]{0,1,3,4,255,256,257,258,259,1023,1024,1025,131071,131072,131073,131074,131075,131079})
+                foreach(bool dark in new[]{false,true})
+                foreach(bool protect in new[]{false,true})
+                {
+                    var input=new byte[count*4];
+                    random.NextBytes(input);
+                    var expected=(byte[])input.Clone();
+                    var actual=(byte[])input.Clone();
+                    Glass.DevelopManaged(expected,dark,protect);
+                    Glass.Develop(actual,dark,protect);
+                    Require(expected.AsSpan().SequenceEqual(actual));
+                    for(int i=3;i<input.Length;i+=4)Require(input[i]==actual[i]);
                 }
             });
         }

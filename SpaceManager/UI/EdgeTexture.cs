@@ -1,3 +1,5 @@
+using System;
+using System.Buffers;
 using System.Runtime.CompilerServices;
 using System.Windows;
 using System.Windows.Media;
@@ -6,12 +8,15 @@ using System.Windows.Media.Imaging;
 namespace SpaceManager
 {
     // 玻璃和果冻只在轮廓附近逐像素取光，中心由矢量画刷合成。
-    internal sealed class EdgeTexture
+    internal sealed class EdgeTexture : IDisposable
     {
+        // 只租用绘制期间的临时数组。私有池限制每档容量，超大纹理不驻留。
+        // 归还时清零，避免下次跳过的透明像素带出上一次的颜色。
+        private static readonly ArrayPool<byte> buffers = ArrayPool<byte>.Create(128 * 1024, 4);
         private readonly int w, h, cap, side, middle;
         private readonly bool strips;
-        private readonly byte[] topPixels, bottomPixels, leftPixels, rightPixels;
-        internal int ByteCount=>strips?2*(topPixels.Length+leftPixels.Length):topPixels.Length;
+        private byte[] topPixels, bottomPixels, leftPixels, rightPixels;
+        internal int ByteCount=>strips?8*(w*cap+side*middle):4*w*cap;
 
         internal EdgeTexture(int width, int height, int inset, int depthCount)
         {
@@ -22,10 +27,32 @@ namespace SpaceManager
             strips = w * h >= 21000 && h > 3 * inset && w > 3 * side;
             cap = strips ? inset : h;
             middle = h - 2 * cap;
-            topPixels = new byte[w * cap * 4];
-            bottomPixels = strips ? new byte[topPixels.Length] : null;
-            leftPixels = strips ? new byte[side * middle * 4] : null;
-            rightPixels = strips ? new byte[side * middle * 4] : null;
+            topPixels = Rent(w * cap * 4);
+            if (!strips) return;
+            bottomPixels = Rent(w * cap * 4);
+            leftPixels = Rent(side * middle * 4);
+            rightPixels = Rent(side * middle * 4);
+        }
+
+        private static byte[] Rent(int length)
+        {
+            var data = buffers.Rent(length);
+            Array.Clear(data, 0, length);
+            return data;
+        }
+
+        public void Dispose()
+        {
+            void Release(ref byte[] data)
+            {
+                if (data == null) return;
+                buffers.Return(data, clearArray:true);
+                data = null;
+            }
+            Release(ref topPixels);
+            Release(ref bottomPixels);
+            Release(ref leftPixels);
+            Release(ref rightPixels);
         }
 
         [MethodImpl(MethodImplOptions.AggressiveInlining)]

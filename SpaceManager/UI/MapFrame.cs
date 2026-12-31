@@ -46,9 +46,9 @@ namespace SpaceManager
                 }
                 if(!ok || group.Children.Count<2)return null;
                 if(movement!=null)return new DrawingImage(group);
-                // 直接 Freeze 会把原控件正在使用的可变画刷也锁住。取当前值副本，只冻结离场图。
-                var frozen=(DrawingGroup)group.GetCurrentValueAsFrozen();
-                var frame=new DrawingImage(frozen);
+                // 可变资源在加入绘制树前已经取了副本。此处只冻结新建的离场图，
+                // 不会锁住原控件仍要更新的画刷、裁切和变换。
+                var frame=new DrawingImage(group);
                 frame.Freeze();
                 return frame;
             }
@@ -89,11 +89,13 @@ namespace SpaceManager
                     if(!matrix.IsIdentity){dc.PushTransform(new MatrixTransform(matrix));depth++;}
                 }
             }
-            if(VisualTreeHelper.GetClip(visual) is Geometry clip){dc.PushClip(movement==null?clip:Snapshot(clip));depth++;}
+            // 不能先把原裁切挂到临时绘制树，再复制整棵树。WPF 的可变 Freezable 会
+            // 关联使用它的绘制组，停放的图块可能由此间接保留整个旧滚动器。
+            if(VisualTreeHelper.GetClip(visual) is Geometry clip){dc.PushClip(Snapshot(clip));depth++;}
             if(alpha<1){dc.PushOpacity(alpha);depth++;}
-            if(VisualTreeHelper.GetOpacityMask(visual) is Brush mask){dc.PushOpacityMask(movement==null?mask:Snapshot(mask));depth++;}
+            if(VisualTreeHelper.GetOpacityMask(visual) is Brush mask){dc.PushOpacityMask(Snapshot(mask));depth++;}
             if(VisualTreeHelper.GetDrawing(visual) is DrawingGroup drawing && drawing.Children.Count>0)
-                dc.DrawDrawing(movement==null?drawing:Snapshot(drawing));
+                dc.DrawDrawing(Snapshot(drawing));
             bool ok=true;
             for(int i=0;i<VisualTreeHelper.GetChildrenCount(visual);i++)
             {

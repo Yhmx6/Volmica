@@ -2,6 +2,7 @@ using System;
 using System.IO;
 using System.Linq;
 using System.Collections.Generic;
+using DecisionKey=(string Category,string Owner,string Title,string Role,string Reason,string Related,string Origin);
 
 namespace SpaceManager
 {
@@ -69,7 +70,8 @@ namespace SpaceManager
     {
         private readonly IndexSql sql;
         private readonly long generation;
-        private readonly Dictionary<(string,string,string,string,string,string,string),long> ids=new Dictionary<(string,string,string,string,string,string,string),long>();
+        private readonly Dictionary<DecisionKey,long> ids=new();
+        private (DecisionKey Key,long Id) recent,previous;
         private readonly Dictionary<long,Ownership> facts=new Dictionary<long,Ownership>();
         private const string SelectDefinition = "SELECT t,kind,owner,title,role,why,related,origin FROM decision ";
         private readonly bool lazy;
@@ -87,8 +89,9 @@ namespace SpaceManager
             var t=r.GetInt64(0);
             facts[t]=o;
             ids[Key(o)]=t;
+            recent=previous=default;
         }
-        private static (string,string,string,string,string,string,string) Key(Ownership x)=>(x.Category,x.Owner,x.Title,x.Role,x.Reason,x.Related,x.Origin);
+        private static DecisionKey Key(Ownership x)=>(x.Category,x.Owner,x.Title,x.Role,x.Reason,x.Related,x.Origin);
         internal Ownership Get(long id)
         {
             if(id==0)return null;
@@ -99,7 +102,16 @@ namespace SpaceManager
         internal long Index(Ownership o)
         {
             if(o==null)return 0;
+            // 同一层常连续使用相同的几个文件归属。按七个字段精确比较，避免反复计算长路径的哈希。
             var key=Key(o);
+            if(recent.Id!=0 && recent.Key==key)return recent.Id;
+            if(previous.Id!=0 && previous.Key==key)return previous.Id;
+            long id=Resolve(o,key);
+            previous=recent;recent=(key,id);
+            return id;
+        }
+        private long Resolve(Ownership o,DecisionKey key)
+        {
             if(ids.TryGetValue(key,out var id))return id;
             if(lazy && loaded.Add(o.Owner))
             {

@@ -45,7 +45,7 @@ namespace SpaceManager
                 // 单实例检查通过后，卷枚举、数据库打开和首屏方法预热互不等待。
                 var drives=new StartupVolumes(Ntfs.Drives);
                 FirstView.Prepare();
-                openingStore=await Task.Run(()=>new Store(Info.DefaultData));
+                openingStore=await FirstView.OpenStoreAsync(()=>new Store(Info.DefaultData));
                 var main=await SpaceManager.MainWindow.OpenAsync(openingStore,drives);
                 if (Array.Exists(e.Args, a => string.Equals(a, "--minimized", StringComparison.OrdinalIgnoreCase)))
                 {

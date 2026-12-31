@@ -10,22 +10,13 @@ namespace SpaceManager
     // 外框和按钮是两层。外框只画一次，不跟随鼠标或按压缩放。
     internal static class ToolbarGlass
     {
-        private static readonly Brush Day=Appearance.Gradient(90,
-            (0,"#FEFFFFFF"),(.20,"#C7F5FAFF"),(.55,"#7799B0C6"),(1,"#8693ABC0"));
-        private static readonly Brush Night=Appearance.Gradient(90,
-            (0,"#B8F5FAFF"),(.27,"#6E96ADC8"),(.68,"#5866809F"),(1,"#8223314B"));
-        private static readonly Brush Light=Appearance.Gradient(90,(0,"#55FFFFFF"),(.21,"#0BFFFFFF"),
-            (.7,"#00FFFFFF"),(1,"#36FFFFFF"));
-        internal static void Frame(DrawingContext dc,Size size,Brush body,double dpi,double corner)
+        internal static void Frame(DrawingContext dc,Size size,Brush body,Brush border,double dpi,double corner)
         {
             if(size.Width<5 || size.Height<5)return;
             double edge=1/Math.Max(1,dpi);
             var r=new Rect(edge*.5,edge*.5,size.Width-edge,size.Height-edge);
             double radius=Math.Min(corner,Math.Min(r.Width,r.Height)*.5);
-            var contour=new RectangleGeometry(r,radius,radius);
-            contour.Freeze();
-            dc.DrawGeometry(body,null,contour);
-            dc.DrawGeometry(Light,MapPaint.Outline(Desk.Dark?Night:Day,edge),contour);
+            dc.DrawRoundedRectangle(body,border==null?null:MapPaint.Outline(border,edge),r,radius,radius);
         }
     }
 

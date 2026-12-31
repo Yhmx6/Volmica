@@ -180,6 +180,19 @@ namespace SpaceManager
             if (Desk.Dark) return id%5==0?3:2;
             return (id%5) switch {0=>1,1 or 2=>2,_=>3};
         }
+        private Color TilePigment(bool plain,bool compact,bool soft)
+        {
+            if(plain)return panelTint.Color;
+            bool original = OriginalAppArt;
+            if (frost == null || frost.FollowIcon != original || frost.Compact!=compact)
+                frost = original && logo is System.Windows.Media.Imaging.BitmapSource bitmap && bitmap.CheckAccess() && bitmap.IsFrozen
+                    ? MaterialFor(bitmap).Glass(bitmap,panelTint.Color,compact)
+                    : new Frost(logo,panelTint.Color,original,compact);
+            double hue=frost.Hue;
+            double sat=Math.Min(.81,frost.Sat*(soft?1.04:.92));
+            double luminance=sat<.25?.33:hue>=50 && hue<=175?.37:.435;
+            return frost.IconColor??Frost.Paint(hue,sat,luminance+(soft?.04:0));
+        }
         private void Material(DrawingContext dc,Rect r,double radius,double ppd,bool plain,bool floating,
             out SolidColorBrush primary,out SolidColorBrush secondary,out SolidColorBrush icon)
         {
@@ -205,19 +218,7 @@ namespace SpaceManager
             bool soft=Appearance.Skin==SkinKind.Gel;
             bool compact=GlassArt.Active && !Overview && CanvasOwner?.FitAll==true && CanvasOwner.Tiles.Count>=160;
             var crystal=Overview && GlassArt.Active ? CategoryGlass.For(Node.Name,Desk.Dark) : null;
-            var pigment=Overview ? crystal?.Accent ?? GelColor(Node.Name) : panelTint.Color;
-            if(!Overview && !plain)
-            {
-                bool original = OriginalAppArt;
-                if (frost == null || frost.FollowIcon != original || frost.Compact!=compact)
-                    frost = original && logo is System.Windows.Media.Imaging.BitmapSource bitmap && bitmap.CheckAccess() && bitmap.IsFrozen
-                        ? MaterialFor(bitmap).Glass(bitmap,panelTint.Color,compact)
-                        : new Frost(logo,panelTint.Color,original,compact);
-                double hue=frost.Hue;
-                double sat=Math.Min(.81,frost.Sat*(soft?1.04:.92));
-                double luminance=sat<.25?.33:hue>=50 && hue<=175?.37:.435;
-                pigment=frost.IconColor??Frost.Paint(hue,sat,luminance+(soft?.04:0));
-            }
+            var pigment=Overview ? crystal?.Accent ?? GelColor(Node.Name) : TilePigment(plain,compact,soft);
             if(soft)
             {
                 double pressure=(double)GetValue(PressDepthProperty);
@@ -237,9 +238,10 @@ namespace SpaceManager
                 return;
             }
             // 以图标的漫射颜色轻染底面，文字不经过纹理或光学位移。
-            var finish=MapFinish.For(this);
+            var finish=MapFinish.For(preparingFace?(FrameworkElement)CanvasOwner:this);
             double strength=finish==null?1:finish.Coating*finish.Tint*.01;
-            if (finish?.Opaque!=true && !Overview && !plain && !compact && logo!=null && frost != null && !frost.FollowIcon)
+            bool flat=Desk.Dark && finish!=null;
+            if (!flat && finish?.Opaque!=true && !Overview && !plain && !compact && logo!=null && frost != null && !frost.FollowIcon)
             {
                 dc.PushClip(new RectangleGeometry(r,radius,radius));
                 dc.PushOpacity(strength*(Desk.Dark ? .066 : .068));
@@ -248,13 +250,14 @@ namespace SpaceManager
                 dc.Pop();
             }
             lens ??= new GlassLens();
-            var colorLayer=GlassArt.Active && finish?.Opaque!=true && !Overview && !plain ? frost?.Pigment(Desk.Dark) : null;
+            var colorLayer=!flat && GlassArt.Active && finish?.Opaque!=true && !Overview && !plain ? frost?.Pigment(Desk.Dark) : null;
             // 滚动分带已经在视口层折射底图，静态面板使用自己的坐标。密集总览共享不带采样缓存的矢量边缘。
-            var lightField=floating || compact || CanvasOwner?.Expanded!=null?null:CanvasOwner?.Field;
+            var lightField=floating || compact || ScrollFace?null:CanvasOwner?.Field;
             var sample=Spot.Square;
             if(CanvasOwner!=null)sample.Offset(CanvasOwner.Region.Left,CanvasOwner.Region.Top);
             lens.Draw(dc,r,radius,ppd,pigment,sample,lightField,Overview,IsPressed,colorLayer,crystal,finish,compact,
-                CanvasOwner?.Resizing==true,floating || CanvasOwner?.Expanded?.Projected==true);
+                CanvasOwner?.Resizing==true,floating || ProjectedFace,
+                softenRim:!Desk.Dark && OriginalAppArt && finish?.Opaque!=true);
             if (colorLayer != null && frost.Ray(Desk.Dark) is Brush ray)
             {
                 dc.PushOpacity(strength*(finish?.Shine??100)*.01);
@@ -262,7 +265,7 @@ namespace SpaceManager
                 dc.Pop();
             }
             primary = Desk.Ink;
-            secondary = crystal?.Amount ?? (colorLayer != null || finish?.Opaque==true
+            secondary = crystal?.Amount ?? (flat || colorLayer != null || finish?.Opaque==true
                 ? Brush(Desk.Dark ? "#EFF3FF" : "#1A283D")
                 : Brush(Desk.Dark ? "#D1D7E5" : "#374353"));
             icon=crystal?.Icon ?? primary;

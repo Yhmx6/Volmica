@@ -54,7 +54,7 @@ namespace SpaceManager
                 if(Window.GetWindow(map) is MainWindow owner && owner.Wallpaper.IsVisible && !owner.MapStyle.Opaque)
                 {
                     var point=TranslatePoint(origin,owner.Wallpaper);
-                    field=owner.Wallpaper.GetLighting(map.Resizing)?.At(point,field);
+                    field=owner.Wallpaper.GetLighting(map.Resizing)?.At(point,map.Field,map.PreviousField);
                 }
                 else field=null;
                 map.SetField(field);

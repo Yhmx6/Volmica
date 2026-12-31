@@ -1,28 +1,30 @@
 <Project>
   <PropertyGroup>
-    <TargetFramework>net48</TargetFramework>
+    <TargetFramework>net10.0-windows10.0.19041.0</TargetFramework>
+    <SupportedOSPlatformVersion>10.0.19041.0</SupportedOSPlatformVersion>
+    <UseAppHost>true</UseAppHost>
+    <DisableWinExeOutputInference>true</DisableWinExeOutputInference>
+    <!-- 桌面项目只需要 WindowsDesktop 和 Core，不下载无关的 ASP.NET Core RID 包。 -->
+    <DisableTransitiveFrameworkReferenceDownloads>true</DisableTransitiveFrameworkReferenceDownloads>
+    <PublishTrimmed>false</PublishTrimmed>
+    <PublishSingleFile>false</PublishSingleFile>
     <PlatformTarget>x64</PlatformTarget>
     <Platform>x64</Platform>
-    <Prefer32Bit>false</Prefer32Bit>
     <LangVersion>12.0</LangVersion>
     <Nullable>disable</Nullable>
     <Deterministic>true</Deterministic>
     <IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
-    <GenerateBindingRedirectsOutputType>true</GenerateBindingRedirectsOutputType>
-    <AutoGenerateBindingRedirects>true</AutoGenerateBindingRedirects>
     <RestorePackagesWithLockFile>true</RestorePackagesWithLockFile>
-    <Version>1.3.0-rc.3</Version>
-    <FileVersion>1.3.0.3</FileVersion>
+    <Version>1.3.0</Version>
+    <FileVersion>1.3.0.11</FileVersion>
     <AssemblyVersion>1.3.0.0</AssemblyVersion>
     <Company>YHMX</Company>
     <Product>Volmica</Product>
     <UseWPF>true</UseWPF>
     <UseWindowsForms>true</UseWindowsForms>
+    <!-- WPF 主窗口在创建 HWND 前由 app.manifest 声明 PerMonitorV2。
+         WinForms 仅用于托盘和对话框，没有 WinForms 启动入口。见 dotnet/wpf#6811。 -->
+    <NoWarn>$(NoWarn);WFO0003</NoWarn>
     <NuGetAuditMode>all</NuGetAuditMode>
   </PropertyGroup>
-  <ItemGroup>
-    <Reference Include="System.Web" />
-    <Reference Include="System.Configuration" />
-    <PackageReference Include="Microsoft.NETFramework.ReferenceAssemblies.net48" Version="1.0.3" PrivateAssets="all" />
-  </ItemGroup>
 </Project>

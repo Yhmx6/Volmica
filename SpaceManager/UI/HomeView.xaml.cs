@@ -184,20 +184,18 @@ namespace SpaceManager
             if(canvas)return;
             PrepareList();
             bool tight = ActualWidth > 0 && ActualWidth < 860;
-            bool low = ActualHeight > 0 && ActualHeight < 631;
             void Column(string key, double width)
             {
                 if (Resources[key] is not GridLength current || current.Value != width) Resources[key] = new GridLength(width);
             }
             // 窄窗保留完整名称列的可用宽度，磁盘明细仍可从应用详情读取。
             bool narrow=host.ActualWidth<620;
-            Column("DriveColumn", narrow ? 0 : tight ? 109 : 158);
+            Column("DriveColumn", narrow ? 0 : tight ? 108 : 160);
             DriveCaption.Visibility=Ui.Show(!narrow);
             Column("DurationColumn", tight ? 112 : 144);
-            Column("StorageColumn", narrow ? 96 : tight ? 113 : 140);
-            SortBox.Width=tight?127:150;
-            Tools.Margin=new Thickness(0,0,0,low?8:13);
-            FilterBox.Width=tight?145:174;
+            Column("StorageColumn", narrow ? 96 : tight ? 112 : 140);
+            SortBox.Width=WorkspaceLayout.FilterWidth(host.ActualWidth);
+            FilterBox.Width=Math.Max(144,SortBox.Width);
             UpdateListActions();
         }
         internal void RefreshDriveNumbers()

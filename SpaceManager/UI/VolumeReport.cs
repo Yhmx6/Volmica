@@ -58,7 +58,7 @@ namespace SpaceManager
         private static string LocalTime(long ticks) =>
             ticks>0?Info.Time(new DateTime(ticks,DateTimeKind.Utc)):"暂无";
 
-        internal void ShowBalance(Volume source,SpaceEvidence report=null)
+        internal void ShowBalance(Volume source,SpaceEvidence report=null,bool showFiles=false)
         {
             if(source==null)return;
             report??=PreviousBalance(source);
@@ -91,6 +91,7 @@ namespace SpaceManager
             if(d.Generation>0)
             {
                 header.Gap(0,4).AddTo(panel);
+                if(showFiles)AddOtherFiles(panel,d.Id);
                 Home.Surface.SummaryOutsideMap(panel,new DriveData(d,Data,Prefs),report==null?null:new[]{report});
             }
             else Ui.Card(header,18).AddTo(panel);

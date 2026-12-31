@@ -37,6 +37,15 @@ namespace SpaceManager
         }
 
         private const int HtMaxButton = 9;
+        private int CaptionEdge(Point screen)
+        {
+            if (WindowState != WindowState.Normal || !IsVisible || !IsEnabled ||
+                ResizeMode is ResizeMode.NoResize or ResizeMode.CanMinimize ||
+                source == null || source.IsDisposed) return 0;
+            var p = PointFromScreen(screen);
+            if (p.Y >= WindowButtons.ActualHeight || WindowChrome.GetWindowChrome(this) is not { } chrome) return 0;
+            return DesktopWindows.CaptionEdge(p, RenderSize, chrome.ResizeBorderThickness);
+        }
         private bool captionPressed;
         [StructLayout(LayoutKind.Sequential)]
         private struct MouseTracking { public int Size, Flags; public IntPtr Hwnd; public int HoverTime; }
@@ -47,10 +56,16 @@ namespace SpaceManager
             switch (message)
             {
                 case 0x0084: // WM_NCHITTEST
-                    if (Mouse.Captured == null && OverMaximize(DesktopWindows.Coordinates(l)))
+                    if (Mouse.Captured == null)
                     {
-                        handled = true;
-                        return new IntPtr(HtMaxButton);
+                        var point = DesktopWindows.Coordinates(l);
+                        int hit = CaptionEdge(point);
+                        if (hit == 0 && OverMaximize(point)) hit = HtMaxButton;
+                        if (hit != 0)
+                        {
+                            handled = true;
+                            return new IntPtr(hit);
+                        }
                     }
                     break;
                 case 0x00A0: // WM_NCMOUSEMOVE
@@ -71,7 +86,8 @@ namespace SpaceManager
                 case 0x00A1: // WM_NCLBUTTONDOWN
                 case 0x00A3: // WM_NCLBUTTONDBLCLK
                     // 自绘按钮收到非客户区消息，按下后交给 WPF 捕获，移出松开不触发。
-                    if (w.ToInt64() == HtMaxButton && OverMaximize(DesktopWindows.Coordinates(l)) &&
+                    if (w.ToInt64() == HtMaxButton && CaptionEdge(DesktopWindows.Coordinates(l)) == 0 &&
+                        OverMaximize(DesktopWindows.Coordinates(l)) &&
                         Mouse.Captured == null && Maxi.CaptureMouse())
                     {
                         captionPressed = handled = true;

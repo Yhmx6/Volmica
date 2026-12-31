@@ -2,10 +2,10 @@ using System;
 using System.Diagnostics;
 using System.Collections.Generic;
 using System.Windows;
-using System.Windows.Controls;
 using System.Windows.Media;
 using System.Windows.Media.Animation;
 using System.Windows.Media.Imaging;
+using System.Windows.Threading;
 
 namespace SpaceManager
 {
@@ -13,9 +13,31 @@ namespace SpaceManager
     internal sealed partial class DriveSlide
     {
         private readonly VolumeScreen screen;
-        private readonly Image previous=new Image { Stretch=Stretch.Fill, IsHitTestVisible=false, Focusable=false };
+        // MapFrame 已把透明边距和裁切固定在整页大小。Image.Source 会在离场方块
+        // 每次修改矩阵时使测量失效。这里由父 Grid 决定尺寸，保留同一条绘图命令，
+        // 让 WPF 直接更新内部变换，只有换图、清空或尺寸变化才需要重新绘制。
+        private sealed class DepartureLayer : FrameworkElement
+        {
+            private ImageSource source;
+
+            internal void SetFrame(ImageSource frame)
+            {
+                source = frame;
+                InvalidateVisual();
+            }
+
+            protected override void OnRender(DrawingContext dc)
+            {
+                if (source != null) dc.DrawImage(source, new Rect(RenderSize));
+            }
+        }
+
+        private readonly DepartureLayer previous=new DepartureLayer { IsHitTestVisible=false, Focusable=false };
         private readonly TranslateTransform incoming=new TranslateTransform(), outgoing=new TranslateTransform();
         private TimeSpan? startFrame,lastFrame;
+        private long requested;
+        private double firstDelay;
+        private readonly DispatcherTimer expiry;
         private int direction;
         private string origin;
         private int frameDepth;
@@ -30,6 +52,9 @@ namespace SpaceManager
         internal DriveSlide(VolumeScreen owner)
         {
             screen=owner;
+            // 视图被遮挡或合成时钟停走时，不能无限持有离场图层。仅切换期间计时。
+            expiry=new DispatcherTimer(DispatcherPriority.Background,owner.Dispatcher);
+            expiry.Tick+=(s,e)=>Stop();
             MapFrame.Smooth(previous);
             previous.RenderTransform=outgoing;
             screen.Space.ClipToBounds=true;
@@ -91,7 +116,7 @@ namespace SpaceManager
                 origin=source;
                 TravelTime=ForDistance(distance);
                 direction=step;
-                previous.Source=frame;
+                previous.SetFrame(frame);
                 active=true;
                 incoming.X=direction*size.Width*distance;
                 outgoing.X=incoming.X-direction*size.Width;
@@ -138,6 +163,10 @@ namespace SpaceManager
         internal void Start()
         {
             if(!active)return;
+            requested=Stopwatch.GetTimestamp();
+            expiry.Stop();
+            expiry.Interval=TimeSpan.FromMilliseconds(Duration*TravelTime/Travel+128);
+            expiry.Start();
             startFrame=lastFrame=null;
             CompositionTarget.Rendering-=Frame;
             CompositionTarget.Rendering+=Frame;
@@ -204,14 +233,26 @@ namespace SpaceManager
             pose.Translate(sign*dx,0);
             return pose;
         }
+        // 正常渲染沿用原始合成时钟。首帧迟到超过两帧（按 30 Hz）时，
+        // 从原位起步并按剩余时间缩短整段，避免在卡顿之后再完整播放一次。
+        internal static double AnimationTime(double frameMs,double waitMs,double travel)
+        {
+            if(waitMs<=64)return frameMs*Travel/travel;
+            double remaining=Duration*travel/Travel+64-waitMs;
+            return remaining<=0?Duration:frameMs*Duration/remaining;
+        }
         private void Frame(object sender,EventArgs e)
         {
             // 与盘签一样从首个合成帧计时。布局慢时不跳过起步，同一帧只提交一次矩阵。
             var now=((RenderingEventArgs)e).RenderingTime;
             if(now==lastFrame)return;
             lastFrame=now;
-            startFrame??=now;
-            double ms=(now-startFrame.Value).TotalMilliseconds*Travel/TravelTime;
+            if(startFrame==null)
+            {
+                startFrame=now;
+                firstDelay=Stopwatch.GetElapsedTime(requested).TotalMilliseconds;
+            }
+            double ms=AnimationTime((now-startFrame.Value).TotalMilliseconds,firstDelay,TravelTime);
             if(!active || ms>=Duration || !screen.Space.IsVisible){Stop();return;}
             Pose(ms);
         }
@@ -228,6 +269,7 @@ namespace SpaceManager
         }
         internal void Stop()
         {
+            expiry.Stop();
             if(!active)return;
             active=false;
             CompositionTarget.Rendering-=Frame;
@@ -237,7 +279,7 @@ namespace SpaceManager
             TravelTime=Travel;
             incoming.X=outgoing.X=0;
             screen.Map.Sliding=false;
-            previous.Source=null;
+            previous.SetFrame(null);
             frameDepth=0;
             leaving=null;
             returning=null;

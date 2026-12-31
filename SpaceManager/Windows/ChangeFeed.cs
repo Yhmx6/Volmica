@@ -16,9 +16,17 @@ namespace SpaceManager
         internal readonly string Root,Volume;
         private FileSystemWatcher watcher;
         // 连续写入保留 30 秒上限。安静后留出枚举、事务和显示时间。
-        internal const int QuietMs = 400, MaxWaitMs = 30000;
+        internal const int QuietMs = 120, MaxWaitMs = 30000;
         internal const int BatchIntervalMs = 900;
+        // 单次保存或同卷移动常通知两个目录及其共同上级。短序列可尽快跟上，
+        // 仅在所有目录都已安静时启用。持续写入和积压仍按原卷级速率合并。
+        internal const int QuickIntervalMs=220,QuickLimit=4,ResetAfterMs=4000;
+        private int quickBatches;
+        private bool offered;
+        internal sealed record EarlyRead(ChangeFeed Owner,string Folder,long Version,long Epoch);
+        private long lastBatch;
         private long nextBatch;
+        internal event Action FirstPending;
         private readonly Func<long> clock;
         private long sequence;
         private readonly Dictionary<string, (long First, long Last, long Version)> pending =
@@ -68,9 +76,14 @@ namespace SpaceManager
             {
                 var parent=Path.GetDirectoryName(path);
                 if(!Ntfs.Inside(parent,Root))return;
+                Action notify=null;
                 lock(gate)
                 {
                     if(disposed)return;
+                    if(pending.Count==0){offered=false;notify=FirstPending;}
+                    else if(!offered && pending.Count==1 && pending.ContainsKey(Root) &&
+                        !Ntfs.Same(parent,Root) && Ntfs.Same(Path.GetDirectoryName(parent),Root))
+                        notify=FirstPending;
                     long now = clock();
                     if (pending.TryGetValue(parent, out var times))
                         pending[parent] = (times.First, now, ++sequence);
@@ -79,6 +92,8 @@ namespace SpaceManager
                     else if (continuous) Lost();
                     else { lost++; }
                 }
+                // 从空到有或卷根先到后补入直接子目录时唤醒。锁外通知，不向界面传递路径。
+                notify?.Invoke();
             }
             catch {Lost();}
         }
@@ -103,6 +118,19 @@ namespace SpaceManager
         {
             lock(gate) return pending.ToDictionary(x=>x.Key,x=>x.Value.Version,Info.CI);
         }
+        internal long PendingVersion(string folder,bool quietOnly=false)
+        {
+            lock(gate)
+            {
+                if(!pending.TryGetValue(folder,out var item))return 0;
+                if(quietOnly)
+                {
+                    long now=clock();
+                    if(now<retryAt || now-item.Last<QuietMs)return 0;
+                }
+                return item.Version;
+            }
+        }
         internal void Confirm(Dictionary<string,long> batch)
         {
             lock(gate)
@@ -114,6 +142,107 @@ namespace SpaceManager
         {
             lock (gate) { failures = 0; retryAt = 0; }
         }
+        // 一次增删可能先报告成员，再单独报告父目录时间。共同根下至多三个
+        // 直接相连的目录一起等到安静。只推迟一小段时间，不消费或改写事件版本。
+        // 相互独立的目录、持续写入造成的长间隔和最长等待仍按各目录处理。
+        private long PublicationFloor()
+        {
+            if(pending.Count is <2 or >3)return nextBatch;
+            long earliest=long.MaxValue,latest=long.MinValue;
+            int joined=0;
+            foreach(var item in pending)
+            {
+                string parent=Path.GetDirectoryName(item.Key);
+                if(parent!=null && pending.ContainsKey(parent))joined++;
+                earliest=Math.Min(earliest,item.Value.Last);
+                latest=Math.Max(latest,item.Value.Last);
+            }
+            // 允许两个相邻的时钟读数横跨一个 Windows 计时刻度。
+            return joined==pending.Count-1 && latest-earliest<=QuietMs+16
+                ?Math.Max(nextBatch,latest+QuietMs):nextBatch;
+        }
+        // 只计算下次检查时间，不消费队列。真正提交仍经过 TakeForPublication 的全部条件。
+        internal int DelayUntilCheck(int ceiling)
+        {
+            lock(gate)
+            {
+                if(disposed || pending.Count==0)return ceiling;
+                long now=clock(),due=now+ceiling;
+                long floor=PublicationFloor();
+                foreach(var times in pending.Values)
+                {
+                    long quiet=Math.Max(floor,times.Last+QuietMs);
+                    due=Math.Min(due,Math.Min(quiet,times.First+MaxWaitMs));
+                }
+                return (int)Math.Clamp(Math.Max(due,retryAt)-now,0L,ceiling);
+            }
+        }
+        // 只在一次短写入刚开始时尝试一次。候选不是派发，不消费版本、退避或快速批次。
+        internal EarlyRead OfferEarlyRead()
+        {
+            lock(gate)
+            {
+                if(offered || disposed || !continuous || failures!=0 || pending.Count is 0 or >2)return null;
+                long now=clock();
+                if(nextBatch-now>QuickIntervalMs || quickBatches>=QuickLimit && now-lastBatch<ResetAfterMs)return null;
+                var item=pending.Count==1?pending.First():pending.MaxBy(x=>x.Key.Length);
+                if(Ntfs.Same(item.Key,Root) || now-item.Value.First>=QuietMs ||
+                    pending.Count==2 && !pending.ContainsKey(Path.GetDirectoryName(item.Key)))return null;
+                offered=true;
+                return new EarlyRead(this,item.Key,item.Value.Version,lost);
+            }
+        }
+        internal bool Current(EarlyRead read)
+        {
+            lock(gate)return read.Owner==this && !disposed && continuous && lost==read.Epoch && failures==0 &&
+                pending.TryGetValue(read.Folder,out var item) && item.Version==read.Version;
+        }
+        // 读完再经过正常派发门槛。没有签收权时，调用者回滚尚未提交的事务。
+        internal bool ClaimEarlyRead(EarlyRead read,Dictionary<string,long> reviewed=null)
+        {
+            lock(gate)
+            {
+                if(!Current(read) || pending.Count>2)return false;
+                if(pending.Count==2)
+                {
+                    string parent=Path.GetDirectoryName(read.Folder);
+                    if(!pending.TryGetValue(parent,out var item) || reviewed==null ||
+                        !reviewed.TryGetValue(parent,out long seen) || seen!=item.Version)return false;
+                }
+                long now=clock();
+                long due=Math.Max(PublicationFloor(),pending.Values.Max(x=>x.Last)+QuietMs);
+                if(now<due || now<retryAt)return false;
+                // 正常批次从派发算间隔，提前读也从满足派发条件时算。最多抵扣一个静默窗口。
+                RecordBatch(Math.Max(now-QuietMs,due),pending.Count,pending.Count);
+                return true;
+            }
+        }
+        // 普通监听批次可能在排队、枚举或提交前被同目录的新写入赶上。
+        // 只保护短批次。持续写入到达原来的最长等待后继续推进，后续版本仍由 Confirm 区分。
+        internal bool Superseded(string directory,long version)
+        {
+            lock(gate)return pending.TryGetValue(directory,out var item) && item.Version!=version &&
+                clock()-item.First<MaxWaitMs;
+        }
+        internal bool CanPublish(Dictionary<string,long> observed)
+        {
+            lock(gate)
+            {
+                long now=clock();
+                foreach(var pair in observed)
+                    if(pending.TryGetValue(pair.Key,out var item) && now-item.First<MaxWaitMs &&
+                        (item.Version!=pair.Value || now-item.Last<QuietMs))return false;
+                return !disposed;
+            }
+        }
+        private void RecordBatch(long start,int count,int ready)
+        {
+            if(start-lastBatch>=ResetAfterMs)quickBatches=0;
+            bool quick=count<=3 && ready==count && failures==0 && quickBatches<QuickLimit;
+            if(quick)quickBatches++;
+            lastBatch=start;
+            nextBatch=start+(quick?QuickIntervalMs:BatchIntervalMs);
+        }
         // 不同目录错峰写入时，将同一卷上已安静的目录一起交给索引。
         // 用户刷新、操作完成和 30 秒内仍在写入的热点目录不受额外间隔影响。
         internal string[] TakeForPublication(bool consume=true)
@@ -122,10 +251,11 @@ namespace SpaceManager
             {
                 if(disposed || pending.Count==0)return Array.Empty<string>();
                 long now=clock();
-                if(now<nextBatch && !pending.Values.Any(x=>now-x.First>=MaxWaitMs))
+                if(now<PublicationFloor() && !pending.Values.Any(x=>now-x.First>=MaxWaitMs))
                     return Array.Empty<string>();
+                int count=pending.Count;
                 var ready=Take(false,consume);
-                if(ready.Length>0)nextBatch=now+BatchIntervalMs;
+                if(ready.Length>0)RecordBatch(now,count,ready.Length);
                 return ready;
             }
         }
@@ -149,6 +279,7 @@ namespace SpaceManager
             {
                 if(disposed)return Array.Empty<string>();
                 disposed=true;
+                FirstPending=null;
                 paths=pending.Keys.ToArray();
                 pending.Clear();
             }
@@ -185,14 +316,16 @@ namespace SpaceManager
             out (long Id,long Next)? replayed)
         {
             replayed=null;
+            ct.ThrowIfCancellationRequested();
             if(v.Journal==0 || v.Cursor<=0 || !v.Supported || !index.Exists || v.Generation==0)return false;
             using var h=Open(v);
-            if(!Cursor(h,out var id,out var first,out var end) || id!=v.Journal || v.Cursor<first || v.Cursor>end)return false;
-            if(v.Cursor==end){replayed=(id,end);return true;}
+            if(!Continuous(Cursor(h,out var id,out var first,out var end),id,first,end,v.Journal,v.Cursor,v.Cursor))return false;
+            if(v.Cursor==end){ct.ThrowIfCancellationRequested();replayed=(id,end);return true;}
             var folders=new HashSet<ulong>();
             var created=new HashSet<ulong>();
             long cursor=v.Cursor;
             var input=new byte[40];var bytes=new byte[65536];
+            var hits=new JournalHit[1024];
             BitConverter.GetBytes(uint.MaxValue).CopyTo(input,8);
             BitConverter.GetBytes(id).CopyTo(input,32);
             int calls=0;
@@ -201,23 +334,7 @@ namespace SpaceManager
                 ct.ThrowIfCancellationRequested();
                 BitConverter.GetBytes(cursor).CopyTo(input,0);
                 if(++calls>256 || !DeviceIoControl(h,Read,input,input.Length,bytes,bytes.Length,out int got,IntPtr.Zero) || got<8)return false;
-                long next=BitConverter.ToInt64(bytes,0);
-                if(next<=cursor)return false;
-                for(int i=8;i<got;)
-                {
-                    if(i+60>got || BitConverter.ToUInt16(bytes,i+4)!=2)return false;
-                    int size=BitConverter.ToInt32(bytes,i);
-                    if(size<60 || size>got-i)return false;
-                    if(BitConverter.ToInt64(bytes,i+24)<end)
-                    {
-                        folders.Add(BitConverter.ToUInt64(bytes,i+16));
-                        if((BitConverter.ToUInt32(bytes,i+52)&Ntfs.DirectoryFlag)!=0 &&
-                            (BitConverter.ToUInt32(bytes,i+40)&0x100)!=0 && created.Count<8192)
-                            created.Add(BitConverter.ToUInt64(bytes,i+8));
-                    }
-                    if(folders.Count>2048)return false;
-                    i+=size;
-                }
+                if(!Collect(bytes,got,cursor,end,hits,folders,created,ct,out long next))return false;
                 cursor=next;
             }
             using var db=index.Read();
@@ -238,8 +355,8 @@ namespace SpaceManager
             },v.Generation);
             if(folders.Count!=0 && (v.Removable || !folders.IsSubsetOf(created) ||
                 !ConfirmNewBranches(h,folders,parents,v.Cursor,end,ct)))return false;
-            if(!Cursor(h,out long latestId,out long oldest,out long latest) || latestId!=id ||
-                oldest>v.Cursor || latest<end)return false;
+            if(!Continuous(Cursor(h,out long latestId,out long oldest,out long latest),latestId,oldest,latest,id,v.Cursor,end))return false;
+            ct.ThrowIfCancellationRequested();
             output.UnionWith(checkedPaths);
             replayed=(id,end);
             return true;

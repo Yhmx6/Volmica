@@ -12,7 +12,9 @@ namespace SpaceManager
     {
         internal readonly FileIndex Index;
         private readonly Dictionary<string,ChangeFeed> feeds=new Dictionary<string,ChangeFeed>(Info.CI);
-        private readonly DispatcherTimer changeTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(600)};
+        private const int IdleCheckMs=600,ActiveCheckMs=180;
+        private readonly DispatcherTimer changeTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(IdleCheckMs)};
+        private int wakeQueued;
         internal async void ShowSkipped(Volume disk)
         {
             try
@@ -80,18 +82,34 @@ namespace SpaceManager
         {
             if(feeds.TryGetValue(disk.Id,out var feed) && Ntfs.Same(feed.Root,ScanRoot(disk)))return feed;
             feed?.Dispose();
-            return feeds[disk.Id]=new ChangeFeed(disk,Db.DirectoryPath,ScanRoot(disk));
+            feed=new ChangeFeed(disk,Db.DirectoryPath,ScanRoot(disk));
+            feed.FirstPending+=WakeForChanges;
+            return feeds[disk.Id]=feed;
+        }
+        private void WakeForChanges()
+        {
+            // 仅合并后的首次唤醒加入输入队列，已排队的按键仍先处理。枚举和写库留在后台。
+            if(Dispatcher.HasShutdownStarted || Interlocked.Exchange(ref wakeQueued,1)!=0)return;
+            Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>
+            {
+                Volatile.Write(ref wakeQueued,0);
+                if(changeTimer.IsEnabled)ChangeTick(this,EventArgs.Empty);
+            }));
         }
         private void ChangeTick(object sender,EventArgs e)
         {
             if(shuttingDown || closeAfter)return;
-            // 无需启用应用使用记录；复用原来的 UI 定时器，只看时间，不触发扫描或文件操作。
-            if(Busy || Synchronizing || checkingCapacity!=null || IsTest && isolatedRoots==null)return;
-            // 空闲时不读设置库。写入尚未安静时缩短下一次检查，避免常驻高频轮询。
+            if(Busy || Synchronizing || checkingCapacity!=null || IsTest && isolatedRoots==null)
+            {
+                if(IsTest)Index.Phase?.Invoke(Busy?"tick-busy":Synchronizing?"tick-sync":"tick-check");
+                if(changeTimer.Interval.TotalMilliseconds<ActiveCheckMs)
+                    changeTimer.Interval=TimeSpan.FromMilliseconds(ActiveCheckMs);
+                return;
+            }
+            // 空闲时不读设置库。等待短时连续写入结束时，按各卷最早的检查时点调整原有定时器。
             bool pending=feeds.Values.Any(feed=>feed.HasPending);
             bool automatic=pending && Db.Flag("watchIndex", true);
-            var interval=TimeSpan.FromMilliseconds(automatic?180:600);
-            if(changeTimer.Interval!=interval)changeTimer.Interval=interval;
+            int after=IdleCheckMs;
             foreach(var pair in feeds.ToArray())
             {
                 var disk=Data.Drive(pair.Key);
@@ -106,10 +124,28 @@ namespace SpaceManager
                 if ((stale != disk.NeedsCheck || note != disk.CheckNote) && Current == PageId.Home) Home.Surface.UpdateStatus();
                 if (!automatic || disk.IndexError != null || !feed.HasPending) continue;
                 var dirs = feed.TakeForPublication(consume:false);
-                if (dirs.Length == 0) continue;
+                if(dirs.Length==0)
+                {
+                    after=feed.DelayUntilCheck(after);
+                    if(IsTest)Index.Phase?.Invoke("tick-due-"+after);
+                    if(!disk.Removable && disk.Files>=2048 && feed.Reliable && updates.Count==0 &&
+                        feed.OfferEarlyRead() is { } early)
+                    {
+                        if(IsTest)Index.Phase?.Invoke("tick-offer");
+                        updates.Offer(early);
+                        _=ProcessRefresh();
+                    }
+                    else if(IsTest)Index.Phase?.Invoke(!feed.Reliable?"tick-gap":updates.Count>0?"tick-queued":
+                        disk.Removable || disk.Files<2048?"tick-volume":"tick-no-offer");
+                    continue;
+                }
+                after=Math.Min(after,ActiveCheckMs);
+                if(IsTest)Index.Phase?.Invoke("tick-dispatch");
                 updates.Add(disk.Id, RefreshOrigin.Watcher, dirs);
                 _ = ProcessRefresh();
             }
+            var interval=TimeSpan.FromMilliseconds(Math.Max(25,after));
+            if(changeTimer.Interval!=interval)changeTimer.Interval=interval;
         }
         private void ShowIndex(Snapshot result)
         {
@@ -249,12 +285,22 @@ namespace SpaceManager
                     touched.Add(feed);
                     var epoch = feed.Epoch;
                     var folders = new HashSet<string>(Info.CI);
+                    bool committed=false;
                     try
                     {
                         string scope = ScanRoot(v);
                         bool full = request.Full || v.Generation==0 || v.IndexError!=null || !Ntfs.Same(v.IndexRoot,scope);
                         if (full && !request.Manual)
                             throw new IOException("当前没有可安全增量更新的索引，请按 F5 补齐。");
+                        using var prefetch=!full && request.Early is { } ticket && feed.Current(ticket)?
+                            Index.StartOverlap(v,ticket,ct):null;
+                        if(request.Early is { } early)
+                        {
+                            if(full || !feed.Current(early)){Index.Phase?.Invoke("early-changed");continue;}
+                            if(prefetch==null){Index.Phase?.Invoke("early-ineligible");continue;}
+                            Index.Phase?.Invoke("early-accepted");
+                            folders.Add(early.Folder);
+                        }
                         var initial=feed.Capture();
                         if(request.Manual)folders.UnionWith(initial.Keys);
                         folders.UnionWith(request.Paths.Where(x=>Ntfs.Inside(x,scope)));
@@ -281,7 +327,14 @@ namespace SpaceManager
                         if(!full && request.Manual && folders.Count==0)folders.Add(scope);
                         if(folders.Count>0)Index.MarkDirty(id,folders,request.Sequence,ct);
                         p.Report(new ProgressInfo{Stage=full?"完整核对 "+v.Name:"更新变化位置",Detail="已完成 "+published.Count+" / "+targets.Length+" 个磁盘"});
-                        snap=Index.Update(candidate,id,prefs,ct,p,full,folders,testRoot:IsTest?scope:null,feed:feed,allowRebuild:request.Manual,registered:registered,replayed:replayed);
+                        var watched=request.Origin==RefreshOrigin.Watcher && request.Early==null && continuous &&
+                            folders.Count is >0 and <=3 ? initial.Where(x=>folders.Contains(x.Key))
+                                .ToDictionary(x=>x.Key,x=>x.Value,Info.CI) : null;
+                        var next=Index.UpdateTracked(folders,candidate,id,prefs,ct,p,full,folders,testRoot:IsTest?scope:null,feed:feed,
+                            allowRebuild:request.Manual,registered:registered,replayed:replayed,early:request.Early,watched:watched,prefetch:prefetch);
+                        if(next==null)continue;
+                        committed=true;
+                        snap=next;
                         if(!full)feed.Confirm(initial.Where(pair=>folders.Contains(pair.Key))
                             .ToDictionary(pair=>pair.Key,pair=>pair.Value,Info.CI));
                         if (full || continuous) feed.Acknowledge(epoch); else feed.Completed();
@@ -297,13 +350,19 @@ namespace SpaceManager
                             CheckFailures.Remove(id);
                             if (request.Manual) ShowIndex(ready);
                             else PublishQuiet(ready,id,folders.ToArray());
-                        }, DispatcherPriority.Background);
+                        }, request.Early!=null?DispatcherPriority.Normal:DispatcherPriority.Background);
                     }
                     catch (OperationCanceledException)
                     {
                         feed.Requeue(folders);
                         request.Outcome=RefreshOutcome.Cancelled;
                         throw;
+                    }
+                    catch(Exception ex) when(request.Early!=null && !committed &&
+                        (Discovery.Recoverable(ex) || ex is Microsoft.Data.Sqlite.SqliteException))
+                    {
+                        // 文件仍可能正被写入。保留版本与待办，只让正常批次处理错误和退避。
+                        SupportSummary.Record(ex,LogArea.BackgroundIndex);
                     }
                     catch (Exception ex)
                     {
@@ -321,6 +380,7 @@ namespace SpaceManager
                 return snap;
             });
             if (shuttingDown || closeAfter) return;
+            if(request.Origin==RefreshOrigin.Watcher && published.Count==0 && answer!=null && failures.Count==0)WakeForChanges();
             if (answer==null)
             {
                 foreach(var feed in touched.Where(x=>!published.Contains(x.Volume)))

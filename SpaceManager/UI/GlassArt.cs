@@ -26,21 +26,13 @@ namespace SpaceManager
             dc.DrawEllipse(glow,null,center,radius,radius);
         }
 
-        // 操作层有明确的迎光边，正文和列表只铺一层低对比的色面。
+        // 正文只铺一层低对比底色。输入与浮层单独保留轮廓。
         internal static void Apply(ResourceDictionary colors, bool dark)
         {
             void Set(string key, string night, string day) => colors[key] = Brush(dark ? night : day);
-            colors["WindowLight"] = FrostedPaper.Get(dark);
-            // 靠近文字的部分保持稳定的明度，迎光的上沿和背光的下缘各有不同的透射率。
-            colors["PanelSurface"]=Appearance.Gradient(68,
-                (0,dark?"#593C516D":"#94FFFFFF"),(.36,dark?"#561B2C43":"#70F8FBFF"),
-                (.73,dark?"#50223250":"#68F6F8FF"),(1,dark?"#60221E40":"#73DFEAFC"));
-            colors["PanelEdge"]=Appearance.Gradient(54,
-                (0,dark?"#8AE4EFFB":"#F7FFFFFF"),(.22,dark?"#3BDBF0FF":"#AFFFFFFF"),
-                (.47,dark?"#12637691":"#237182A5"),(.64,dark?"#263E526A":"#19355E8C"),
-                (.90,dark?"#3D9AADC5":"#69EBF8FF"),(1,dark?"#88EFF9FF":"#F6FFFFFF"));
-            colors["ControlSurface"]=Appearance.Gradient(86,
-                (0,dark?"#48475D77":"#7EFFFFFF"),(1,dark?"#3B2F455C":"#59F1F7FF"));
+            Set("PanelSurface","#7714253C","#89F8FBFF");
+            Set("PanelEdge","#4897B5D6","#47526C89");
+            Set("ControlSurface","#58354D68","#83F4F9FF");
             colors["DialogSurface"]=Appearance.Gradient(60,
                 (0,dark?"#CB39485D":"#DCFFFFFF"),(.45,dark?"#BF19263C":"#D5F9FBFF"),
                 (1,dark?"#CE222B43":"#CFEAF1FC"));
@@ -50,8 +42,7 @@ namespace SpaceManager
             colors["ActionSurface"]=Appearance.Gradient(90,(0,"#0C70DD"),(1,"#0760CD"));
             colors["ActionEdge"]=Brushes.Transparent;
             colors["ActionStripe"] = Brushes.Transparent;
-            colors["MeterFill"]=Appearance.Gradient(0,(0,dark?"#578CFF":"#1C5AC2"),
-                (.62,dark?"#42DFFF":"#0079AF"),(1,dark?"#6AFFD9":"#00776B"));
+            Set("MeterFill","#62E0DE","#087D91");
             colors["StepFill"]=colors["ActionSurface"];
             colors["StepEdge"]=colors["ActionEdge"];
             colors["StepInk"]=Brushes.White;
@@ -197,7 +188,7 @@ namespace SpaceManager
         {
             if(GlassArt.Active)
             {
-                ToolbarGlass.Frame(dc,RenderSize,Background,VisualTreeHelper.GetDpi(this).PixelsPerDip,CornerRadius.TopLeft);
+                ToolbarGlass.Frame(dc,RenderSize,Background,BorderBrush,VisualTreeHelper.GetDpi(this).PixelsPerDip,CornerRadius.TopLeft);
                 return;
             }
             base.OnRender(dc);
@@ -314,6 +305,33 @@ namespace SpaceManager
     }
 
     // 一个窗口只取样自己的背景一次。所有视图从同一张底片按屏内位置取光，色块不会反复给自身染色。
+    // 只存冻结纹理。逐条退出避免密集切盘时整表失效。
+    internal sealed class EdgeCache(int budget,int limit)
+    {
+        private readonly Dictionary<(Rect,double,double,Color,bool,bool),(ImageSource Image,int Bytes)> items=new();
+        private readonly Queue<(Rect,double,double,Color,bool,bool)> order=new();
+        private int used;
+        internal bool TryEdge((Rect,double,double,Color,bool,bool) key,out ImageSource image)
+        {
+            bool found=items.TryGetValue(key,out var entry);
+            image=entry.Image;
+            return found;
+        }
+        internal void KeepEdge((Rect,double,double,Color,bool,bool) key,ImageSource image,int bytes)
+        {
+            if(bytes<=0 || bytes>budget || !image.IsFrozen || items.ContainsKey(key))return;
+            while(items.Count>=limit || used+bytes>budget)
+            {
+                var first=order.Dequeue();
+                used-=items[first].Bytes;
+                items.Remove(first);
+            }
+            items.Add(key,(image,bytes));
+            order.Enqueue(key);
+            used+=bytes;
+        }
+    }
+
     internal sealed class GlassField
     {
         private readonly byte[] pixels;
@@ -324,18 +342,7 @@ namespace SpaceManager
         private readonly Size size;
         private readonly double softness;
         // 同一底片、同一取样原点下复用已冻结的边缘纹理。随底片释放，不跨壁纸取样。
-        private readonly Dictionary<(Rect,double,double,Color,bool,bool),ImageSource> edges=new();
-        private int edgeBytes;
-        internal bool TryEdge((Rect,double,double,Color,bool,bool) key,out ImageSource texture)=>
-            edges.TryGetValue(key,out texture);
-        internal void KeepEdge((Rect,double,double,Color,bool,bool) key,ImageSource texture,int bytes)
-        {
-            const int budget=4*1024*1024;
-            if(bytes>budget || !texture.IsFrozen)return;
-            if(edges.Count>=48 || edgeBytes+bytes>budget){edges.Clear();edgeBytes=0;}
-            edges[key]=texture;
-            edgeBytes+=bytes;
-        }
+        internal readonly EdgeCache Edges=new(4*1024*1024,48);
 
         internal GlassField(BitmapSource bitmap,Size board,double opacity,byte[] developed=null)
         {
@@ -358,9 +365,18 @@ namespace SpaceManager
             photo=field.photo;size=field.size;softness=field.softness;
         }
 
-        internal GlassField At(Point origin,GlassField current=null)
+        // 总览和明细共用底边。提前按标题栏让出的高度校正采样原点，
+        // 布局完成后仍按实际坐标核实，避免先为旧位置生成一次边缘。
+        internal GlassField ShiftDown(double delta,GlassField prior)=>delta==0?this:At(new Point(offset.X,offset.Y+delta),prior);
+        internal bool SamePhoto(GlassField value)=>value!=null && value.photo==photo && value.pixels==pixels &&
+            value.size==size && value.softness==softness;
+        internal Point OriginAt(Point local)=>new(-offset.X-local.X,-offset.Y-local.Y);
+        private bool Matches(GlassField value,Point point)=>SamePhoto(value) &&
+            value.offset.X==point.X && Math.Abs(value.offset.Y-point.Y)<1e-7;
+        internal GlassField At(Point origin,GlassField current=null,GlassField prior=null)
         {
-            if(current?.photo==photo && current.offset==origin)return current;
+            if(Matches(current,origin))return current;
+            if(Matches(prior,origin))return prior;
             return origin==default ? this:new GlassField(this,origin);
         }
         internal Rect Region(Rect area)=>new Rect((area.X+offset.X)/size.Width,(area.Y+offset.Y)/size.Height,
@@ -388,7 +404,7 @@ namespace SpaceManager
             double radius=GlassArt.Corner(r);
             // 浮起时透过的是底图，避免邻居的字形与拿起的名称叠在一起。
             dc.DrawRoundedRectangle(Image(body,Magnification,lifted?1:softness),null,r,radius,radius);
-            if(r.Width<28 || r.Height<28 || shine==0)return;
+            if(Desk.Dark || r.Width<28 || r.Height<28 || shine==0)return;
             double inset=Math.Min(2,Math.Min(r.Height,r.Width)*.033);
             r.Inflate(-inset,-inset);
             var rim=new Pen(Image(edge,Shoulder,.65*shine),inset*1.75);
@@ -411,7 +427,7 @@ namespace SpaceManager
     }
 
     // 圆角矩形的内侧窄带有折射率差异。仅按轮廓计算法线，正文、图标和命中区域完全独立。
-    internal sealed class GlassLens
+    internal sealed partial class GlassLens
     {
         // 多块玻璃共用磨砂、天空光与接触阴影。面内渐变只保留低频明暗，
         // 细小的镜面亮点留给轮廓与鼠标光源。滚动时不对每块重新采样背景。
@@ -466,7 +482,8 @@ namespace SpaceManager
                 var guard=new RadialGradientBrush(paper,clear){Center=middle,GradientOrigin=middle,RadiusX=.88,RadiusY=.90};
                 guard.GradientStops.Add(new GradientStop(paper,.67));
                 guard.Freeze();
-                Guard=new Strength(guard);
+                // 深色的透明保护层必须覆盖整块。径向衰减会在浅色壁纸上露出四个白角。
+                Guard=new Strength(dark ? Brush("#0C1829") : guard);
                 Contact=new Pen(Appearance.Gradient(90,(0,"#00061327"),(.46,"#00061327"),
                     (.90,dark?"#1C000519":"#0C202F48"),(1,dark?"#2A01040E":"#1B102C48")),1.56);
                 Contact.Freeze();
@@ -498,8 +515,7 @@ namespace SpaceManager
             }
         }
         private static readonly Finish Day=new Finish(false),Night=new Finish(true);
-        // 自选底图可能与文字同色。仅在文字下方保留一层渐消的明暗保护，
-        // 并扣除背景已经叠加的磨砂与遮罩。图像本身不被改写，也不采集屏幕内容。
+        // 自选底图可能与文字同色。深色统一保护整个底板，浅色保留中心柔化。
         private static double GuardFor(MapFinish finish,bool dark,bool balanced)
         {
             if(finish==null || finish.Mode is not ("color" or "picture"))return 0;
@@ -512,19 +528,26 @@ namespace SpaceManager
             }
             else if(finish.Picture==null)return 0;
             double opacity=(dark?.73:.70)-finish.FrostLevel*.0015;
-            if(balanced && finish.HasPicture)opacity*=.14+.04*finish.Coating;
+            if(!dark && balanced && finish.HasPicture)opacity*=.14+.04*finish.Coating;
             return opacity*exposure;
         }
         private ImageSource rim;
         private Brush surface,reflection,wash;
         private SolidColorBrush tileFill;
+        private static readonly Strength DarkFrost=new Strength(Brush("#152B42"));
+        internal static readonly Pen DarkEdge=Outline(Brush("#38C0DAEE"),.85);
+        internal static Color DarkTint(Color tint,bool category,bool large) =>
+            Glass.Blend(tint,Color.FromRgb(19,39,62),category?.24:.44,(byte)(category?57:large?62:46));
+        internal static Brush DarkProtection(MapFinish finish) =>
+            Night.Guard.At(GuardFor(finish,true,false));
+        private SolidColorBrush flatTint;
         internal Color Fill=>tileFill?.Color??Colors.Transparent;
         private (Rect area,GlassField field,CategoryGlass crystal) face;
         private (Color tint, bool dark, bool large, bool layered) washKey;
         private (Rect area, double radius, double scale, Color tint, bool night, GlassField field, CategoryGlass crystal) cache;
         internal void Draw(DrawingContext dc, Rect r, double radius, double scale, Color tint,
             Rect area, GlassField field, bool large, bool pressed = false, Brush pigment = null, CategoryGlass crystal = null,
-            MapFinish finish = null,bool compact=false,bool resizing=false,bool projected=false)
+            MapFinish finish = null,bool compact=false,bool resizing=false,bool projected=false,bool softenRim=false)
         {
             if (r.Width < 2 || r.Height < 2) return;
             bool dark = Desk.Dark;
@@ -550,7 +573,10 @@ namespace SpaceManager
             double protection=opaque?0:GuardFor(finish,dark,field!=null || projected);
             if(protection>0)dc.DrawRoundedRectangle(finishLight.Guard.At(protection),null,r,radius,radius);
             if(filter)dc.PushOpacity(finish.Coating);
-            if(optical && r.Left>=1.55 && r.Top>=1.55 && !pressed)
+            // 总览、展开、比较、容量及个性化预览共用同一张无方向的深色底板。
+            // 只透出壁纸本身的明暗。跳过天空反光、边角色斑和逐像素银边。
+            bool flat=dark && finish!=null;
+            if(!flat && optical && r.Left>=1.55 && r.Top>=1.55 && !pressed)
             {
                 var contact=r;
                 contact.Offset(0,Math.Min(.93,r.Top-.62));
@@ -559,12 +585,23 @@ namespace SpaceManager
             // 磨砂程度与染色分开。减少色彩浓度时，背景的柔光仍能透过。
             if(!opaque && optical && frost>0)
             {
-                var fog=finishLight.Scatter.At(frost*frost*(crystal!=null?.29:large?.36:.44));
+                var fog=flat ? DarkFrost.At(frost*frost*.38)
+                    : finishLight.Scatter.At(frost*frost*(crystal!=null?.29:large?.36:.44));
                 dc.DrawRoundedRectangle(fog,null,r,radius,radius);
             }
             bool dye=!opaque && finish!=null && finish.Tint!=100;
             if(dye)dc.PushOpacity(finish.Tint*.01);
-            if(!opaque && crystal!=null)
+            if(!opaque && flat)
+            {
+                var color=DarkTint(tint,crystal!=null,large);
+                if(flatTint==null || flatTint.Color!=color)
+                {
+                    flatTint=new SolidColorBrush(color);
+                    flatTint.Freeze();
+                }
+                dc.DrawRoundedRectangle(flatTint,null,r,radius,radius);
+            }
+            else if(!opaque && crystal!=null)
             {
                 // 分类使用独立的透射色，不叠加给工具条和中性方块准备的灰阶层。
                 dc.DrawRoundedRectangle(crystal.Body,null,r,radius,radius);
@@ -614,7 +651,7 @@ namespace SpaceManager
                 dc.DrawRoundedRectangle(tileFill,null,r,radius,radius);
             }
             else tileFill=null;
-            if(optical)
+            if(optical && !flat)
             {
                 if(frost>0)dc.DrawRoundedRectangle(Grain.At(frost*frost*.32),null,r,radius,radius);
                 if(shine>0)dc.DrawRoundedRectangle(finishLight.Sky.At(shine*(pressed?.26:.79)),null,r,radius,radius);
@@ -624,6 +661,21 @@ namespace SpaceManager
             {
                 dc.DrawRoundedRectangle(Brush(dark ? "#2000060E" : "#22FFFFFF"), null, r, radius, radius);
                 dc.DrawRoundedRectangle(null, Outline(Brush(dark ? "#9BD6EBFF" : "#6D184D9D"), 1.35), r, radius, radius);
+            }
+            if(flat)
+            {
+                rim=null;
+                reflection=null;
+                cache=default;
+                if(shine>0 && !pressed && side>=12)
+                {
+                    var inner=r;
+                    inner.Inflate(-.45,-.45);
+                    if(shine<1)dc.PushOpacity(shine);
+                    dc.DrawRoundedRectangle(null,DarkEdge,inner,radius,radius);
+                    if(shine<1)dc.Pop();
+                }
+                return;
             }
             if(compact || side<16)
             {
@@ -643,8 +695,7 @@ namespace SpaceManager
                 return;
             }
             // 上限防止超大屏或异常长条分配整屏大小的边缘纹理。
-            scale = Math.Min(Math.Min(scale,2),Math.Min(3072/Math.Max(r.Width,r.Height),
-                Math.Sqrt(1350000/(r.Width*r.Height))));
+            scale=EdgeScale(r,scale);
             if(shine==0){rim=null;cache=default;return;}
             var key = (area,radius,scale,tint,dark,field,crystal);
             if (!resizing && (rim==null || cache!=key))
@@ -652,6 +703,8 @@ namespace SpaceManager
                 rim = Rasterize(area,radius,scale,tint,dark,field,crystal!=null);
                 cache = key;
             }
+            // 浅色应用底板在边缘已经淡出，减弱银边，保留高光方向和独立的焦点描边。
+            if(softenRim)shine*=.68;
             if(shine<1)dc.PushOpacity(shine);
             // 改变窗口大小时仅复用尺寸相近的折射图。矢量反光始终跟随真实外形。
             if(rim!=null && (!opaque || cache.field==null) && (!resizing || cache.night==dark && cache.crystal==crystal &&
@@ -713,11 +766,32 @@ namespace SpaceManager
             }
         }
 
+        // 无底片时只包含数学光照、几何和颜色，没有用户图像。
+        // 屏幕位置影响高光，必须包含在键里。隐私切换与关闭窗口时主动释放。
+        [ThreadStatic] private static EdgeCache plainEdges;
+        internal static void ClearEdges()=>plainEdges=null;
+        private static double EdgeScale(Rect r,double scale)=>Math.Min(Math.Min(scale,2),
+            Math.Min(3072/Math.Max(r.Width,r.Height),Math.Sqrt(1350000/(r.Width*r.Height))));
+
+        internal static void PreparePanelEdge(Rect area,double scale,Color tint,GlassField field)
+        {
+            if(field!=null && !Desk.Dark && Math.Min(area.Width,area.Height)>=16)
+                Rasterize(area,GlassArt.Corner(area),EdgeScale(area,scale),tint,false,field,false);
+        }
+
         private static ImageSource Rasterize(Rect rect, double radius, double scale, Color tint,
             bool dark, GlassField field, bool crystal)
         {
             var key=(rect,radius,scale,tint,dark,crystal);
-            if(field!=null && field.TryEdge(key,out var cached))return cached;
+            var edges=field?.Edges??(plainEdges??=new EdgeCache(3*1024*1024,192));
+            if(edges.TryEdge(key,out var cached))return cached;
+            var image=CreateEdge(rect,radius,scale,tint,dark,field,crystal,out int bytes);
+            edges.KeepEdge(key,image,bytes);
+            return image;
+        }
+        private static ImageSource CreateEdge(Rect rect,double radius,double scale,Color tint,
+            bool dark,GlassField field,bool crystal,out int bytes)
+        {
             int w = Math.Max(1,(int)Math.Round(rect.Width*scale));
             int h = Math.Max(1,(int)Math.Round(rect.Height*scale));
             double pixel = 1/scale, shortSide = Math.Min(w,h)*pixel;
@@ -726,7 +800,7 @@ namespace SpaceManager
             double cx = w*.5, cy = h*.5;
             int depthCount = Math.Min(Math.Min(w, h) / 2, (int)Math.Ceiling(band * scale));
             int inset = (int)Math.Ceiling(Math.Max(curvature, depthCount));
-            var pixels = new EdgeTexture(w,h,inset,depthCount);
+            using var pixels = new EdgeTexture(w,h,inset,depthCount);
             double displacement=Math.Min(32,shortSide*.18);
             double strength=(.45+.55*Sat((shortSide-14)/69))*(dark?1:1.08);
             double u0=rect.Left+pixel*.5,v0=rect.Top+pixel*.5;
@@ -815,9 +889,8 @@ namespace SpaceManager
                     Pixel(x,y,nx,ny,lamp,p);
                 }
             }
-            var frozen=pixels.Freeze();
-            field?.KeepEdge(key,frozen,pixels.ByteCount);
-            return frozen;
+            bytes=pixels.ByteCount;
+            return pixels.Freeze();
         }
     }
 }

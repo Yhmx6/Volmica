@@ -65,8 +65,8 @@ namespace SpaceManager
         internal static void Draw(DrawingContext dc, CategoryGlass surface, Point center, double size)
         {
             if (size <= 0) return;
-            if (size >= 24)
-                GlassArt.Glow(dc, center, size * .81, surface.Accent, surface.Dark ? (byte)47 : (byte)28);
+            if (!surface.Dark && size >= 24)
+                GlassArt.Glow(dc, center, size * .81, surface.Accent, 28);
             Paint(dc, center, size, surface.Mark, null, null);
         }
 

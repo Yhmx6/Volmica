@@ -13,11 +13,10 @@ using System.Collections.Generic;
 using System.Diagnostics;
 using System.Globalization;
 using SpaceManager;
-[assembly:System.Runtime.Versioning.TargetFramework(".NETFramework,Version=v4.8")]
 internal static partial class Screens
 {
     static readonly Process proc=Process.GetCurrentProcess();
-    static readonly string home=Path.GetFullPath(".");
+    static readonly string home=Path.TrimEndingDirectorySeparator(Path.GetFullPath("."));
     static readonly string store=Path.Combine(home,"fixture");
     static readonly string tree=Path.Combine(home,"samples");
     static readonly string big=Path.Combine(tree,"batch");
@@ -122,6 +121,19 @@ internal static partial class Screens
     {
         Guard.Verify();
         Assert(Path.GetFullPath(AppDomain.CurrentDomain.BaseDirectory).TrimEnd('\\')==home && System.Text.RegularExpressions.Regex.IsMatch(home,@"\\Isolated\\dist\\[a-f0-9]{32}\\[a-z]+-[0-9]+$") && Ntfs.SafeParents(home,out _),"new private fixture");
+        Assert(Environment.Is64BitProcess && Environment.Version.Major==10,".NET 10 x64 required");
+        bool localRuntime=Ntfs.Same(Path.GetDirectoryName(typeof(object).Assembly.Location),home);
+        bool localDesktop=Ntfs.Same(Path.GetDirectoryName(typeof(Window).Assembly.Location),home);
+        Assert(localRuntime==localDesktop && localRuntime==File.Exists(Path.Combine(home,"coreclr.dll")),"unexpected desktop runtime location");
+        Console.WriteLine($"RUNTIME version={Environment.Version} local={localRuntime} portable={Info.Portable}");
+        string product=typeof(MainWindow).Assembly.Location;
+        Assert(string.Equals(product,Path.Combine(home,"Volmica.dll"),StringComparison.OrdinalIgnoreCase),"unexpected product location");
+        using(var stream=File.OpenRead(product))
+        {
+            var hash=Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(stream));
+            Assert(hash==Environment.GetEnvironmentVariable("VOLMICA_PROBE_SHA256"),"different product assembly");
+            Console.WriteLine("NET10 x64 Volmica.dll SHA256="+hash);
+        }
         CultureInfo.CurrentCulture=CultureInfo.InvariantCulture;
         Console.WriteLine($"VERSION {FileVersionInfo.GetVersionInfo(typeof(MainWindow).Assembly.Location).ProductVersion} mode={mode} startMs={SinceStart:F3}");
         var app=new Application{ShutdownMode=ShutdownMode.OnExplicitShutdown};

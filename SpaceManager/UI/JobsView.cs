@@ -42,7 +42,7 @@ namespace SpaceManager
             FilterRail.Select(Status.SelectedItem as TabItem);
             Fit();
         }
-        private void Fit() => Status.Width = Math.Min(237, Math.Max(147, host.PageBar.ActualWidth - 10));
+        private void Fit() => Status.Width = host.FilterRailWidth(168,240);
         public void Tick() { }
         public void FocusSearch()
         {

@@ -52,6 +52,50 @@ namespace SpaceManager.Tests
                 broken.Saved.GetAwaiter().GetResult();
                 Eq(File.ReadAllText(path),"foreign data");
             });
+            Case("LC03 • 光照底片替换后释放旧尺寸，后台读取不能覆盖新底片",()=>
+            {
+                string folder=Dir("光照替换");
+                var day=LightingCache.Key("default",false,58,0,8,8,.58);
+                var night=LightingCache.Key("default",true,58,0,8,8,.58);
+                var seed=new LightingCache(folder);
+                seed.Remember(day,new byte[256]);
+                seed.Saved.GetAwaiter().GetResult();
+                var cache=new LightingCache(folder);
+                cache.Loaded.GetAwaiter().GetResult();
+                Require(cache.TryGet(day,256,out _));
+                var pixels=new byte[256];
+                cache.Remember(night,pixels);
+                cache.Saved.GetAwaiter().GetResult();
+                Require(!cache.TryGet(day,256,out _) && cache.TryGet(night,256,out var found) && found==pixels);
+                var racing=new LightingCache(folder);
+                racing.Remember(day,pixels);
+                racing.Loaded.GetAwaiter().GetResult();
+                racing.Saved.GetAwaiter().GetResult();
+                Require(racing.TryGet(day,256,out found) && found==pixels && !racing.TryGet(night,256,out _));
+            });
+            Case("LC04 • 复用边缘像素缓冲不污染空白区或已冻结图像",()=>
+            {
+                const int w=113,h=85;
+                System.Windows.Media.Imaging.BitmapSource Render(bool mark)
+                {
+                    using var scratch=new EdgeTexture(w,h,4,3);
+                    Require(scratch.ByteCount==w*h*4);
+                    if(mark)scratch.Set(1,0,14,32,128,255);
+                    return (System.Windows.Media.Imaging.BitmapSource)scratch.Freeze();
+                }
+                var image=Render(true);
+                var blank=Render(false);
+                var pixels=new byte[w*h*4];
+                blank.CopyPixels(pixels,w*4,0);
+                Require(blank.IsFrozen && pixels.All(b=>b==0));
+                image.CopyPixels(pixels,w*4,0);
+                Require(image.IsFrozen && pixels[4]==14 && pixels[5]==32 && pixels[6]==128 && pixels[7]==255);
+                long begin=GC.GetAllocatedBytesForCurrentThread();
+                for(int i=0;i<16;i++)Render(i%2==0);
+                long bytes=GC.GetAllocatedBytesForCurrentThread()-begin;
+                Console.WriteLine("16 次边缘纹理分配 "+bytes+" B");
+                Require(bytes<16L*w*h*4);
+            });
         }
     }
 }

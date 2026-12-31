@@ -49,7 +49,8 @@ namespace SpaceManager
             bool direct=files && !byLocation;
             string frame=scope+"|"+category+"|"+direct;
             // 只有隐私视图也相同时才允许保留上次的可操作内容等待查询。切换后先同步撤下旧方块。
-            bool same=privacy==objectPrivacy && frame==objectScope && Map.Group?.Name==category && Map.Data?.Disk.Id==scope;
+            bool same=frame==objectScope && Map.Group?.Name==category && Map.Data?.Disk.Id==scope &&
+                (privacy==objectPrivacy || category==Kind.Project && privacy.SameVisibility(objectPrivacy));
             if(!same)scrollAnchor=0;
             else if(Map.Expanded!=null)
             {
@@ -84,7 +85,8 @@ namespace SpaceManager
             void Display(SpaceLeaf[] rows,string note="",bool ready=true)
             {
                 bool patch=ready && same && !motion && rows.Length>0 && Map.PageObjects?.Length==rows.Length &&
-                    Map.Layer!=null && Map.Tiles.Count==rows.Length && Map.PageObjects.Select(RowKey).SequenceEqual(rows.Select(RowKey),Info.CI);
+                    Map.Layer!=null && Map.Tiles.Count==rows.Length && (category==Kind.Project?
+                        DiskCanvas.SameProjects(Map.PageObjects,rows):Map.PageObjects.Select(RowKey).SequenceEqual(rows.Select(RowKey),Info.CI));
                 Map.ShowPage(data,category,rows,note,effects && ready,patch);
                 Ready(ready);
                 if(!ready || rows.Length==0 || !hadFocus || patch || Host.Shade.IsVisible)return;
@@ -108,41 +110,54 @@ namespace SpaceManager
             }
             if(!direct)
             {
+                // 只在当前视图的行副本上补图。隐私项不参与预览，移除封面同样需要通知现有方块。
+                async Task<SpaceLeaf[]> Posters(SpaceLeaf[] list,CancellationToken ct)
+                {
+                    var copies=list.Select(l=>new SpaceLeaf{Id=l.Id,Category=l.Category,Origin=l.Origin,
+                        OriginLabel=l.OriginLabel,Name=l.Name,Bytes=l.Bytes,Source=l.Source,Subcategory=l.Subcategory,
+                        Partial=l.Partial}).ToArray();
+                    await Task.Run(()=>Host.Index.LoadPosters(copies,snapshot,scope,ct),ct);
+                    if(Host.Data!=snapshot || Host.Privacy!=privacy || Selected!=scope || Level!=category ||
+                        Comparing || Searching || Analysis!=null)return null;
+                    foreach(var leaf in copies)
+                        if(leaf.Source is StoragePart {Poster:CatalogEntry cover} part && (privacy.Damaged || privacy.Hidden(cover)))
+                        {
+                            var filtered=part.Copy();filtered.Poster=null;leaf.Source=filtered;
+                        }
+                    return copies;
+                }
                 if(!fitAll && group.Items.Length>readable)
                 {
-                    Map.Expand(data,category,objectCount,scrollAnchor,async (from,size,ct)=>{
-                        var list=group.Items.Skip(from).Take(size).ToArray();
-                        if(indexed && category==Kind.Project)
-                        {
-                            var copies=list.Select(l=>new SpaceLeaf{Id=l.Id,Category=l.Category,Origin=l.Origin,
-                                OriginLabel=l.OriginLabel,Name=l.Name,Bytes=l.Bytes,Source=l.Source,Subcategory=l.Subcategory}).ToArray();
-                            await Task.Run(()=>Host.Index.LoadPosters(copies,snapshot,scope,ct),ct);
-                            list=copies;
-                        }
-                        return list;
-                    },group.Items,rowFraction,viewport);
+                    Map.Expand(data,category,objectCount,scrollAnchor,null,group.Items,rowFraction,viewport,
+                        posters:indexed && category==Kind.Project?Posters:null,refreshProjects:same && !motion);
                     Ready();return;
                 }
                 var rows=OneScreenLayout.Summary(group.Items,objectCount,group.Bytes,category,OneScreenLayout.KnownLimit);
-                Display(rows);
-                if(!indexed || category!=Kind.Project)return;
-                // 先显示名称，封面只更新仍在本次视图内的方块。合计块不指向任何文件。
+                if(!indexed || category!=Kind.Project){Display(rows);return;}
+                // 初次进入立即显示名称。刷新同一个项目页时，等新封面核对完成再一次性交接。
+                bool keep=same && !motion && Map.Layer!=null && Map.Tiles.Any(t=>t.HasArtwork) &&
+                    DiskCanvas.SameProjects(Map.PageObjects,rows);
+                if(!keep)Display(rows);
                 using var source=objectRead=new CancellationTokenSource();
-                var originals=rows.TakeWhile(x=>x.Source is not OneScreenLayout.Overflow)
-                    .Select(x=>new SpaceLeaf{Category=x.Category,Id=x.Id,Origin=x.Origin,Source=x.Source}).ToArray();
                 try
                 {
-                    await Task.Run(()=>Host.Index.LoadPosters(originals,snapshot,scope,source.Token));
-                    if(source!=objectRead || scope!=Selected || category!=Level || Analysis!=null || Comparing)return;
+                    var originals=await Posters(rows.TakeWhile(x=>x.Source is not OneScreenLayout.Overflow).ToArray(),source.Token);
+                    if(source!=objectRead || originals==null)return;
                     for(int i=0;i<originals.Length;i++)
                     {
                         rows[i].Source=originals[i].Source;
+                        if(keep)continue;
                         var tile=Map.Tiles.FirstOrDefault(t=>t.Node.Leaf==rows[i]);
                         if(tile!=null)tile.UpdateNode(SpaceNode.One(rows[i]),group.Bytes??0);
                     }
+                    if(keep)Display(rows);
                 }
                 catch(Exception e) when(e is OperationCanceledException or Microsoft.Data.Sqlite.SqliteException ||
-                    Discovery.Recoverable(e)){ /* 封面不可用时仍保留类型图标。 */ }
+                    Discovery.Recoverable(e))
+                {
+                    if(keep && source==objectRead && Selected==scope && Level==category && privacy==Host.Privacy &&
+                        Host.Data==snapshot && !Comparing && !Searching && Analysis==null)Display(rows);
+                }
                 finally{if(objectRead==source){objectRead=null;UpdateUsage();}}
                 return;
             }
@@ -156,8 +171,21 @@ namespace SpaceManager
             else Display(Array.Empty<SpaceLeaf>(),"正在读取"+Kind.Display(category)+"…",false);
             try
             {
-                int limit=fitAll?OneScreenLayout.FileLimit:readable;
-                var page=await Task.Run(()=>Host.Index.CategoryFiles(disks,category,0,limit,request.Token,privacy));
+                var window=Map.FileWindow(viewport);
+                int limit=fitAll?OneScreenLayout.FileLimit:Math.Max(readable,window.size);
+                async Task<CatalogPage> ReadFiles(int from,int size,CancellationToken ct)
+                {
+                    Task<CatalogPage> Read()=>Task.Run(()=>Host.Index.CategoryFiles(disks,category,from,size,ct,privacy),ct);
+                    try{return await Read();}
+                    catch(Exception e)when(!ct.IsCancellationRequested &&
+                        (e is System.IO.IOException or Microsoft.Data.Sqlite.SqliteException))
+                    {
+                        // 首屏和后续分带都只为短时冲突重试一次。两次都核验卷和索引版本。
+                        await Task.Delay(120,ct);
+                        return await Read();
+                    }
+                }
+                var page=await ReadFiles(0,limit,request.Token);
                 if(objectRead!=request || Selected!=scope || category!=Level || Analysis!=null || Comparing)return;
                 long count=objectCount=page.TotalFiles;
                 if(page.TotalBytes!=group.Bytes || count<page.Rows.Count || page.HasMore!=(count>page.Rows.Count))
@@ -171,16 +199,26 @@ namespace SpaceManager
                         foreach(var item in duplicates)item.Name+="  ·  "+item.OriginLabel;
                     return entries;
                 }
-                if(!fitAll && page.HasMore)
+                if(!fitAll && count>readable)
                 {
-                    Map.Expand(data,category,count,scrollAnchor,async (from,size,ct)=>{
-                        if(from+size<=page.Rows.Count)return ConvertPage(page).Skip(from).Take(size).ToArray();
-                        var batch=await Task.Run(()=>Host.Index.CategoryFiles(disks,category,from,size,ct,privacy),ct);
+                    async Task<SpaceLeaf[]> ReadRows(int from,int size,CancellationToken ct)
+                    {
+                        var batch=await ReadFiles(from,size,ct);
                         ct.ThrowIfCancellationRequested();
-                        if(batch.TotalFiles!=count || batch.TotalBytes!=group.Bytes)
+                        if(batch.TotalFiles!=count || batch.TotalBytes!=group.Bytes || batch.Rows.Count!=size ||
+                            batch.HasMore!=((long)from+size<count))
                             throw new InvalidOperationException("索引已变化");
                         return ConvertPage(batch);
-                    },fraction:rowFraction);
+                    }
+                    // 连续滚动从同一个首屏查询接管。深页按整带对齐，靠近末尾时向前补足视口。
+                    int anchor=(int)Math.Min(scrollAnchor,count-1);
+                    int start=anchor/window.perBand*window.perBand;
+                    if(start>0 && (long)start+limit>count)
+                        start=Math.Max(0,(int)((count-limit+window.perBand-1)/window.perBand)*window.perBand);
+                    var seed=start==0?ConvertPage(page):await ReadRows(start,(int)Math.Min(limit,count-start),request.Token);
+                    if(objectRead!=request || Selected!=scope || category!=Level || Analysis!=null || Comparing)return;
+                    Map.Expand(data,category,count,anchor,ReadRows,fraction:rowFraction,viewport:viewport,
+                        initial:seed,initialOffset:start);
                     Ready();return;
                 }
                 Display(OneScreenLayout.Summary(ConvertPage(page),count,page.VisibleBytes,category,OneScreenLayout.FileLimit),

@@ -38,7 +38,7 @@ namespace SpaceManager.Tests
             var descriptor=Path.Combine(MakeFolder(portable,@"App\AppInfo"),"appinfo.ini");
             File.WriteAllText(descriptor,"[Format]\nType=PortableApps.comFormat\nVersion=3.7\n[Details]\nAppID=SampleQAPortable\n[Control]\nStart=SampleQAPortable.exe");
             var app=Path.Combine(portable,"SampleQAPortable.exe");
-            File.Copy(typeof(Program).Assembly.Location,app);
+            File.Copy(TestExecutable,app);
             Blob(MakeFolder(portable,"Data"),"设置.ini");
             using var db=new Store(Dir("工程验证库"));
             var index=new FileIndex(db);

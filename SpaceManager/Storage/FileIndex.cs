@@ -57,6 +57,64 @@ namespace SpaceManager
                 }
                 return batch.Keys;
             }
+            // 文件事件有时早于父目录时间通知。仅跟进小批次的直接父级一次，
+            // 不借用原先尚未到期的目录，也不确认本次枚举之后的新版本。
+            internal void ReconcileChanges(IndexSql sql,long g,TreeReader tree,string[] scope,HashSet<string> refreshed)
+            {
+                if(scope.Length is 0 or >3){Reconcile(sql,g,tree,scope);return;}
+                var parents=new Dictionary<string,(long Version,bool Waiting)>(Info.CI);
+                Dictionary<string,long> restored=null;
+                foreach(string path in scope)
+                {
+                    // 回滚后的 dirty 可能比本轮已派发的目录多。借阅预读版本，仍由队列保管。
+                    if(refreshed!=null && !refreshed.Contains(path))
+                    {
+                        long prior=feed.PendingVersion(path);
+                        if(prior!=0)(restored??=new Dictionary<string,long>(Info.CI))[path]=prior;
+                    }
+                    if(Ntfs.Same(path,tree.Root))continue;
+                    string parent=Path.GetDirectoryName(path);
+                    if(parent==null || !Ntfs.Inside(parent,tree.Root) || parents.ContainsKey(parent))continue;
+                    long version=feed.PendingVersion(parent);
+                    bool included=scope.Contains(parent,Info.CI);
+                    // 派发后、进入事务前也可能出现父级通知。先保留，子目录读完后再检查是否静默。
+                    parents[parent]=(included?version:0,!included && version!=0);
+                    if(included && version!=0)
+                        (batch??=new Dictionary<string,long>(Info.CI))[parent]=version;
+                }
+                var done=Reconcile(sql,g,tree,scope);
+                // 仅确认实际枚举且读完已静默的同一版本。折回祖先、再次写入或没读到都留给后续任务。
+                if(restored!=null)
+                foreach(var item in restored)
+                {
+                    if(!done.Contains(item.Key) || feed.PendingVersion(item.Key,quietOnly:true)!=item.Value)continue;
+                    refreshed.Add(item.Key);
+                    (batch??=new Dictionary<string,long>(Info.CI))[item.Key]=item.Value;
+                }
+                foreach(var pair in parents)
+                {
+                    long version=feed.PendingVersion(pair.Key,quietOnly:pair.Value.Waiting);
+                    if(version==0 || version==pair.Value.Version)continue;
+                    var dir=FindFolder(sql,g,pair.Key);
+                    if(dir==null || dir.Skip!=null || sql.Long(@"SELECT 1 FROM entry INDEXED BY by_parent
+ WHERE g=$0 AND p=$1 LIMIT 1 OFFSET $2",g,dir.Id,TreeReader.ParallelRefreshRows)!=0)continue;
+                    var extra=Scope(sql,g,tree,new[]{pair.Key});
+                    if(extra.Length!=1 || !Ntfs.Same(extra[0],pair.Key))continue;
+                    Reconcile(sql,g,tree,extra);
+                    refreshed?.Add(pair.Key);
+                    (batch??=new Dictionary<string,long>(Info.CI))[pair.Key]=version;
+                }
+            }
+            internal bool Ready(Dictionary<string,long> watched)
+            {
+                // 父级晚到时本事务可能已按更新版本重新枚举。只采用本次核对的版本，
+                // 不按提交时的队列猜测。最后仍在锁内检查静默、监听和再次写入。
+                if(batch!=null)
+                    foreach(var item in batch)
+                        watched[item.Key]=item.Value;
+                return feed.CanPublish(watched);
+            }
+            internal bool Claim(ChangeFeed.EarlyRead read)=>feed.ClaimEarlyRead(read,batch);
             internal void Published()
             {
                 committed=true;
@@ -80,10 +138,17 @@ namespace SpaceManager
         // 每次只发布一个卷。大扫描写入不可见的代，增量在一个事务中更新路径、硬链接、汇总和水位。
         internal Snapshot Update(Snapshot source,string vol,Dictionary<string,Preference> prefs,CancellationToken token,
             IProgress<ProgressInfo> progress=null,bool full=false,IEnumerable<string> changed=null,string testRoot=null,bool metadataOnly=false, ChangeFeed feed=null, bool allowRebuild=true, PackageCatalog registered=null, ClassificationAreas areas=null, (long Id,long Next)? replayed=null)
+            =>UpdateTracked(null,source,vol,prefs,token,progress,full,changed,testRoot,metadataOnly,feed,allowRebuild,registered,areas,replayed);
+
+        // 保持既有测试宿主调用入口。仅把成功补读的范围交给本次发布方，供界面和预览失效使用。
+        internal Snapshot UpdateTracked(HashSet<string> refreshed,Snapshot source,string vol,Dictionary<string,Preference> prefs,CancellationToken token,
+            IProgress<ProgressInfo> progress=null,bool full=false,IEnumerable<string> changed=null,string testRoot=null,bool metadataOnly=false, ChangeFeed feed=null, bool allowRebuild=true, PackageCatalog registered=null, ClassificationAreas areas=null, (long Id,long Next)? replayed=null,
+            ChangeFeed.EarlyRead early=null,Dictionary<string,long> watched=null,TreeReader.EarlyMembers prefetch=null)
         {
             using(new WriterLease(writer,token))
             {
                 if(feed!=null && !Info.CI.Equals(feed.Volume,vol))throw new IOException("监听磁盘与扫描目标不符。");
+                if(early!=null && (feed==null || !feed.Current(early) || metadataOnly || full || allowRebuild))return null;
                 using var events=feed==null || metadataOnly?null:new ScanEvents(this,feed);
                 token.ThrowIfCancellationRequested();
                 var timer=Stopwatch.StartNew();
@@ -160,10 +225,30 @@ namespace SpaceManager
                 {
                     sql.Read("SELECT path FROM dirty WHERE vol=$0",r=>pending.Add(r.GetString(0)),vol);
                     var scope = Scope(sql, g, tree, pending);
+                    if(early!=null && (scope.Length!=1 || !Ntfs.Same(scope[0],early.Folder) || !feed.Current(early)))return null;
                     target.LastScopeCount = scope.Length;
                     progress?.Report(new ProgressInfo { Stage = "核对变化的目录", Detail = target.Name + " · " + scope.Length + " 处" });
-                    Reconcile(sql, g, tree, scope);
+                    if(events==null)Reconcile(sql,g,tree,scope);
+                    else
+                    {
+                        tree.Early=early;
+                        tree.Prefetch=prefetch;
+                        // 只提前中止确实被再写的单目录。父级合并、跨目录和最长等待
+                        // 继续由原发布检查决定。中止只回滚未发布事务，不签收任何版本。
+                        if(early==null && scope.Length==1 && watched?.Count==1 &&
+                            watched.TryGetValue(scope[0],out long version))
+                            tree.Superseded=()=>feed.Superseded(scope[0],version);
+                        try{events.ReconcileChanges(sql,g,tree,scope,refreshed);}
+                        catch(TreeReader.SupersededException)when(early!=null || tree.Superseded!=null)
+                        {
+                            token.ThrowIfCancellationRequested();
+                            sql.Phase?.Invoke(early!=null?"early-superseded":"watch-superseded");
+                            return null;
+                        }
+                        if(early!=null && !feed.Current(early)){token.ThrowIfCancellationRequested();return null;}
+                    }
                 }
+                if(prefetch?.AwaitingVerification==true)sql.Phase?.Invoke("early-tail");
                 if (!metadataOnly && registered != null)
                     MergeRegistered(sql,g,tree,registered,progress);
                 sql.Phase?.Invoke("enumerated");
@@ -191,6 +276,12 @@ namespace SpaceManager
                         localRefresh:!metadataOnly && !rulesOnly && registered==null && stamp==target.RulesVersion);
                 }
                 token.ThrowIfCancellationRequested();
+                // 此前均在增量事务内。等待最后的真实访问核验，失败不更新快照、规则或通知。
+                if(prefetch!=null && !prefetch.Verify(token))
+                {
+                    sql.Phase?.Invoke("early-verification-changed");
+                    return null;
+                }
                 CheckStorage(store.DirectoryPath);
                 target.AdoptSpace(tree.CheckVolume());
                 if (!metadataOnly)
@@ -254,6 +345,9 @@ namespace SpaceManager
                 sql.Exec("CREATE TABLE IF NOT EXISTS publication(singleton INTEGER PRIMARY KEY CHECK(singleton=1),vol TEXT,g INTEGER,rev INTEGER,doc TEXT NOT NULL)");
                 sql.Exec("INSERT OR REPLACE INTO publication VALUES(1,$0,$1,$2,$3)",vol,g,target.Revision,snapshot);
                 token.ThrowIfCancellationRequested();
+                // 仅提前做逐项核验。新通知、监听缺口或仍处于静默期均放弃本次快照，旧 head 保持可见。
+                if(watched!=null && !events.Ready(watched)){sql.Phase?.Invoke("watch-rollback");return null;}
+                if(early!=null && !events.Claim(early)){sql.Phase?.Invoke("early-rollback");return null;}
                 sql.Commit();
                 events?.Published();
                 try{store.SaveSnapshotJson(snapshot);}

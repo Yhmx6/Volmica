@@ -44,13 +44,13 @@ namespace SpaceManager.Tests
             {
                 string folder = Dir("访问边界");
                 var path = Blob(folder, "保留内容.txt", 4096);
-                var denied = Directory.GetAccessControl(folder, AccessControlSections.Access);
+                var denied = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
                 var sid = WindowsIdentity.GetCurrent().User;
                 var rule = new FileSystemAccessRule(sid, FileSystemRights.ListDirectory, InheritanceFlags.None, PropagationFlags.None, AccessControlType.Deny);
                 denied.AddAccessRule(rule);
                 try
                 {
-                    Directory.SetAccessControl(folder, denied);
+                    new DirectoryInfo(folder).SetAccessControl(denied);
                     var snap = Scanner.Measure(new Snapshot { Volumes = { v }, Apps = { Fixture("不可访问", folder, v) } }, false, default);
                     var r = snap.Apps[0].Roots[0];
                     Require(!r.Bytes.HasValue && r.Skip > 0, "未核实不能变成零");
@@ -58,9 +58,9 @@ namespace SpaceManager.Tests
                 }
                 finally
                 {
-                    var current = Directory.GetAccessControl(folder, AccessControlSections.Access);
+                    var current = new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
                     current.RemoveAccessRuleSpecific(rule);
-                    Directory.SetAccessControl(folder, current);
+                    new DirectoryInfo(folder).SetAccessControl(current);
                 }
                 Require(Directory.GetFiles(folder).Length == 1, "恢复样本目录枚举权限");
                 Eq(new FileInfo(path).Length, 4096L);

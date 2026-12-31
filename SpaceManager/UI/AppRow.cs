@@ -240,37 +240,55 @@ namespace SpaceManager
             Purpose = purpose ?? AppPurpose.Resolve(a, pref);
             Tags = pref?.Tags ?? "";
             TagText = Purpose.Name;
-            Subtitle = string.Join("  ·  ",new[]{a.Publisher,a.Version}.Where(s=>!string.IsNullOrWhiteSpace(s)));
+            Subtitle = string.IsNullOrWhiteSpace(a.Publisher)
+                ? (string.IsNullOrWhiteSpace(a.Version) ? "" : a.Version)
+                : string.IsNullOrWhiteSpace(a.Version) ? a.Publisher : a.Publisher + "  ·  " + a.Version;
             bool history = !string.IsNullOrEmpty(volume) && snap.Drive(volume)?.Online == false;
             Bytes = a.SizeOn(volume, history);
             Size = (Bytes.HasValue ? (history ? "上次 " : a.HasGap(volume) ? "≥ " : "") + Info.Bytes(Bytes) : a.Offline ? "已离线" : "—");
             SizeHint = (Bytes.HasValue ? (history ? "上次扫描的历史占用" : a.HasGap(volume) ? "已测部分，是当前容量的下限" : "卷上已分配空间") : a.Note != "" ? a.Note : "缺少完整可读取的目录") +
                 (a.Estimate.HasValue ? "\n登记估计 " + Info.Bytes(a.Estimate) + "，不参与合计" : "");
-            FullText = string.Join(" ", a.Name, a.Publisher, a.Exe, a.Version, Purpose.Name, string.Join(" ", a.Roots.Select(x => x.Path)));
+            string paths = a.Roots.Count == 1 ? a.Roots[0].Path : string.Join(" ", a.Roots.Select(x => x.Path));
+            FullText = string.Join(" ", a.Name, a.Publisher, a.Exe, a.Version, Purpose.Name, paths);
             UseMs = usage?.Millis ?? 0;
             Use = pref?.Excluded == true ? "已排除" : usage != null ? usage.Focus : "暂无记录";
-            var groups = a.Roots.Where(r => r.Path.Length > 2 && (VolumeId==""||Info.CI.Equals(r.VolId,VolumeId))).GroupBy(r => r.VolId != "" ? r.VolId : r.Drive).Select(g => new
+            // 单目录不需为每行建立分组、排序和求和迭代器，离线与缺测仍按原规则显示。
+            if (a.Roots is [var root] && root.Path.Length > 2 &&
+                (VolumeId.Length == 0 || Info.CI.Equals(root.VolId, VolumeId)))
             {
-                name = g.First().Drive,
-                bytes = g.Any(x => x.Bytes.HasValue) ? g.Sum(x => x.Bytes ?? 0) : (long?)null,
-                history = g.Any(x => x.Historical)
-            }).OrderBy(x => x.name, Info.CI).ToList();
-            DriveLabel = groups.Count == 0 ? "—" : string.Join("   ", groups.Select(x => x.name + (x.history ? " 离线" : "")));
-            DriveSummary = groups.Count == 0 ? "没有可靠位置" : string.Join("  ·  ", groups.Select(x => x.name + " " + Info.Bytes(x.bytes) + (x.history ? "（上次）" : "")));
-            Hint = Name + "  ·  " + Purpose.Name + (Subtitle.Length == 0 ? "" : "\n" + Subtitle) + "\n" + DriveSummary;
-            Parts = new List<DrivePart>();
-            double total = groups.Where(x => !x.history && x.bytes > 0).Sum(x => (double)(x.bytes ?? 0));
-            if (total > 0)
-            {
-                foreach (var g in groups.Where(x => !x.history && x.bytes > 0))
-                    Parts.Add(new DrivePart
-                    {
-                        Name = g.name,
-                        Hint = g.name + " " + Info.Bytes(g.bytes),
-                        Paint = Ui.DriveColor(g.name),
-                        Width = Math.Max(1, Math.Round(88 * g.bytes.Value / total))
-                    });
+                string name = root.Drive;
+                string detail = name + " " + Info.Bytes(root.Bytes);
+                DriveLabel = name + (root.Historical ? " 离线" : "");
+                DriveSummary = detail + (root.Historical ? "（上次）" : "");
+                Parts = new List<DrivePart>();
+                if (!root.Historical && root.Bytes > 0)
+                    Parts.Add(new DrivePart { Name = name, Hint = detail, Paint = Ui.DriveColor(name), Width = 88 });
             }
+            else
+            {
+                var groups = a.Roots.Where(r => r.Path.Length > 2 && (VolumeId==""||Info.CI.Equals(r.VolId,VolumeId))).GroupBy(r => r.VolId != "" ? r.VolId : r.Drive).Select(g => new
+                {
+                    name = g.First().Drive,
+                    bytes = g.Any(x => x.Bytes.HasValue) ? g.Sum(x => x.Bytes ?? 0) : (long?)null,
+                    history = g.Any(x => x.Historical)
+                }).OrderBy(x => x.name, Info.CI).ToList();
+                DriveLabel = groups.Count == 0 ? "—" : string.Join("   ", groups.Select(x => x.name + (x.history ? " 离线" : "")));
+                DriveSummary = groups.Count == 0 ? "没有可靠位置" : string.Join("  ·  ", groups.Select(x => x.name + " " + Info.Bytes(x.bytes) + (x.history ? "（上次）" : "")));
+                Parts = new List<DrivePart>();
+                double total = groups.Where(x => !x.history && x.bytes > 0).Sum(x => (double)(x.bytes ?? 0));
+                if (total > 0)
+                {
+                    foreach (var g in groups.Where(x => !x.history && x.bytes > 0))
+                        Parts.Add(new DrivePart
+                        {
+                            Name = g.name,
+                            Hint = g.name + " " + Info.Bytes(g.bytes),
+                            Paint = Ui.DriveColor(g.name),
+                            Width = Math.Max(1, Math.Round(88 * g.bytes.Value / total))
+                        });
+                }
+            }
+            Hint = Name + "  ·  " + Purpose.Name + (Subtitle.Length == 0 ? "" : "\n" + Subtitle) + "\n" + DriveSummary;
         }
     }
 }

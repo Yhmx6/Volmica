@@ -52,16 +52,31 @@ namespace SpaceManager
             Marshal.StructureToPtr(limits,data,false);
             // 不截断后续 WPF 消息，保留普通窗口的最小尺寸与拖动贴靠。
         }
-        internal static void Align(IntPtr hwnd)
+        // 最大化时 WindowChrome 仍可能保留系统调整边框。用客户区在屏幕上的
+        // 真实位置计算内容留边，避免按主屏 DPI 推测副屏边框或任务栏宽度。
+        internal static Thickness ClientInset(Box area,Point origin,Size size,double x,double y)
         {
-            if(!Read(hwnd,out var m)||!GetWindowRect(hwnd,out var actual))return;
+            if(!(x>0 && y>0))return default;
+            double left=Math.Max(0,(area.Left-origin.X)/x);
+            double top=Math.Max(0,(area.Top-origin.Y)/y);
+            double right=Math.Max(0,size.Width-(area.Right-origin.X)/x);
+            double bottom=Math.Max(0,size.Height-(area.Bottom-origin.Y)/y);
+            if(left+right>=size.Width || top+bottom>=size.Height)return default;
+            return new Thickness(left,top,right,bottom);
+        }
+        internal static Thickness Align(IntPtr hwnd,Window window)
+        {
+            if(!Read(hwnd,out var m)||!GetWindowRect(hwnd,out var actual))return default;
             var bar=new BarInfo{Size=Marshal.SizeOf<BarInfo>(),Screen=m.Screen};
             var area=Fit(m.Screen,m.Work,edge=>{
                 bar.Edge=edge;
                 return SHAppBarMessage(0x0B,ref bar)!=UIntPtr.Zero; // ABM_GETAUTOHIDEBAREX
             });
-            if(actual.Equals(area))return;
-            SetWindowPos(hwnd,IntPtr.Zero,area.Left,area.Top,area.Width,area.Height,0x0014); // 保留激活和 Z 顺序
+            if(!actual.Equals(area))
+                SetWindowPos(hwnd,IntPtr.Zero,area.Left,area.Top,area.Width,area.Height,0x0014);
+            if(!window.IsVisible || window.WindowState!=WindowState.Maximized)return default;
+            var dpi=System.Windows.Media.VisualTreeHelper.GetDpi(window);
+            return ClientInset(area,window.PointToScreen(new Point()),window.RenderSize,dpi.DpiScaleX,dpi.DpiScaleY);
         }
     }
 
@@ -76,7 +91,7 @@ namespace SpaceManager
                 try
                 {
                     if(!shuttingDown && source!=null && !source.IsDisposed && WindowState==WindowState.Maximized)
-                        WorkArea.Align(source.Handle);
+                        Frame.Margin=WorkArea.Align(source.Handle,this);
                 }
                 finally { checkingWorkArea=false; }
             }));

@@ -71,6 +71,122 @@ namespace SpaceManager.Tests
                     Eq(Directory.EnumerateFiles(folder).Count(),0);Require(!Directory.EnumerateFiles(home,".WSM-*").Any());
                     Eq(db.Integrity(),"ok");
                 });
+            Case("S09 • 本机暂存短时被占用，释放后才提交已核验的副本",()=>
+            {
+                string home=Dir("backup-release"),dest=Dir("export-release"),file=Path.Combine(dest,"space.db");
+                using var db=new Store(home);
+                db.Set("test","saved");db.Set("aiProfile","synthetic");
+                Task release=null;
+                bool premature=false;
+                var watch=new ExportObserver{Observe=step=>
+                {
+                    if(step.Stage!="复读备份" || release!=null)return;
+                    var part=Directory.EnumerateFiles(home,".WSM-*.part").Single();
+                    var held=new FileStream(part,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                    release=Task.Factory.StartNew(()=>
+                    {
+                        using(held){Thread.Sleep(75);premature=File.Exists(file);}
+                    },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+                }};
+                try{db.BackupTo(file,default,watch);}
+                finally{release?.GetAwaiter().GetResult();}
+                Require(release!=null && !premature && File.Exists(file));
+                Require(!Directory.EnumerateFiles(home,".WSM-*").Any() && Directory.EnumerateFiles(dest).Count()==1);
+                using var copy=new Store(dest);
+                Eq(copy.Integrity(),"ok");Eq(copy.Get("test"),"saved");Eq(copy.Get("aiProfile"),"");
+            });
+            foreach(bool cancel in new[]{false,true})
+            Case("S09 • 收尾等待中出现"+(cancel?"取消":"同名目标")+"，改名前再次检查",()=>
+            {
+                string home=Dir("backup-final-"+cancel),dest=Dir("export-final-"+cancel),file=Path.Combine(dest,"copy.db");
+                using var db=new Store(home);
+                using var stop=new CancellationTokenSource();
+                db.Set("test","prior");
+                Task race=null;
+                var watch=new ExportObserver{Observe=step=>
+                {
+                    if(step.Stage!="复读备份" || race!=null)return;
+                    var part=Directory.EnumerateFiles(home,".WSM-*.part").Single();
+                    var held=new FileStream(part,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                    race=Task.Factory.StartNew(()=>
+                    {
+                        using(held)
+                        {
+                            Thread.Sleep(40);
+                            if(cancel)stop.Cancel();
+                            else
+                            {
+                                using var other=new FileStream(file,FileMode.CreateNew,FileAccess.Write);
+                                other.Write("winner"u8);
+                            }
+                        }
+                    },CancellationToken.None,TaskCreationOptions.LongRunning,TaskScheduler.Default);
+                }};
+                try{db.BackupTo(file,stop.Token,watch);throw new Exception("收尾冲突仍然提交");}
+                catch(OperationCanceledException error)when(cancel && error.CancellationToken==stop.Token){}
+                catch(IOException)when(!cancel){}
+                finally{race?.GetAwaiter().GetResult();}
+                Require(race!=null && !Directory.EnumerateFiles(home,".WSM-*").Any());
+                Require(!Directory.EnumerateFiles(dest,".WSM-*").Any());
+                if(cancel)Require(!File.Exists(file));
+                else Eq(File.ReadAllText(file),"winner");
+                Eq(db.Integrity(),"ok");Eq(db.Get("test"),"prior");
+            });
+            foreach(bool cancel in new[]{false,true})
+            Case("S09 • 暂存持续被占用，保留原库和未提交状态 "+(cancel?"同时取消":"正常收尾"),()=>
+            {
+                string home=Dir("backup-busy-"+cancel),dest=Dir("export-busy-"+cancel),file=Path.Combine(dest,"space.db");
+                using var db=new Store(home);
+                db.Set("test","original");
+                using var stop=new CancellationTokenSource();
+                FileStream held=null;
+                string temp=null,key=null;
+                var watch=new ExportObserver{Observe=step=>
+                {
+                    if(step.Stage!="复读备份" || held!=null)return;
+                    temp=Directory.EnumerateFiles(home,".WSM-*.part").Single();
+                    held=new FileStream(temp,FileMode.Open,FileAccess.Read,FileShare.ReadWrite);
+                    key=Ntfs.Fact(held.SafeFileHandle,temp).TagKey;
+                    if(cancel)stop.Cancel();
+                }};
+                try{db.BackupTo(file,stop.Token,watch);throw new Exception("占用未解除便报告成功");}
+                catch(IOException error)
+                {
+                    string detail=Info.ShortError(error);
+                    Require(detail.Contains("未生成本次备份") && detail.Contains(Path.GetFileName(temp)) && !detail.Contains(home));
+                    if(cancel)
+                    {
+                        Require(detail.Contains("取消"));
+                        Require(error.InnerException is AggregateException failures &&
+                            failures.InnerExceptions.Any(e=>e is OperationCanceledException c && c.CancellationToken==stop.Token) &&
+                            failures.InnerExceptions.Any(e=>e is Win32Exception{NativeErrorCode:32}));
+                    }
+                    else Require(error.InnerException is Win32Exception{NativeErrorCode:32});
+                }
+                finally{held?.Dispose();}
+                Require(temp!=null && !File.Exists(file) && !Directory.EnumerateFiles(dest).Any());
+                Eq(Ntfs.TryTag(temp),key);Eq(db.Integrity(),"ok");Eq(db.Get("test"),"original");
+                // 在新文件上重试，不接管先前未移除的暂存文件。
+                db.BackupTo(file);
+                Eq(Ntfs.TryTag(temp),key);Require(File.Exists(file));
+            });
+            Case("S09 • 不接管伪造暂存名、身份不符或有第二条路径的文件",()=>
+            {
+                string home=Dir("backup-identity");
+                string original=Ntfs.NewBackupStage(home),other=Ntfs.NewBackupStage(home);
+                string fake=Path.Combine(home,".WSM-not-a-session.part");
+                foreach(string name in new[]{original,other,fake})File.WriteAllText(name,"keep");
+                void Decline(string name,string expected)
+                {
+                    try{Ntfs.RemoveBackupStage(name,expected);throw new Exception("接受了不应移除的文件");}
+                    catch(IOException){}
+                    Eq(File.ReadAllText(name),"keep");
+                }
+                Decline(original,Ntfs.TryTag(other));
+                Decline(fake,Ntfs.TryTag(fake));
+                Require(CreateHardLinkW(Path.Combine(home,"link.bin"),other,IntPtr.Zero));
+                Decline(other,Ntfs.TryTag(other));
+            });
             Case("S09 • 同名、并发目标和已有日志均不覆盖",()=>
             {
                 string home=Dir("backup-race"),folder=Dir("export-race");
@@ -105,12 +221,12 @@ namespace SpaceManager.Tests
                 Require(Ntfs.SafeParents(folder,out _) && Ntfs.Under(folder,Root) && !string.IsNullOrEmpty(id));
                 using var db=new Store(home);
                 using var user=WindowsIdentity.GetCurrent();
-                var descriptor=Directory.GetAccessControl(folder,AccessControlSections.Access);
+                var descriptor=new DirectoryInfo(folder).GetAccessControl(AccessControlSections.Access);
                 var deny=new FileSystemAccessRule(user.User,FileSystemRights.CreateFiles,AccessControlType.Deny);
                 descriptor.AddAccessRule(deny);
                 try
                 {
-                    Directory.SetAccessControl(folder,descriptor);
+                    new DirectoryInfo(folder).SetAccessControl(descriptor);
                     try{db.BackupTo(Path.Combine(folder,"new.db"));throw new Exception("未拒绝");}
                     catch(Win32Exception error)when(error.NativeErrorCode==5){}
                     catch(UnauthorizedAccessException){}
@@ -119,7 +235,7 @@ namespace SpaceManager.Tests
                 {
                     Require(Ntfs.TryTag(folder)==id && Ntfs.SafeParents(folder,out _));
                     descriptor.RemoveAccessRuleSpecific(deny);
-                    Directory.SetAccessControl(folder,descriptor);
+                    new DirectoryInfo(folder).SetAccessControl(descriptor);
                 }
                 Eq(File.ReadAllText(old),"keep");Eq(Directory.EnumerateFiles(folder).Count(),1);
                 db.BackupTo(Path.Combine(folder,"retry.db"));Require(File.Exists(Path.Combine(folder,"retry.db")));

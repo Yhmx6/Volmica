@@ -15,7 +15,8 @@ namespace SpaceManager
         private const int Limit=768*576*4;
         private const long Header=0x31544550414D4C56;
         private readonly string directory,path;
-        private readonly Task<(string key,byte[] pixels)> reading;
+        private readonly Task reading;
+        private bool fromDisk;
         private (string key,byte[] pixels) latest;
         private readonly object gate=new object();
         private bool writing;
@@ -28,31 +29,38 @@ namespace SpaceManager
         {
             directory=folder;
             path=Path.Combine(folder,FileName);
-            reading=Task.Run(Read);
+            // 不让已完成的 Task 长期引用启动底片。窗口先生成新图时，慢读不能把它覆盖掉。
+            reading=Task.Run(()=>
+            {
+                var old=Read();
+                if(old.Item1==null)return;
+                lock(gate)
+                {
+                    if(latest.pixels!=null)return;
+                    latest=old;
+                    fromDisk=true;
+                }
+            });
         }
         internal static string Key(string mode,bool night,int frost,int transmission,int width,int height,double scale)
         {
             if(mode is not ("default" or "sky" or "dawn" or "forest"))return null;
             return FormattableString.Invariant($"{typeof(LightingCache).Module.ModuleVersionId:N}/{mode}/{night}/{frost}/{transmission}/{width}/{height}/{scale:R}");
         }
-        internal bool TryGet(string key,int length,out byte[] pixels)
+        // 预判是否需要计算时，不能把尚未真正使用的缓存计为恢复成功。
+        internal bool Contains(string key,int length)=>TryGet(key,length,out _,false);
+        internal bool TryGet(string key,int length,out byte[] pixels)=>TryGet(key,length,out pixels,true);
+        private bool TryGet(string key,int length,out byte[] pixels,bool use)
         {
             pixels=null;
             if(key==null || length<1 || length>Limit)return false;
             lock(gate)
             {
-                if(latest.key==key && latest.pixels.Length==length)pixels=latest.pixels;
+                if(latest.key!=key || latest.pixels.Length!=length)return false;
+                pixels=latest.pixels;
+                if(use && fromDisk)Restored=true;
+                return true;
             }
-            if(pixels==null && reading.Status==TaskStatus.RanToCompletion)
-            {
-                var old=reading.Result;
-                if(old.key==key && old.pixels.Length==length)
-                {
-                    pixels=old.pixels;
-                    Restored=true;
-                }
-            }
-            return pixels!=null;
         }
         internal void Remember(string key,byte[] pixels)
         {
@@ -60,6 +68,7 @@ namespace SpaceManager
             lock(gate)
             {
                 latest=(key,pixels);
+                fromDisk=false;
                 if(writing)return;
                 writing=true;
                 writer=Task.Run(WriteLatest);

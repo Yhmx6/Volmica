@@ -28,7 +28,7 @@ namespace SpaceManager.Tests
                     Eq(InstalledArtwork.Score("Studio Render File Editor 5.2","Publisher","SRFE.exe","SRFE","SRFE","","srfe.exe",false),0);
                     Require(InstalledArtwork.Pick(new[]{new IconCandidate{Key="A",Rank=122},new IconCandidate{Key="B",Rank=122}},out var ambiguous)==null && ambiguous);
                     string folder=Dir("演示版本元数据");
-                    var file=Path.Combine(folder,"Volmica.exe");File.Copy(typeof(MainWindow).Assembly.Location,file);
+                    var file=Path.Combine(folder,"Volmica.exe");File.Copy(LocalProgram.Executable,file);
                     var vol=Ntfs.VolumeAt(file);var root=new ArtworkRoot{Path=folder,Volume=vol.Id};
                     var chosen=InstalledArtwork.Find(Info.Title,"YHMX",new[]{root},out _);
                     Require(chosen?.Key==Ntfs.TryTag(file),"版本信息准确匹配真实的程序集"+chosen?.Source);

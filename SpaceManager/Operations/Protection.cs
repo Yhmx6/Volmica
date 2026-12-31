@@ -221,7 +221,7 @@ namespace SpaceManager
             // 不放宽自定义访问控制。普通继承权限在目标目录按 Windows 规则重新继承。
             if (moving)
             {
-                FileSystemSecurity acl = fact.Folder ? (FileSystemSecurity)Directory.GetAccessControl(path, AccessControlSections.Access) : File.GetAccessControl(path, AccessControlSections.Access);
+                FileSystemSecurity acl = fact.Folder ? (FileSystemSecurity)new DirectoryInfo(path).GetAccessControl(AccessControlSections.Access) : new FileInfo(path).GetAccessControl(AccessControlSections.Access);
                 if (acl.AreAccessRulesProtected || acl.GetAccessRules(true, false, typeof(SecurityIdentifier)).Count > 0)
                     throw new IOException("检测到自定义访问权限，首版保留原位置");
             }

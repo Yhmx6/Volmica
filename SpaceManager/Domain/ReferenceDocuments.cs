@@ -3,7 +3,6 @@ using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Text;
-using System.Web.Script.Serialization;
 using System.Xml;
 using System.Xml.Linq;
 
@@ -262,8 +261,7 @@ namespace SpaceManager
         }
         private void Json(string input,string type)
         {
-            var serializer=new JavaScriptSerializer{MaxJsonLength=DocumentLimit,RecursionLimit=36};
-            var root=serializer.DeserializeObject(input) as Dictionary<string,object>;
+            var root=JsonContract.Object(input,DocumentLimit,36);
             if(root==null)throw new InvalidDataException();
             string Value(Dictionary<string,object> map,string key)=>map.TryGetValue(key,out var val)?val as string??"":"";
             IEnumerable<Dictionary<string,object>> Rows(string key)=>root.TryGetValue(key,out var value) && value is object[] rows?
