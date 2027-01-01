@@ -12,6 +12,9 @@ namespace SpaceManager.Tests
     {
         private static void SupportChecks()
         {
+            // 诊断页展示产品版本。程序集版本可能保持兼容，不能用它校验预发布后缀。
+            var productVersion=System.Diagnostics.FileVersionInfo.GetVersionInfo(typeof(Info).Assembly.Location).ProductVersion;
+            var header=$"Volmica {productVersion} · x64 · 未签名";
             Case("D09 诊断仅使用已知类别，不插入错误原文及附加数据",()=>{
                 const string sensitive=@"X:\模拟目录\报表-A.docx  credential-canary question-canary archive.db";
                 foreach(var pair in new (Exception error,string code)[]{
@@ -24,7 +27,8 @@ namespace SpaceManager.Tests
                     if(pair.error!=null)pair.error.Data["path"]=sensitive;
                     SupportSummary.Record(pair.error);
                     var text=SupportSummary.Latest;
-                    Require(text.Contains(Info.Version) && text.Contains("未签名") && text.Contains(pair.code) && text.Split('\n').Length>=3);
+                    Require(!string.IsNullOrWhiteSpace(productVersion) && text.StartsWith(header+"\n",StringComparison.Ordinal));
+                    Require(text.Contains(pair.code) && text.Split('\n').Length>=3);
                     foreach(string token in new[]{@"X:\","模拟目录","报表","canary","archive.db"})Require(!text.Contains(token));
                 }
             });
@@ -46,7 +50,7 @@ namespace SpaceManager.Tests
             }
             Case("D09 空日志包含版本、构建及模式，不主动输出文件",()=>{
                 var report=new SupportSummary.Report();
-                Require(report.Count==0 && report.Dropped==0 && report.Text.Contains("V00") && report.Text.Contains(Info.Version));
+                Require(report.Count==0 && report.Dropped==0 && report.Text.Contains("V00") && report.Text.StartsWith(header+"\r\n",StringComparison.Ordinal));
                 Require(report.Text.Contains("Windows ") && report.Text.Contains("CLR ") && report.Text.Contains("构建 ") &&
                     report.Text.Contains("尚无事件") && Directory.GetFileSystemEntries(dir).Length==0);
             });

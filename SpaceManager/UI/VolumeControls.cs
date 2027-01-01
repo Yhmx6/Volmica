@@ -26,13 +26,13 @@ namespace SpaceManager
                 if(chosen || b.IsKeyboardFocused || b.IsMouseOver || b.IsPressed)
                 {
                     var fill=b.IsPressed?Ui.Color("Mint"):chosen?(Brush)Host.FindResource("NavSelected"):Ui.Color("Hover");
-                    double radius=Appearance.Skin==SkinKind.Gilt?0:h*.5;
-                    dc.DrawRoundedRectangle(fill,b.IsKeyboardFocused?Outline(Desk.Focus,1.5):null,
+                    double radius=h*.5;
+                    dc.DrawRoundedRectangle(fill,b.IsKeyboardFocused?Outline(Desk.FocusEdge,1.5):null,
                         new Rect(1,1,w-2,h-2),radius,radius);
                 }
                 bool raised=b.Magnify(dc,w,h);
                 var color=b.IsMouseOver?Desk.Focus:Desk.Ink;
-                if(scan && (GlassArt.Active || GelPane.Active) && scanPending || compare && Comparing)color=Desk.Focus;
+                if(scan && GlassArt.Active && scanPending || compare && Comparing)color=Desk.Focus;
                 double edge = Math.Min(scan || compare ? 18 : 20, w * .68);
                 if(compare && w>=64)
                 {
@@ -138,15 +138,13 @@ namespace SpaceManager
             Tool(NextGroup,"下一组磁盘",ToolSymbol.Next,()=>{first+=3;BuildTabs();if(Comparing)RefreshComparison();},26);
             SetupDrop();
         }
-        private static readonly Typeface Serif=new Typeface(new FontFamily("Cambria, SimSun, Microsoft YaHei UI"),FontStyles.Normal,FontWeights.SemiBold,FontStretches.Normal);
         private void DrawFiles(DrawingContext dc,double w,double h,double p)
         {
-            bool gilt=Appearance.Skin==SkinKind.Gilt;
             if(FilesButton.IsKeyboardFocused || FilesButton.IsMouseOver)
-                dc.DrawRoundedRectangle(Ui.Color("Hover"),FilesButton.IsKeyboardFocused?Outline(Desk.Focus):null,
-                    new Rect(1,1,w-2,h-2),gilt?0:15,gilt?0:15);
+                dc.DrawRoundedRectangle(Ui.Color("Hover"),FilesButton.IsKeyboardFocused?Outline(Desk.FocusEdge):null,
+                    new Rect(1,1,w-2,h-2),15,15);
             bool raised=FilesButton.Magnify(dc,w,h);
-            Write(dc,"文件",0,h/2,w,14,(Brush)Host.FindResource("NavRest"),p,gilt?Serif:Body,TextAlignment.Center);
+            Write(dc,"文件",0,h/2,w,14,(Brush)Host.FindResource("NavRest"),p,Body,TextAlignment.Center);
             if(raised)dc.Pop();
         }
         internal void ResizeTabs()
@@ -259,7 +257,8 @@ namespace SpaceManager
                 available && Drive?.Generation==0?1:0;
             var tip=!available?"请选择在线的 NTFS 磁盘":all?
                 "扫描全部磁盘   F5\n涉及多块磁盘时先确认范围":"扫描 "+Drive?.Name+"   F5";
-            if(pending>0)tip+="\n"+(all?pending+" 块磁盘尚未扫描，当前仅显示已有读数。":"当前磁盘尚未扫描。");
+            if(Host.Calculating(all?EveryDisk:Drive?.Id))tip+="\n正在后台计算分类，可切换页面。";
+            else if(pending>0)tip+="\n"+(all?pending+" 块磁盘尚未扫描，当前仅显示已有读数。":"当前磁盘尚未扫描。");
             if(available)tip+="\n优先刷新变化，右键可完整重扫";
             RefreshButton.Describe(all?"扫描全部磁盘":"扫描当前磁盘",tip);
             if(scanPending!=(pending>0))
@@ -276,23 +275,22 @@ namespace SpaceManager
             bool selected=catalogSelection ?? (Comparing ? d==null : d==null ? IsCombined : d.Id==Selected);
             bool hover=ReferenceEquals(hoverTab,button), focus=button.IsKeyboardFocused;
             bool candidate=d!=null && CanDrop(MovingSelection,d);
-            bool gilt=Appearance.Skin==SkinKind.Gilt;
             var box=new Rect(1,.5,w-2,h-1);
-            double radius=gilt?0:GlassArt.Active?16:15;
+            double radius=GlassArt.Active?16:15;
             bool on=hover || selected;
-            Brush ink = d?.Online == false && !(on && gilt) ? Desk.Dim :
+            Brush ink = d?.Online == false ? Desk.Dim :
                 on && !SystemParameters.HighContrast ? (Brush)Host.FindResource("NavInk") : Desk.Ink;
             bool drawSelection = hover || catalogSelection == true;
             Brush fill = drawSelection ? (Brush)Host.FindResource("NavSelected") :
                 !selected && button.IsMouseOver ? Ui.Color("Hover") : null;
-            var line = focus || candidate ? Outline(Desk.Focus, 1.6) :
+            var line = focus || candidate ? Outline(Desk.FocusEdge, 1.6) :
                 drawSelection ? Outline((Brush)Host.FindResource("NavEdge")) : null;
             dc.DrawRoundedRectangle(fill,line,box,radius,radius);
             long total=d?.Total??allTotal, used=d?.Used??allUsed;
             string title=d?.Name??(w<64?"全部":"全部磁盘");
             bool meter=d?.Online!=false && total>0;
             bool raised=button.Magnify(dc,w,h);
-            Write(dc,title,1,meter?h*.418:h*.5,w-2,13,ink,p,gilt?Serif:on?Strong:Body,TextAlignment.Center);
+            Write(dc,title,1,meter?h*.418:h*.5,w-2,13,ink,p,on?Strong:Body,TextAlignment.Center);
             if(raised)dc.Pop();
             double trackWidth=Math.Min(w-16,d==null?46:23);
             var track=new Rect((w-trackWidth)/2,h-7,trackWidth,2);
@@ -301,7 +299,7 @@ namespace SpaceManager
                 if(d?.Online==false)dc.DrawEllipse(Desk.Dim,null,new Point(w/2,h-5),1.5,1.5);
                 return;
             }
-            var rail = gilt && on ? Brush("#5EFFFFFF") : GlassArt.Active ?
+            var rail = GlassArt.Active ?
                 Brush(Desk.Dark ? "#4C8B95A5" : "#4565748D") : Brush(Desk.Dark?"#505E9BB3":"#503B6783");
             dc.DrawRoundedRectangle(rail,null,track,1,1);
             track.Width*=Math.Max(0,Math.Min(1,(double)used/total));
@@ -311,15 +309,10 @@ namespace SpaceManager
                 {
                     dc.DrawRoundedRectangle(Brush(Desk.Dark?"#88D9FF":"#0865CA"),null,track,1,1);
                 }
-                else if (GelPane.Active)
-                {
-                    var usedInk = on ? Brush(Desk.Dark ? "#68E2FF" : "#047EAD") : Brush(Desk.Dark ? "#AEC7DD" : "#587690");
-                    dc.DrawRoundedRectangle(usedInk, null, track, 1, 1);
-                }
                 else
                 {
                     Brush usedInk = GlassArt.Active ? Brush(Desk.Dark ? "#A3B5C9" : "#5F738E") :
-                        gilt && on ? Brushes.White : Ui.Color("Trim");
+                        Ui.Color("Trim");
                     dc.DrawRoundedRectangle(usedInk,null,track,1,1);
                 }
             }

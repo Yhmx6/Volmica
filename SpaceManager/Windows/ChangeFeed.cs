@@ -312,13 +312,57 @@ namespace SpaceManager
             using var h=Open(v);
             return Cursor(h,out var id,out _,out var next)?(id,next):default;
         }
-        internal static bool Replay(Volume v,FileIndex index,HashSet<string> output,CancellationToken ct,
-            out (long Id,long Next)? replayed)
+        // 少量变更按索引中原卷号与文件号定位。创建时间仍由真实目录复核，
+        // 旧格式、未命中或大批量则沿用完整目录查找和后续父链验证。
+        internal static void ResolveParents(IndexSql db,long generation,HashSet<ulong> folders,
+            HashSet<ulong> parents,HashSet<string> checkedPaths,CancellationToken ct)
         {
+            void Match(Microsoft.Data.Sqlite.SqliteDataReader r)
+            {
+                var key=r.GetString(0);
+                if(key.Length<49 || !ulong.TryParse(key.Substring(33,16),System.Globalization.NumberStyles.HexNumber,
+                    System.Globalization.CultureInfo.InvariantCulture,out var frn) || !folders.Remove(frn))return;
+                if(r.IsDBNull(2))
+                {
+                    parents.Add(frn);
+                    checkedPaths.Add(r.GetString(1));
+                }
+                else if(r.GetString(2) is not ("系统保留或回收站" or "本程序数据库" or "链接、脱机文件或云占位"))folders.Add(frn);
+            }
+            if(folders.Count is >0 and <=64)
+            {
+                string root=db.Text("SELECT k FROM entry WHERE g=$0 AND n=1 AND folder=1",generation);
+                if(root?.Length==66 && root.Substring(16,17)=="-0000000000000000")
+                {
+                    string volume=root.Substring(0,33);
+                    foreach(var number in folders.ToArray())
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        var prefix=volume+number.ToString("X16");
+                        db.Read(@"SELECT k,dir,skip FROM entry WHERE g=$0 AND k<>'' AND k>=$1 AND k<$2 AND folder=1",
+                            Match,generation,prefix+"-",prefix+".");
+                    }
+                }
+            }
+            if(folders.Count!=0)
+                db.Read("SELECT k,dir,skip FROM entry WHERE g=$0 AND folder=1",Match,generation);
+        }
+        internal static bool Replay(Volume v,FileIndex index,HashSet<string> output,CancellationToken ct,
+            out (long Id,long Next)? replayed)=>Replay(v,index,output,ct,out replayed,out _);
+        internal static bool Replay(Volume v,FileIndex index,HashSet<string> output,CancellationToken ct,
+            out (long Id,long Next)? replayed,out string reason)
+        {
+            reason="没有可用的变更日志断点";
             replayed=null;
             ct.ThrowIfCancellationRequested();
             if(v.Journal==0 || v.Cursor<=0 || !v.Supported || !index.Exists || v.Generation==0)return false;
             using var h=Open(v);
+            if(h.IsInvalid)
+            {
+                reason=Marshal.GetLastWin32Error()==5?"无权读取卷日志":"卷日志不可用";
+                return false;
+            }
+            reason="变更日志不连续或无法核实变更范围";
             if(!Continuous(Cursor(h,out var id,out var first,out var end),id,first,end,v.Journal,v.Cursor,v.Cursor))return false;
             if(v.Cursor==end){ct.ThrowIfCancellationRequested();replayed=(id,end);return true;}
             var folders=new HashSet<ulong>();
@@ -342,17 +386,7 @@ namespace SpaceManager
             if(FileIndex.Head(db,v.Id)!=v.Generation)return false;
             var parents=new HashSet<ulong>();
             var checkedPaths=new HashSet<string>(Info.CI);
-            db.Read("SELECT k,dir,skip FROM entry WHERE g=$0 AND folder=1",r=>{
-                var key=r.GetString(0);
-                if(key.Length<49 || !ulong.TryParse(key.Substring(33,16),System.Globalization.NumberStyles.HexNumber,
-                    System.Globalization.CultureInfo.InvariantCulture,out var frn) || !folders.Remove(frn))return;
-                if(r.IsDBNull(2))
-                {
-                    parents.Add(frn);
-                    checkedPaths.Add(r.GetString(1));
-                }
-                else if(r.GetString(2) is not ("系统保留或回收站" or "本程序数据库" or "链接、脱机文件或云占位"))folders.Add(frn);
-            },v.Generation);
+            ResolveParents(db,v.Generation,folders,parents,checkedPaths,ct);
             if(folders.Count!=0 && (v.Removable || !folders.IsSubsetOf(created) ||
                 !ConfirmNewBranches(h,folders,parents,v.Cursor,end,ct)))return false;
             if(!Continuous(Cursor(h,out long latestId,out long oldest,out long latest),latestId,oldest,latest,id,v.Cursor,end))return false;

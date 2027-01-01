@@ -115,13 +115,13 @@ namespace SpaceManager.Tests
                 foreach (var speed in new[] { quick, still, new Vector(-2100, 780) })
                 {
                     Require(Flick.Return(offset, speed, 0) == offset);
-                    for (int ms = 0; ms < GelCarry.DurationMs; ms++)
+                    for (int ms = 0; ms < TileCarry.DurationMs; ms++)
                     {
                         var p = Flick.Return(offset, speed, ms);
                         Require(Vector.Multiply(p, offset) / offset.Length >= -7.001);
                     }
-                    Require(Flick.Return(offset, speed, GelCarry.DurationMs - 1).Length < .25);
-                    Require(Flick.Return(offset, speed, GelCarry.DurationMs).Length == 0);
+                    Require(Flick.Return(offset, speed, TileCarry.DurationMs - 1).Length < .25);
+                    Require(Flick.Return(offset, speed, TileCarry.DurationMs).Length == 0);
                 }
             });
             Case("VM12 • 左右扫过与擦肩判定，邻块轻压后回弹复位", () =>

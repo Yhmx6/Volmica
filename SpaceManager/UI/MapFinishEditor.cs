@@ -3,13 +3,13 @@ using System.Collections.Generic;
 using System.Windows;
 using System.Windows.Automation;
 using System.Windows.Controls;
-using System.Windows.Controls.Primitives;
+using System.Threading.Tasks;
 using System.Windows.Media;
 using Microsoft.Win32;
 
 namespace SpaceManager
 {
-    // 个性化页面和调节面板共用一份预览，背景、散射及文字保护均与地图同步。
+    // 直接预览未保存的壁纸和玻璃效果，背景、散射及文字保护均与地图同步。
     internal sealed class FinishPreview : Grid
     {
         private readonly MapBackdrop paper=new MapBackdrop();
@@ -59,57 +59,22 @@ namespace SpaceManager
         }
     }
 
-    public partial class MainWindow
+    internal sealed partial class FinishLayout
     {
-        internal void EditMapStyle()
+        private readonly List<Action> updateRows = new List<Action>();
+        private readonly Dictionary<string,(Button button, Border swatch, ToolGlyph check)> choices = new();
+        private MapFinish saved, draft;
+        private bool updating, loading;
+        private int revision;
+
+        private void BuildEditor()
         {
-            var f=MapStyle.Copy();
-            var body=new FinishLayout(this);
-            RadioButton Tab(string label)
-            {
-                var tab=new RadioButton{Style=Ui.Style("Segment"),Content=label,GroupName="PaperGroup",MinHeight=30}.AddTo(body.Modes);
-                AutomationProperties.SetName(tab,label);
-                return tab;
-            }
-            var presetTab=Tab("预设");
-            var customTab=Tab("自定义");
-            var reset=Ui.Btn("恢复默认",null,"Quiet");
-            reset.HorizontalAlignment=HorizontalAlignment.Left;
-            reset.MinWidth=92;
-            var updateRows=new List<Action>();
-            var choicesByMode=new Dictionary<string,(Button button,Border swatch,ToolGlyph check)>();
-            var apply=Ui.Btn("应用",()=>Try(()=>{ SaveMapStyle(f); HideDrawer(); }),"Primary");
-            apply.MinWidth=88;
-            var done=new StackPanel{Orientation=Orientation.Horizontal};
-            Ui.Btn("取消",HideDrawer,"Quiet").Gap(0,0,0,12).AddTo(done).MinWidth=76;
-            apply.AddTo(done);
-            bool updating=false;
-            bool loading=false;
-            int revision=0;
-            void Group(bool custom)
-            {
-                body.Presets.Visibility=Ui.Show(!custom);
-                body.Customs.Visibility=Ui.Show(custom);
-                body.ShowBlur(custom && f.HasPicture);
-                bool missing=f.Mode=="picture" && !f.HasPicture;
-                body.Status.Text=f.Mode switch
-                {
-                    "picture"=>missing?"图片不可用，请重选":System.IO.Path.GetFileName(f.Path),
-                    "color"=>f.Color,
-                    _=>Array.Find(MapFinish.Backgrounds,x=>x.Key==f.Mode).Name
-                };
-                body.Status.SetResourceReference(TextBlock.ForegroundProperty,missing?"Ochre":"Sub");
-                body.Status.ToolTip=body.Status.Text;
-                body.Notice.Visibility=Visibility.Collapsed;
-            }
-            void Paint()
-            {
-                body.Preview.Paint(f);
-                apply.IsEnabled=!loading && (f.Mode!="picture" || f.Picture!=null);
-            }
             Slider Row(string caption,int maximum,Action<int> change,Func<int> read,string suffix="%",bool background=false)
             {
-                var track=body.AddTrack(caption,maximum,suffix,background).Track;
+                var row=new FinishAdjustment(caption,maximum,suffix);
+                if(background)blur=row;
+                row.AddTo(background?controls:effects);
+                var track=row.Track;
                 track.ValueChanged+=(s,e)=>
                 {
                     if(updating)return;
@@ -119,104 +84,160 @@ namespace SpaceManager
                 updateRows.Add(()=>track.Value=read());
                 return track;
             }
-            Row("背景模糊",48,x=>f.Blur=x,()=>f.Blur,"",background:true);
-            Row("磨砂强度",100,x=>f.FrostLevel=x,()=>f.FrostLevel).ToolTip="调节背景的柔化程度和玻璃表面的散射。";
-            Row("方块不透明度",100,x=>f.OpacityPercent=x,()=>f.OpacityPercent).ToolTip="向右拖动可减少透出的壁纸。50% 是标准玻璃，100% 完全不透底。";
-            Row("色彩浓度",100,x=>f.TintPercent=x,()=>f.TintPercent).ToolTip="50% 是标准染色。两项都拉满时，分类显示实色，应用沿用图标主色。";
-            Row("边缘高光",100,x=>f.Shine=x,()=>f.Shine).ToolTip="调整方块的银边和指针反光。调到 0% 可关闭。";
-            void Switch(bool custom)
-            {
-                if(updating)return;
-                revision++;loading=false;
-                Group(custom);
-                Paint();
-            }
-            presetTab.Checked+=(s,e)=>Switch(false);
-            customTab.Checked+=(s,e)=>Switch(true);
-            void Sync(bool resetTab=false)
-            {
-                updating=true;
-                if(resetTab)(f.Custom?customTab:presetTab).IsChecked=true;
-                foreach(var update in updateRows)update();
-                Group(customTab.IsChecked==true);
-                foreach(var option in choicesByMode)
-                {
-                    var (choice,swatch,check)=option.Value;
-                    bool selected=option.Key==f.Mode && (f.Mode!="picture" || f.HasPicture);
-                    var preset=f.Copy();
-                    preset.Mode=option.Key;
-                    swatch.Background=preset.Paper();
-                    if(option.Key=="picture" && swatch.Child!=null)
-                        swatch.Child.Visibility=Ui.Show(f.Picture==null);
-                    check.Visibility=selected?Visibility.Visible:Visibility.Hidden;
-                    choice.FontWeight=selected?FontWeights.SemiBold:FontWeights.Normal;
-                    AutomationProperties.SetItemStatus(choice,selected?"已选择":"");
-                }
-                updating=false;
-                Paint();
-            }
-            async void Choose(string mode)
-            {
-                int token=++revision;
-                loading=false;
-                if(mode=="color")
-                {
-                    using var dialog=new System.Windows.Forms.ColorDialog{FullOpen=true,Color=System.Drawing.ColorTranslator.FromHtml(f.Color)};
-                    if(dialog.ShowDialog(new FormsOwner(this))!=System.Windows.Forms.DialogResult.OK){Sync();return;}
-                    f.Color=$"#{dialog.Color.R:X2}{dialog.Color.G:X2}{dialog.Color.B:X2}";
-                }
-                if(mode=="picture")
-                {
-                    var dialog=new OpenFileDialog{Title="选择本机背景图片",Filter="图片|*.jpg;*.jpeg;*.png;*.bmp",CheckFileExists=true};
-                    if(dialog.ShowDialog(this)!=true){Sync();return;}
-                    body.Status.Text="正在读取图片…";
-                    body.Status.SetResourceReference(TextBlock.ForegroundProperty,"Sub");
-                    body.Status.ToolTip=null;
-                    body.Notice.Visibility=Visibility.Collapsed;
-                    loading=true;apply.IsEnabled=false;
-                    try
-                    {
-                        var bitmap=await MapFinish.LoadImage(dialog.FileName);
-                        if(token!=revision || PaneContent.Content!=body)return;
-                        f.Path=dialog.FileName;
-                        f.Picture=bitmap;
-                    }
-                    catch(Exception ex) when(!FatalPictureError(ex))
-                    {
-                        if(token!=revision || PaneContent.Content!=body)return;
-                        loading=false;
-                        Sync();
-                        body.Notice.Text=ex is System.IO.InvalidDataException ? ex.Message:"图片无法打开，请重新选择。";
-                        body.Notice.Visibility=Visibility.Visible;
-                        return;
-                    }
-                    loading=false;
-                }
-                f.Mode=mode;
-                Sync();
-            }
+            Row("背景模糊",48,x=>draft.Blur=x,()=>draft.Blur,"",background:true);
+            Row("磨砂强度",100,x=>draft.FrostLevel=x,()=>draft.FrostLevel).ToolTip="调节背景的柔化程度和玻璃表面的散射。";
+            Row("方块不透明度",100,x=>draft.OpacityPercent=x,()=>draft.OpacityPercent).ToolTip="向右拖动可减少透出的壁纸。50% 是标准玻璃，100% 完全不透底。";
+            Row("色彩浓度",100,x=>draft.TintPercent=x,()=>draft.TintPercent).ToolTip="50% 是标准染色。两项都拉满时，分类显示实色，应用沿用图标主色。";
+            Row("边缘高光",100,x=>draft.Shine=x,()=>draft.Shine).ToolTip="调整方块的银边和指针反光。调到 0% 可关闭。";
+
             foreach(var (value,name) in MapFinish.Backgrounds)
             {
                 bool custom=value is "picture" or "color";
                 var label=value=="picture"?"选择图片":value=="color"?"选择纯色":name;
-                var button=Ui.Btn(label,()=>Choose(value),custom?"Flat":"Quiet").AddTo(custom?body.Customs:body.Presets);
-                var swatch=new Border{Width=custom?32:22,Height=18,CornerRadius=new CornerRadius(6),
-                    BorderThickness=new Thickness(1),BorderBrush=MapPaint.Brush(Desk.Dark?"#9CFFFFFF":"#507287A4")};
+                var button=Ui.Btn(label,()=>Choose(value)).AddTo(custom?customs:presets);
+                var swatch=new Border{CornerRadius=new CornerRadius(6),BorderThickness=new Thickness(1)};
+                swatch.SetResourceReference(Border.BorderBrushProperty,"PanelEdge");
                 if(value=="picture")swatch.Child=Ui.Glyph(ToolSymbol.Photo,15,"Ink");
-                var check=Ui.Glyph(ToolSymbol.Check,14,"Accent");
-                check.Margin=new Thickness(4,0,0,0);
-                choicesByMode.Add(value,(button,swatch,check));
-                button.Content=Ui.Row(swatch.Gap(0,0,0,custom?9:5),new TextBlock{Text=label},check);
+                var check=Ui.Glyph(ToolSymbol.Check,13,"Accent");
+                check.Margin=new Thickness(0,0,3,0);
+                choices.Add(value,(button,swatch,check));
+                var caption=Ui.Row(check,new TextBlock{Text=label});
+                caption.HorizontalAlignment=HorizontalAlignment.Center;
+                button.Content=Ui.Row(swatch,caption);
                 button.ToolTip=value=="picture"?"选择本机 JPG、PNG 或 BMP 图片":value=="color"?"自定义纯色壁纸":name;
-                button.Padding=new Thickness(1,4,1,4);
                 button.Margin=new Thickness(4,0,4,0);
-                button.MinWidth=0;button.MinHeight=34;button.FontSize=custom?14:13;
+                button.FontSize=custom?14:13;
             }
-            reset.Click+=(s,e)=>{revision++;loading=false;f=new MapFinish();Sync(true);};
-            Sync(true);
-            ShowPanel("壁纸设置",body,Ui.Pair(reset,done),body.SheetWidth,"sheet:finish");
-            body.Fit();
+            reset.Click+=(s,e)=>Replace(new MapFinish());
+            cancel.Click+=(s,e)=>Discard();
+            apply.Click+=(s,e)=>{if(apply.IsEnabled)host.Try(()=>host.SaveMapStyle(draft));};
         }
+
+        // 切换明暗只重绘草稿。只有应用成功或显式放弃时才换回已保存的值。
+        internal void Refresh()
+        {
+            if(saved!=host.MapStyle)Discard();
+            else
+            {
+                if(saved.HasPicture && draft.Mode=="picture" && draft.Picture==null && draft.Path==saved.Path)
+                    draft.Picture=saved.Picture;
+                Sync();
+            }
+        }
+
+        internal void Discard()
+        {
+            saved=host.MapStyle;
+            Replace(saved.Copy());
+        }
+
+        private void Replace(MapFinish value)
+        {
+            revision++;
+            loading=false;
+            draft=value;
+            notice.Visibility=Visibility.Collapsed;
+            Sync();
+        }
+
+        private void Paint()
+        {
+            preview.Paint(draft);
+            if(draft.HasPicture)overviewPaper.Apply(draft);
+            else if(overviewPaper.Visibility==Visibility.Visible)overviewPaper.Apply(new MapFinish());
+            overviewPaper.Visibility=Ui.Show(draft.HasPicture);
+            overview.Source=SkinPreview.Draw(Desk.Dark,draft);
+            bool changed=draft.Mode!=saved.Mode || draft.Color!=saved.Color || draft.Blur!=saved.Blur ||
+                draft.FrostLevel!=saved.FrostLevel || draft.Transparency!=saved.Transparency ||
+                draft.Tint!=saved.Tint || draft.Solid!=saved.Solid || draft.Vibrance!=saved.Vibrance ||
+                draft.Shine!=saved.Shine || draft.Mode=="picture" && (draft.Path!=saved.Path || draft.Picture!=saved.Picture);
+            apply.IsEnabled=changed && !loading && (draft.Mode!="picture" || draft.HasPicture);
+            cancel.IsEnabled=changed || loading || notice.IsVisible;
+        }
+
+        private void Sync()
+        {
+            updating=true;
+            try
+            {
+                foreach(var update in updateRows)update();
+                blur.Visibility=Ui.Show(draft.HasPicture);
+                bool missing=draft.Mode=="picture" && !draft.HasPicture;
+                status.Text=loading?"正在读取图片…":draft.Mode switch
+                {
+                    "picture"=>missing?"图片不可用，请重选":System.IO.Path.GetFileName(draft.Path),
+                    "color"=>draft.Color,
+                    _=>Array.Find(MapFinish.Backgrounds,x=>x.Key==draft.Mode).Name
+                };
+                status.SetResourceReference(TextBlock.ForegroundProperty,!loading && missing?"Ochre":"Sub");
+                status.ToolTip=status.Text;
+                foreach(var option in choices)
+                {
+                    var (button,swatch,check)=option.Value;
+                    bool selected=option.Key==draft.Mode && !missing;
+                    var preset=draft.Copy();
+                    preset.Mode=option.Key;
+                    swatch.Background=option.Key=="picture" && draft.Picture==null?null:preset.Paper();
+                    if(swatch.Child!=null)swatch.Child.Visibility=Ui.Show(draft.Picture==null);
+                    check.Visibility=Ui.Show(selected);
+                    button.SetResourceReference(Button.BorderBrushProperty,selected?"SelectionEdge":"Edge");
+                    button.SetResourceReference(Button.BackgroundProperty,selected?"Mint":"ControlSurface");
+                    AutomationProperties.SetItemStatus(button,selected?"已选择":"");
+                }
+            }
+            finally {updating=false;}
+            Paint();
+        }
+
+        private async void Choose(string mode)
+        {
+            if(mode=="color")
+            {
+                using var dialog=new System.Windows.Forms.ColorDialog{FullOpen=true,Color=System.Drawing.ColorTranslator.FromHtml(draft.Color)};
+                if(dialog.ShowDialog(new FormsOwner(host))==System.Windows.Forms.DialogResult.OK)SelectColor(dialog.Color);
+                return;
+            }
+            if(mode=="picture")
+            {
+                var dialog=new OpenFileDialog{Title="选择本机背景图片",Filter="图片|*.jpg;*.jpeg;*.png;*.bmp",CheckFileExists=true};
+                if(dialog.ShowDialog(host)==true)await LoadPicture(dialog.FileName);
+                return;
+            }
+            draft.Mode=mode;
+            Replace(draft);
+        }
+
+        internal void SelectColor(System.Drawing.Color color)
+        {
+            draft.Color=$"#{color.R:X2}{color.G:X2}{color.B:X2}";
+            draft.Mode="color";
+            Replace(draft);
+        }
+
+        internal async Task LoadPicture(string path)
+        {
+            int token=++revision;
+            loading=true;
+            notice.Visibility=Visibility.Collapsed;
+            Sync();
+            try
+            {
+                var bitmap=await MapFinish.LoadImage(path);
+                if(token!=revision || host.Current!=PageId.Personalization)return;
+                draft.Path=path;
+                draft.Picture=bitmap;
+                draft.Mode="picture";
+            }
+            catch(Exception ex) when(!MainWindow.FatalPictureError(ex))
+            {
+                if(token!=revision || host.Current!=PageId.Personalization)return;
+                notice.Text=ex is System.IO.InvalidDataException ? ex.Message:"图片无法打开，请重新选择。";
+                notice.Visibility=Visibility.Visible;
+            }
+            loading=false;
+            Sync();
+        }
+
         private sealed class FormsOwner : System.Windows.Forms.IWin32Window
         {
             public IntPtr Handle {get;}

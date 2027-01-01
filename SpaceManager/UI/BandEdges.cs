@@ -20,7 +20,7 @@ namespace SpaceManager
             bool location=Node.Leaf.Source is StoragePart || Node.Leaf.App==null;
             bool plain=Tail || location && Node.Category is not (Kind.Game or Kind.Project or Kind.App);
             RefreshTint();
-            tint=TilePigment(plain,false,false);
+            tint=TilePigment(plain,false);
             return lens??=new GlassLens();
         }
     }

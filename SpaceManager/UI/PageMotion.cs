@@ -103,6 +103,7 @@ namespace SpaceManager
         {
             if(!Shade.IsVisible)return;
             departure.Stop();
+            if(RestoreObjectLayer(true))return;
             bool side=Drawer.HorizontalAlignment==HorizontalAlignment.Right;
             // 先释放模态层和旧命令。只让冻结绘图离场，不延迟取消，也不让旧控件再接收输入。
             var position=Drawer.TranslatePoint(new Point(),Shade);

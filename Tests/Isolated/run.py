@@ -12,7 +12,7 @@ import uuid
 
 HERE = Path(__file__).resolve().parent
 SOURCE = HERE.parents[1]
-CASES = 'startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper busyexit busycancel applist burst preference prefowner exitdrive privatepage'.split()
+CASES = 'startup nav empty rapid diagnostics refresh cancel search backup exit accelerate cache stress direct extra paper busyexit busycancel applist burst preference prefowner exitdrive privatepage glass browse onboard legacy skip multidisk boarddetail modalwash personal selection night nightreading sweep'.split()
 
 
 def require(value, reason):
@@ -42,7 +42,7 @@ TFM = 'net10.0-windows10.0.19041.0'
 SDK = '10.0.405'
 HOST = 'SpaceManager.Evaluation'
 # Add reviewed partial Screens classes here, never via a command-line path.
-PROBE_SOURCES = ('UiProbe.cs',)
+PROBE_SOURCES = ('UiProbe.cs','UiProbeNight.cs')
 OUTPUT = Path('bin/x64/Release') / TFM
 
 

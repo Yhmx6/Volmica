@@ -209,7 +209,7 @@ namespace SpaceManager.Tests
                 });
                 if (!frames)
                 {
-                    GelMotionChecks(win, view, db);
+                    CarryMotionChecks(win, view, db);
                     return;
                 }
                 // Render the production WPF controls, using their actual motion curve
@@ -273,7 +273,7 @@ namespace SpaceManager.Tests
             finally{win.ForceExit();Pump();app.Shutdown();}
         }
 
-        private static void GelMotionChecks(MainWindow win, VolumeScreen view, Store db)
+        private static void CarryMotionChecks(MainWindow win, VolumeScreen view, Store db)
         {
             var board = view.Map;
             string initial = view.Selected;
@@ -284,7 +284,7 @@ namespace SpaceManager.Tests
             void Clean()
             {
                 Require(view.Carry == null && view.MovingSelection == null &&
-                    !view.DragLayer.Children.OfType<GelCarry>().Any(), "拖动层没有清空");
+                    !view.DragLayer.Children.OfType<TileCarry>().Any(), "拖动层没有清空");
                 Require(board.Tiles.All(t => !t.Lifted && t.Deformation.IsIdentity), "地图残留变形");
                 Require(!win.Busy && db.Jobs().Count == 0, "局部操作产生了任务");
             }
@@ -297,7 +297,7 @@ namespace SpaceManager.Tests
                 win.UpdateLayout();
                 Pump(160);
             }
-            GelCarry Take(SpaceTile tile)
+            TileCarry Take(SpaceTile tile)
             {
                 Require(view.CanHold(tile) && view.IsCombined && view.Level == Kind.App);
                 view.StartHold(tile, press);
@@ -309,50 +309,10 @@ namespace SpaceManager.Tests
             }
             try
             {
-                win.SetSkin(SkinKind.Gel);
                 db.Toggle("disableMotion", false);
                 win.TestTimeline = true;
                 Apps();
-                Case("M23 • 汇总页局部拿起不提供拖放数据，回落分两圈且不改变布局", () =>
-                {
-                    var tile = board.Tiles.First(view.CanHold);
-                    var slots = board.Tiles.Select(t => t.Spot.Slot).ToArray();
-                    var bounds = board.Tiles.Select(t => GelContact.Position(t, board)).ToArray();
-                    var item = Take(tile);
-                    bool denied = false;
-                    try { view.CreateDragData(); }
-                    catch (InvalidOperationException) { denied = true; }
-                    Require(denied, "汇总页不应构造系统拖放包");
-                    view.MoveGhost(new Point(-100, view.ActualHeight + 250));
-                    Require(item.Center.X >= item.Width / 2 && item.Center.Y + item.Height / 2 <= view.ActualHeight);
-                    view.ReturnCarry();
-                    Require(item.Returning && item.Contact.Count(0) == 1);
-                    int first = item.Contact.Count(1), second = item.Contact.Count(2);
-                    Require(first > 0 && second > 0, "模拟布局中须存在两圈邻居");
-                    var timer = item.ReturnClock.Controller;
-                    timer.Pause();
-                    Pump(18);
-                    void At(int ms, int expected)
-                    {
-                        timer.SeekAlignedToLastTick(TimeSpan.FromMilliseconds(ms), TimeSeekOrigin.BeginTime);
-                        win.UpdateLayout();
-                        int count = board.Tiles.Count(t => !t.Deformation.IsIdentity);
-                        Require(count == expected, $"回弹 {ms} ms 时应有 {expected} 块，实际 {count} 块");
-                        Require(slots.SequenceEqual(board.Tiles.Select(t => t.Spot.Slot)) &&
-                            bounds.SequenceEqual(board.Tiles.Select(t => GelContact.Position(t, board))), "回弹改变了命中区域");
-                    }
-                    At(155, 0);
-                    Require(tile.Lifted && item.Opacity == 1);
-                    At(198, 1);
-                    Require(!tile.Lifted && item.Opacity == 0);
-                    At(227, 1 + first);
-                    At(269, 1 + first + second);
-                    timer.Resume();
-                    SpinUntil(() => view.Carry == null, 2400);
-                    Require(!item.Returning);
-                    Clean();
-                });
-                Case("M24 • 果冻取消、关动效、变更尺寸和切页后无残影", () =>
+                Case("M24 • 玻璃拖动取消、关动效、变更尺寸和切页后无残影", () =>
                 {
                     view.EndCarry(view.Carry);
                     Apps();
@@ -410,9 +370,6 @@ namespace SpaceManager.Tests
                     Require(glass.Center.X > center.X + 32, "快速松开未保留向右惯性");
                     view.EndCarry(glass);
                     Clean();
-                    win.SetSkin(SkinKind.Gilt);
-                    Pump(120);
-                    Require(!board.Tiles.Any(view.CanHold));
                 });
             }
             finally

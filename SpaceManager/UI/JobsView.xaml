@@ -14,7 +14,7 @@
      <Setter Property="Background" Value="{DynamicResource Mint}"/>
     </DataTrigger>
     <DataTrigger Binding="{Binding IsKeyboardFocused,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True">
-     <Setter Property="BorderBrush" Value="{DynamicResource Accent}"/>
+     <Setter Property="BorderBrush" Value="{DynamicResource SelectionEdge}"/>
     </DataTrigger>
    </Style.Triggers>
   </Style>

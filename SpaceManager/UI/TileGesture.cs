@@ -5,7 +5,7 @@ namespace SpaceManager
 {
     public partial class VolumeScreen
     {
-        internal GelCarry Carry { get; private set; }
+        internal TileCarry Carry { get; private set; }
         private bool LocalHold => Carry is { Local: true, Returning: false };
         private bool capturedHere;
 
@@ -38,7 +38,7 @@ namespace SpaceManager
         }
 
         internal bool CanHold(SpaceTile tile) =>
-            (GlassArt.Active || GelPane.Active) && IsCombined && !Searching && !Comparing && Analysis == null &&
+            GlassArt.Active && IsCombined && !Searching && !Comparing && Analysis == null &&
             !Host.Busy && !HasDrag && !Host.Shade.IsVisible && IsVisible &&
             tile is { IsVisible: true, Line: false } && !tile.Lifted && Map.IsAncestorOf(tile) &&
             tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21 &&
@@ -53,7 +53,7 @@ namespace SpaceManager
         private void BeginCarry(SpaceTile tile, Point p, bool local, Point? press)
         {
             EndCarry(Carry);
-            Carry = new GelCarry(this, tile, local, press);
+            Carry = new TileCarry(this, tile, local, press);
             DragLayer.Children.Add(Carry);
             Carry.Move(p);
         }
@@ -71,7 +71,7 @@ namespace SpaceManager
             if (Carry != null && !Carry.Return()) EndCarry(Carry);
         }
 
-        internal void EndCarry(GelCarry item)
+        internal void EndCarry(TileCarry item)
         {
             if (item == null || Carry != item) return;
             Carry = null;

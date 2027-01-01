@@ -26,19 +26,36 @@ namespace SpaceManager
             dc.DrawEllipse(glow,null,center,radius,radius);
         }
 
+        // 让最亮的两个端点恰好落在对角上，避免斜向渐变在下沿提前截成一条亮带。
+        internal static Brush Silver(double across,params (double offset,byte alpha)[] stops)
+        {
+            double down=1-across, length=across*across+down*down;
+            var brush=new LinearGradientBrush{StartPoint=default,EndPoint=new Point(across/length,down/length)};
+            foreach(var (offset,alpha) in stops)
+                brush.GradientStops.Add(new GradientStop(Color.FromArgb(alpha,255,255,255),offset));
+            brush.Freeze();
+            return brush;
+        }
+        internal static readonly Pen PanelRim=Outline(Silver(.5,
+            (0,136),(.18,50),(.48,20),(.77,40),(1,114)),.88);
+        internal static readonly Brush PanelLight=Silver(.10,
+            (0,16),(.16,5),(.50,1),(.86,2),(1,8));
+        internal static readonly Pen SectionRim=Outline(Silver(.5,
+            (0,56),(.20,28),(.50,12),(.85,19),(1,40)),.82);
+
         // 正文只铺一层低对比底色。输入与浮层单独保留轮廓。
         internal static void Apply(ResourceDictionary colors, bool dark)
         {
             void Set(string key, string night, string day) => colors[key] = Brush(dark ? night : day);
-            Set("PanelSurface","#7714253C","#89F8FBFF");
-            Set("PanelEdge","#4897B5D6","#47526C89");
-            Set("ControlSurface","#58354D68","#83F4F9FF");
+            Set("PanelSurface","#8A303030","#89F8FBFF");
+            colors["PanelEdge"]=dark?PanelRim.Brush:Brush("#47526C89");
+            Set("ControlSurface","#435F5F5F","#83F4F9FF");
             colors["DialogSurface"]=Appearance.Gradient(60,
-                (0,dark?"#CB39485D":"#DCFFFFFF"),(.45,dark?"#BF19263C":"#D5F9FBFF"),
-                (1,dark?"#CE222B43":"#CFEAF1FC"));
+                (0,dark?"#DE444444":"#DCFFFFFF"),(.45,dark?"#DC292929":"#D5F9FBFF"),
+                (1,dark?"#DC343434":"#CFEAF1FC"));
             colors["MenuSurface"]=Appearance.Gradient(67,
-                (0,dark?"#F1334359":"#F4FFFFFF"),(.44,dark?"#F11B2538":"#F5F9FCFF"),
-                (1,dark?"#F1232D41":"#F0EAF3FE"));
+                (0,dark?"#F1393939":"#F4FFFFFF"),(.44,dark?"#F1272727":"#F5F9FCFF"),
+                (1,dark?"#F12F2F2F":"#F0EAF3FE"));
             colors["ActionSurface"]=Appearance.Gradient(90,(0,"#0C70DD"),(1,"#0760CD"));
             colors["ActionEdge"]=Brushes.Transparent;
             colors["ActionStripe"] = Brushes.Transparent;
@@ -46,24 +63,24 @@ namespace SpaceManager
             colors["StepFill"]=colors["ActionSurface"];
             colors["StepEdge"]=colors["ActionEdge"];
             colors["StepInk"]=Brushes.White;
-            Set("Accent","#84B8FF","#0959B9");
+            Set("Accent","#9ECAFF","#0959B9");
             Set("Trim","#78ACFF","#1169CA");
             Set("Action","#116CE1","#0863D4");
             Set("ActionHover","#0759B9","#0457BA");
-            Set("Pale","#263047","#E6EDF8");
-            Set("Hover","#8D496587","#AAE8F3FF");
-            Set("Mint","#233653","#DFECFF");
-            Set("Edge","#28CEDCEA","#202C405A");
-            Set("Hairline","#20CFD2DD","#20383848");
-            Set("Field","#B117283F","#A8F9FCFF");
-            Set("Sheet","#212A3D","#F4F8FF");
-            Set("FocusFill","#243D61","#D8E8FF");
-            Set("ModalWash","#69010713","#44142F4F");
-            Set("WelcomeWash","#A9000000","#A0FFFFFF");
-            Set("ModalShadow","#56000513","#230B1C36");
+            Set("Pale","#292929","#E6EDF8");
+            Set("Hover","#91646464","#AAE8F3FF");
+            Set("Mint","#494949","#DFECFF");
+            Set("Edge","#23FFFFFF","#202C405A");
+            Set("Hairline","#19FFFFFF","#20383848");
+            Set("Field","#C6161616","#A8F9FCFF");
+            Set("Sheet","#2C2C2C","#F4F8FF");
+            Set("FocusFill","#474747","#D8E8FF");
+            Set("ModalWash","#77000000","#44142F4F");
+            Set("WelcomeWash","#A9000000","#60142F4F");
+            Set("ModalShadow","#60000000","#230B1C36");
             colors["ShadowColor"] = Colors.Black;
-            Set("Thumb","#74767C","#9FA1A6");
-            Set("ToastSurface","#E31B273B","#EB172841");
+            Set("Thumb","#787878","#9FA1A6");
+            Set("ToastSurface","#F0353535","#EB172841");
             colors["ButtonRadius"] = new CornerRadius(18);
             colors["PanelRadius"] = new CornerRadius(18);
             colors["TagRadius"] = new CornerRadius(10);
@@ -145,11 +162,10 @@ namespace SpaceManager
     }
 
     // 操作层与地图使用同一套光学边缘。移动指针时只重画本组细小的反射，不重建边缘纹理。
-    public sealed class GlassTray : Border
+    public sealed class GlassTray : ReflectiveBorder
     {
-        private PointerReflection light;
         private Window owner;
-        private static bool Reflective => GlassArt.Active || GelPane.Active;
+        private static bool Reflective => GlassArt.Active;
         public GlassTray()
         {
             // 窗口缩放可能只改变控件位置，不触发自身的 SizeChanged。
@@ -164,47 +180,26 @@ namespace SpaceManager
             {
                 if(owner!=null)owner.SizeChanged-=Reposition;
                 owner=null;
-                light=null;
             };
         }
         private void Reposition(object sender,SizeChangedEventArgs e)
         {
             if(IsVisible && Reflective)InvalidateVisual();
         }
-        protected override void OnMouseMove(MouseEventArgs e)
-        {
-            base.OnMouseMove(e);
-            if(!GelPane.Active)return;
-            if(light==null){light=new PointerReflection(true);InvalidateVisual();}
-            light.Move(e.GetPosition(this));
-        }
-        protected override void OnMouseLeave(MouseEventArgs e)
-        {
-            base.OnMouseLeave(e);
-            if(light==null)return;
-            light=null;InvalidateVisual();
-        }
-        protected override void OnRender(DrawingContext dc)
+        protected override void RenderSurface(DrawingContext dc)
         {
             if(GlassArt.Active)
             {
                 ToolbarGlass.Frame(dc,RenderSize,Background,BorderBrush,VisualTreeHelper.GetDpi(this).PixelsPerDip,CornerRadius.TopLeft);
                 return;
             }
-            base.OnRender(dc);
-            if(!GelPane.Active || ActualHeight<8 || ActualWidth<8)return;
-            var rect=new Rect(.5,.5,ActualWidth-1,ActualHeight-1);
-            var origin=Window.GetWindow(this) is Window window && window.IsAncestorOf(this)?
-                TranslatePoint(new Point(),window):new Point();
-            double radius=Math.Min(CornerRadius.TopLeft,rect.Height*.5);
-            GelPane.Draw(dc, rect, radius, origin, surface: false);
-            if(IsMouseOver)light?.Draw(dc,rect,radius);
+            base.RenderSurface(dc);
         }
     }
 
     // 弹层只在打开时采样当前工作区。先缩小并散焦，再叠加着色层，保证文字不会穿透。
     // 遇到尚未布局、挂起或高对比度窗口，直接用不透明的对话框材质。
-    public sealed class GlassSheet : Border
+    public sealed class GlassSheet : ReflectiveBorder
     {
         private ImageSource scene;
         private GlassLens lens;
@@ -278,9 +273,9 @@ namespace SpaceManager
             InvalidateVisual();
         }
 
-        protected override void OnRender(DrawingContext dc)
+        protected override void RenderSurface(DrawingContext dc)
         {
-            base.OnRender(dc);
+            base.RenderSurface(dc);
             if(!GlassArt.Active || ActualWidth<20 || ActualHeight<20 || Parent is not FrameworkElement owner)return;
             var inner=new Rect(.6,.6,ActualWidth-1.2,ActualHeight-1.2);
             var offset=TranslatePoint(new Point(),owner);
@@ -292,7 +287,7 @@ namespace SpaceManager
             if(scene!=null && owner.ActualWidth>1 && owner.ActualHeight>1)
             {
                 dc.DrawImage(scene,new Rect(-offset.X,-offset.Y,owner.ActualWidth,owner.ActualHeight));
-                dc.PushOpacity(Desk.Dark?.56:.47);
+                dc.PushOpacity(Desk.Dark?.70:.47);
                 dc.DrawRectangle(Background,null,inner);
                 dc.Pop();
             }
@@ -463,10 +458,10 @@ namespace SpaceManager
             internal Finish(bool dark)
             {
                 Scatter=new Strength(Appearance.Gradient(77,
-                    (0,dark?"#4D95B1CE":"#A6FFFFFF"),
-                    (.38,dark?"#47294264":"#88F8FBFF"),
-                    (.75,dark?"#53213752":"#85DEE9FB"),
-                    (1,dark?"#503C5575":"#8CFAFDFF")));
+                    (0,dark?"#4D888888":"#A6FFFFFF"),
+                    (.38,dark?"#47212121":"#88F8FBFF"),
+                    (.75,dark?"#53121212":"#85DEE9FB"),
+                    (1,dark?"#50383838":"#8CFAFDFF")));
                 var pole=new Point(.18,-.21);
                 var bounce=new RadialGradientBrush{Center=pole,GradientOrigin=pole,RadiusX=.87,RadiusY=.80};
                 void Stop(double t,string day,string night)=>bounce.GradientStops.Add(new GradientStop(Brush(dark?night:day).Color,t));
@@ -476,16 +471,16 @@ namespace SpaceManager
                 Stop(1,"#00FFFFFF","#00FFFFFF");
                 bounce.Freeze();
                 Sky=new Strength(bounce);
-                var paper=dark?Color.FromRgb(8,15,29):Color.FromRgb(250,252,255);
+                var paper=dark?Colors.Black:Color.FromRgb(250,252,255);
                 var clear=Color.FromArgb(0,paper.R,paper.G,paper.B);
                 var middle=new Point(.5,.61);
                 var guard=new RadialGradientBrush(paper,clear){Center=middle,GradientOrigin=middle,RadiusX=.88,RadiusY=.90};
                 guard.GradientStops.Add(new GradientStop(paper,.67));
                 guard.Freeze();
                 // 深色的透明保护层必须覆盖整块。径向衰减会在浅色壁纸上露出四个白角。
-                Guard=new Strength(dark ? Brush("#0C1829") : guard);
+                Guard=new Strength(dark ? Brush("#090909") : guard);
                 Contact=new Pen(Appearance.Gradient(90,(0,"#00061327"),(.46,"#00061327"),
-                    (.90,dark?"#1C000519":"#0C202F48"),(1,dark?"#2A01040E":"#1B102C48")),1.56);
+                    (.90,dark?"#1C000000":"#0C202F48"),(1,dark?"#2A000000":"#1B102C48")),1.56);
                 Contact.Freeze();
                 // 银边直接画圆角矢量。高光沿周界的变化独立于折射采样分辨率。
                 Pen Metal(double width,params (double stop,string night,string day)[] steps)
@@ -524,20 +519,33 @@ namespace SpaceManager
             {
                 var c=finish.Swatch.Color;
                 double y=(.213*c.R+.715*c.G+.072*c.B)/255;
-                exposure=dark?Sat((y-.29)/.71):Sat((.69-y)/.69);
+                // 灰度相近的高饱和色也可能覆盖白字。在线性亮度上估算安全的透射上限。
+                if(dark)
+                {
+                    double light=Math.Sqrt(Frost.Luminance(c))*(1-finish.Veil);
+                    return light<=.31?0:1-.31/light;
+                }
+                exposure=Sat((.69-y)/.69);
             }
             else if(finish.Picture==null)return 0;
             double opacity=(dark?.73:.70)-finish.FrostLevel*.0015;
-            if(!dark && balanced && finish.HasPicture)opacity*=.14+.04*finish.Coating;
+            // 图片底片已由 Glass.Develop 压低高亮。未就绪、纯色和无底片的预览仍要完整保护白字。
+            if(balanced && finish.HasPicture)opacity*=dark?.46:.14+.04*finish.Coating;
             return opacity*exposure;
         }
         private ImageSource rim;
         private Brush surface,reflection,wash;
         private SolidColorBrush tileFill;
-        private static readonly Strength DarkFrost=new Strength(Brush("#152B42"));
-        internal static readonly Pen DarkEdge=Outline(Brush("#38C0DAEE"),.85);
+        private static readonly Strength DarkFrost=new Strength(Brush("#272727"));
+        // 默认近黑底没有可投影的明暗变化。给玻璃保留一层中性反射，
+        // 在不透明度很低、甚至关闭边缘高光时仍可分辨卡片。图片和自选色不叠加。
+        internal static readonly Brush NightSurface=Brush("#11FFFFFF");
+        internal static readonly Pen DarkEdge=Outline(GlassArt.Silver(.48,
+            (0,144),(.12,72),(.32,33),(.55,22),(.80,42),(.96,93),(1,121)),.90);
+        internal static readonly Brush DarkFilm=GlassArt.Silver(.07,
+            (0,35),(.07,17),(.24,6),(.53,1),(.78,1),(.94,5),(1,13));
         internal static Color DarkTint(Color tint,bool category,bool large) =>
-            Glass.Blend(tint,Color.FromRgb(19,39,62),category?.24:.44,(byte)(category?57:large?62:46));
+            Glass.Blend(tint,Color.FromRgb(38,38,38),category?.24:.44,(byte)(category?45:large?48:36));
         internal static Brush DarkProtection(MapFinish finish) =>
             Night.Guard.At(GuardFor(finish,true,false));
         private SolidColorBrush flatTint;
@@ -570,11 +578,12 @@ namespace SpaceManager
                 if(fadeImage)dc.Pop();
             }
             else surface=null;
+            if(dark && !opaque && finish?.Mode=="default")
+                dc.DrawRoundedRectangle(NightSurface,null,r,radius,radius);
             double protection=opaque?0:GuardFor(finish,dark,field!=null || projected);
             if(protection>0)dc.DrawRoundedRectangle(finishLight.Guard.At(protection),null,r,radius,radius);
             if(filter)dc.PushOpacity(finish.Coating);
-            // 总览、展开、比较、容量及个性化预览共用同一张无方向的深色底板。
-            // 只透出壁纸本身的明暗。跳过天空反光、边角色斑和逐像素银边。
+            // 深色共用一层透射色和单道矢量高光，不为每个方块生成边缘位图。
             bool flat=dark && finish!=null;
             if(!flat && optical && r.Left>=1.55 && r.Top>=1.55 && !pressed)
             {
@@ -585,7 +594,7 @@ namespace SpaceManager
             // 磨砂程度与染色分开。减少色彩浓度时，背景的柔光仍能透过。
             if(!opaque && optical && frost>0)
             {
-                var fog=flat ? DarkFrost.At(frost*frost*.38)
+                var fog=flat ? DarkFrost.At(frost*frost*.23)
                     : finishLight.Scatter.At(frost*frost*(crystal!=null?.29:large?.36:.44));
                 dc.DrawRoundedRectangle(fog,null,r,radius,radius);
             }
@@ -618,8 +627,8 @@ namespace SpaceManager
                 var kind = (tint, dark, large, field != null);
                 if (wash == null || washKey != kind)
                 {
-                    var sky = dark ? Color.FromRgb(91,110,147) : Colors.White;
-                    var shade = dark ? Color.FromRgb(10,17,35) : Color.FromRgb(193,212,242);
+                    var sky = dark ? Color.FromRgb(104,104,104) : Colors.White;
+                    var shade = dark ? Color.FromRgb(12,12,12) : Color.FromRgb(193,212,242);
                     var a = Glass.Blend(tint,sky,dark ? .76 : .94,(byte)(dark ? (large ? 61 : 45) : 92));
                     var b = Glass.Blend(tint,shade,.87,(byte)(dark ? 80 : 59));
                     var veil = new LinearGradientBrush(a,b,new Point(.12,0),new Point(.67,1));
@@ -659,8 +668,8 @@ namespace SpaceManager
             if(filter)dc.Pop();
             if (pressed)
             {
-                dc.DrawRoundedRectangle(Brush(dark ? "#2000060E" : "#22FFFFFF"), null, r, radius, radius);
-                dc.DrawRoundedRectangle(null, Outline(Brush(dark ? "#9BD6EBFF" : "#6D184D9D"), 1.35), r, radius, radius);
+                dc.DrawRoundedRectangle(Brush(dark ? "#20000000" : "#22FFFFFF"), null, r, radius, radius);
+                dc.DrawRoundedRectangle(null, Outline(Desk.SelectionEdge, 1.35), r, radius, radius);
             }
             if(flat)
             {
@@ -672,7 +681,8 @@ namespace SpaceManager
                     var inner=r;
                     inner.Inflate(-.45,-.45);
                     if(shine<1)dc.PushOpacity(shine);
-                    dc.DrawRoundedRectangle(null,DarkEdge,inner,radius,radius);
+                    dc.DrawRoundedRectangle(optical && !opaque && !compact ? DarkFilm : null,DarkEdge,
+                        inner,Math.Max(0,radius-.45),Math.Max(0,radius-.45));
                     if(shine<1)dc.Pop();
                 }
                 return;

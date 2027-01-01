@@ -391,49 +391,14 @@ namespace SpaceManager.Tests
                 }
                 window.Navigate(PageId.Home);
             });
-            Case("PC21 • 果冻按压复用曲面，移动更新光源，小块与极端长宽可渲染", () =>
-            {
-                var gel = new GelSurface();
-                var surface = typeof(GelSurface).GetField("surface",
-                    System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
-                DrawingGroup Render(double w, double h, Point origin, bool down, double dpi)
-                {
-                    var drawing = new DrawingGroup();
-                    using (var dc = drawing.Open())
-                        gel.Draw(dc, new Rect(3, 6, w, h), Math.Min(46, Math.Min(w, h) * .196),
-                            Color.FromRgb(211, 151, 23), down, dpi, origin);
-                    var face = surface?.GetValue(gel) as DrawingGroup;
-                    Require(face != null && face.IsFrozen && face.Bounds.Contains(new Point(w / 2, h / 2)));
-                    return face;
-                }
-                foreach (double dpi in new[] { 1, 1.25, 1.5, 2 })
-                {
-                    var point = new Point(128.2, 32);
-                    foreach (var (w, h) in new[] { (8, 80), (21, 20), (59, 79), (112, 92),
-                        (143, 554), (714, 351), (52, 2715), (10000, 33) })
-                    {
-                        var first = Render(w, h, point, false, dpi);
-                        Require(ReferenceEquals(first, Render(w, h, point, true, dpi)), "按压重新计算果冻表面");
-                        Require(ReferenceEquals(first, Render(w, h, point, false, dpi)), "释放重新计算果冻表面");
-                        Require(!ReferenceEquals(first, Render(w, h, new Point(400, 20), false, dpi)), "移动未更新光源");
-                    }
-                }
-            });
-            Case("PC22 • 三张外观预览独立读取各自的明暗偏好", () =>
+            Case("PC22 • 玻璃预览跟随明暗偏好", () =>
             {
                 window.Navigate(PageId.Personalization);
                 Pump(120);
-                var choices = Descendants<System.Windows.Controls.RadioButton>(window.ContentArea)
-                    .Where(b => b.Tag is SkinKind).ToArray();
-                Require(choices.Length == 3);
-                foreach (var button in choices)
-                {
-                    var skin = (SkinKind)button.Tag;
-                    var night = Appearance.PreferredDark(window.Db, skin);
-                    var image = Descendants<System.Windows.Controls.Image>(button).Single().Source;
-                    Require(image.IsFrozen && image == SkinPreview.Draw(skin, night), skin + " 预览没有同步");
-                    Require(image != SkinPreview.Draw(skin, !night), skin + " 未区分明暗");
-                }
+                var image=Descendants<System.Windows.Controls.Image>(window.ContentArea)
+                    .Single(x=>Equals(x.Tag,SkinKind.Glass)).Source;
+                Require(image.IsFrozen && image==SkinPreview.Draw(Desk.Dark),"玻璃预览没有同步");
+                Require(image!=SkinPreview.Draw(!Desk.Dark),"未区分明暗");
                 window.Navigate(PageId.Home);
             });
             Case("PC23 • 详情窄窗直接读数、图标按需核对、管理操作和系统历史状态隔离", () =>

@@ -95,11 +95,6 @@ namespace SpaceManager
                 dc.DrawRectangle(new VisualBrush(wallpaper){AutoLayoutContent=false},null,bounds);
             }
             else dc.DrawRectangle(Desk.Paper,null,area);
-            if(GelPane.Active && view.Diffused.IsVisible)
-            {
-                var offset=view.Diffused.TranslatePoint(new Point(),this);
-                dc.DrawRectangle(new VisualBrush(view.Diffused){AutoLayoutContent=false},null,new Rect(offset,view.Diffused.RenderSize));
-            }
         }
 
         private static Point Center(Rect r)=>new Point(r.X+r.Width*.5,r.Y+r.Height*.5);

@@ -203,15 +203,16 @@ namespace SpaceManager
                         $0,$1,$2)",vol,root,now,target.Generation);
                     g=sql.Long("SELECT last_insert_rowid()");
                     sql.Commit();
+                    progress?.Report(new ProgressInfo{Step=IndexStep.Attributes,Stage="读取属性",CompleteScan=true});
                     tree.Populate(sql,g,progress);
                     if(sql.PendingLookups)
                     {
-                        progress?.Report(new ProgressInfo{Stage="建立目录和文件标识索引",Detail="正在核对路径，尚未发布"});
+                        progress?.Report(new ProgressInfo{Step=IndexStep.Lookup,Stage="建立目录和文件标识索引",Detail="正在核对路径，尚未发布"});
                         token.ThrowIfCancellationRequested();
                         CheckStorage(store.DirectoryPath);
                         sql.EnsureLookups();
                     }
-                    progress?.Report(new ProgressInfo{Stage="准备归属分析",Detail="目录读取完毕，正在核对标记与占用"});
+                    progress?.Report(new ProgressInfo{Step=IndexStep.Ownership,Stage="准备归属分析",Detail="目录读取完毕，正在核对标记与占用"});
                     CheckStorage(store.DirectoryPath);
                 }
                 token.ThrowIfCancellationRequested();
@@ -227,7 +228,7 @@ namespace SpaceManager
                     var scope = Scope(sql, g, tree, pending);
                     if(early!=null && (scope.Length!=1 || !Ntfs.Same(scope[0],early.Folder) || !feed.Current(early)))return null;
                     target.LastScopeCount = scope.Length;
-                    progress?.Report(new ProgressInfo { Stage = "核对变化的目录", Detail = target.Name + " · " + scope.Length + " 处" });
+                    progress?.Report(new ProgressInfo { Step=IndexStep.Attributes,Stage = "核对变化的目录", Detail = target.Name + " · " + scope.Length + " 处" });
                     if(events==null)Reconcile(sql,g,tree,scope);
                     else
                     {
@@ -270,6 +271,7 @@ namespace SpaceManager
                     Ntfs.Same(target.IndexRoot,root) && CanReuseTotals(sql,g,target);
                 if(!reuse)
                 {
+                    if(!full)progress?.Report(new ProgressInfo{Step=IndexStep.Ownership,Stage="识别归属"});
                     var classifier=new LocalClassifier(source,target,root,prefs,decisions,areas);
                     var defs=new Definitions(sql,g,!reclassify);
                     Assign(sql,g,classifier,defs,reclassify,full,token,progress,
@@ -328,6 +330,8 @@ namespace SpaceManager
                 if(stamp!=InputStamp(source,vol,prefs,store.RuleRevision(vol)))throw new IOException("分类规则已更改，请重试。");
                 result.Whole=result.Volumes.Where(x=>x.Supported).All(x=>x.Generation>0);
                 result.Saved=DateTime.UtcNow.Ticks;result.DiscoveryOnly=false;result.DurationMs=timer.ElapsedMilliseconds;
+                progress?.Report(new ProgressInfo{Step=IndexStep.Saving,Stage="保存结果",Count=target.Files,Skipped=target.Skipped,
+                    Detail=reuse?"文件身份与账目无变化，复用已核实汇总":""});
                 sql.Phase?.Invoke("prepared");
                 if(full)CheckStorage(store.DirectoryPath);
                 sql.Exec("UPDATE scan SET checked=$1,stamp=$2,rev=$3,doc=$4 WHERE g=$0",g,target.SweepTime,stamp,target.Revision,SnapshotJson.Write(target));

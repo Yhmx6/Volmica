@@ -63,7 +63,12 @@ namespace SpaceManager
             IsVisibleChanged += (s, e) =>
             {
                 if (!IsVisible) Finish();
-                else InvalidateArrange();
+                else
+                {
+                    InvalidateArrange();
+                    // 切页后尺寸不一定变化。重新绘制缓存页的选中底色，避免只剩字色。
+                    if(Options)InvalidateVisual();
+                }
             };
         }
 
@@ -134,10 +139,11 @@ namespace SpaceManager
             changing = IsVisible;
             target = button;
             if (target != null) target.SizeChanged += TargetResized;
-            InvalidateArrange();
+            // 目标改变时重新提交一次几何。等尺寸切换只触发布局时，离屏绘制可能沿用上一项。
+            InvalidateVisual();
         }
 
-        private void TargetResized(object sender, SizeChangedEventArgs e) => InvalidateArrange();
+        private void TargetResized(object sender, SizeChangedEventArgs e) => InvalidateVisual();
 
         internal void Finish()
         {
@@ -208,7 +214,12 @@ namespace SpaceManager
                 travel.KeyFrames.Add(new LinearRectKeyFrame(pose, KeyTime.FromTimeSpan(TimeSpan.FromMilliseconds(t * duration))));
             }
             var clock = slide = travel.CreateClock();
-            clock.Completed += (s, e) => { if (slide == clock) Finish(); };
+            clock.Completed += (s, e) =>
+            {
+                if (slide != clock) return;
+                Finish();
+                InvalidateVisual();
+            };
             pill.ApplyAnimationClock(RectangleGeometry.RectProperty, clock);
         }
 
@@ -247,7 +258,7 @@ namespace SpaceManager
             if (Options && !GlassArt.Active) return;
             pill.RadiusX = pill.RadiusY = ((CornerRadius)FindResource("RailInset")).TopLeft;
             // 移动的选中色独立于键盘焦点。玻璃工具栏内不再重复包一圈银边。
-            dc.DrawGeometry((Brush)FindResource("NavSelected"), GlassArt.Active ? null :
+            dc.DrawGeometry((Brush)FindResource(Options?"OptionPill":"NavSelected"), GlassArt.Active ? null :
                 MapPaint.Outline((Brush)FindResource("NavEdge")), pill);
         }
     }

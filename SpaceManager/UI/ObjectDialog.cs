@@ -250,42 +250,36 @@ namespace SpaceManager
             var footer=new WrapPanel{HorizontalAlignment=HorizontalAlignment.Right};
             var part=leaf.Source as StoragePart;
             var file=summary.File;
-            var primary=summary.Pieces.FirstOrDefault(p=>p.InScope);
+            Button folderAction=null;
             if(file!=null)
             {
                 var parent=Ui.Btn("所在目录",()=>{
                     HideDrawer();
                     Home.Surface.Browse(new NavFrame{Volume=file.Volume,Path=Path.GetDirectoryName(file.Path),
                         Category=file.Kind,Label=Path.GetFileName(Path.GetDirectoryName(file.Path))});
-                },"Quiet").Gap(0,0,0,8).AddTo(footer);
+                },"ObjectAction").AddTo(footer);
                 parent.IsEnabled=!file.Offline;
-                var edits=Ui.Btn("核对归属",()=>EditOwnership(file.Volume,file.Key,file.Path),"Quiet").Gap(0,0,0,10).AddTo(footer);
+                var edits=Ui.Btn("核对归属",()=>EditOwnership(file.Volume,file.Key,file.Path),"ObjectAction").AddTo(footer);
                 edits.IsEnabled=!file.Offline;
-                Ui.Btn("在文件整理中定位",()=>LocateInFolder(file.Path,file.Volume,file.Key),"Primary")
+                Ui.Btn("在文件整理中定位",()=>LocateInFolder(file.Path,file.Volume,file.Key),"ObjectAction")
                     .AddTo(footer).IsEnabled=!file.Offline;
             }
             else
             {
-                if(PlatformTransfer.Provider(leaf.App?.App)!="")
-                    Ui.Btn("官方搬家",()=>PlatformOptions(leaf.App.App),"Flat").Gap(0,0,0,8).AddTo(footer);
-                if(leaf.App!=null)Ui.Btn("应用管理",()=>InspectApp(leaf.App.App),"Quiet").Gap(0,0,0,8).AddTo(footer);
-                if(!string.IsNullOrEmpty(summary.Owner) && Index.Exists)
-                    Ui.Btn("归属详情",()=>ShowOwnership(summary.Owner,summary.Name),"Quiet").Gap(0,0,0,8).AddTo(footer);
-                if(primary!=null || part!=null && Ntfs.IsDrivePath(part.Path))
+                var app=leaf.App?.App;
+                if(PlatformTransfer.Provider(app)!="")
+                    Ui.Btn("官方搬家",()=>PlatformOptions(app),"ObjectAction",ToolSymbol.Move).AddTo(footer);
+                if(app!=null || !string.IsNullOrEmpty(summary.Owner) && Index.Exists)
+                    Ui.Btn(app==null?"归属详情":"应用与归属",()=>Try(()=>OpenObjectLayer(app,summary.Owner,summary.Name)),
+                        "ObjectAction",ToolSymbol.Info).AddTo(footer);
+                if(summary.Pieces.Any(p=>p.InScope) || Ntfs.IsDrivePath(part?.Path))
                 {
-                    var open=Ui.Btn("查看目录",()=>{
-                        if(primary!=null)BrowsePlace(PlaceFrom(primary));
-                        else
-                        {
-                            HideDrawer();
-                            Home.Surface.Browse(new NavFrame{Volume=string.IsNullOrEmpty(leaf.Origin)?scope:leaf.Origin,Path=part.Path,
-                                Label=part.Title,Category=part.Kind,Owner=part.Owner,Bytes=part.Bytes});
-                        }
-                    },"Primary").AddTo(footer);
-                    open.IsEnabled=primary==null || primary.Disk.Online && primary.Disk.IndexError==null;
+                    folderAction=Ui.Btn("打开文件夹",null,"ObjectAction",ToolSymbol.Folder).AddTo(footer);
+                    folderAction.IsEnabled=false;
+                    folderAction.Help("正在核对所在位置…");
                 }
             }
-            if(footer.Children.Count==0)Ui.Btn("返回地图",HideDrawer,"Primary").AddTo(footer);
+            if(footer.Children.Count==0)Ui.Btn("返回地图",HideDrawer,"ObjectAction",ToolSymbol.Previous).AddTo(footer);
             ShowPanel("空间详情",body,footer,655,"sheet:object");
             var token=sheetToken.Token;
             if(summary.Category is Kind.App or Kind.Game)
@@ -315,7 +309,16 @@ namespace SpaceManager
                 catch(Exception){if(token.IsCancellationRequested)return;}
             }
             var included=new HashSet<string>(summary.Pieces.Where(x=>x.InScope).Select(x=>x.Disk.Id),Info.CI);
+            if(list.Count==0 && file==null && Ntfs.IsDrivePath(part?.Path))
+            {
+                string id=string.IsNullOrEmpty(leaf.Origin)?scope:leaf.Origin;
+                included.Add(id);
+                list.Add(new RelatedPlace{Volume=id,Path=part.Path,Owner=part.Owner,Role=part.Role,
+                    Category=part.Kind,Title=part.Title,Bytes=part.Bytes});
+            }
+            list.RemoveAll(p=>Privacy.Owner(p.Owner,p.Volume) || Privacy.Path(p.Volume,p.Path));
             var current=list.Where(x=>included.Contains(x.Volume)).ToArray();
+            if(folderAction!=null)BindObjectFolders(folderAction,current,token);
             if(file==null)
             {
                 if(current.Length>0)BreakdownBar(components,current,summary.Bytes);

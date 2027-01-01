@@ -205,12 +205,13 @@ namespace SpaceManager.Tests
                             personal.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
                             if(w.MoreNav.ContextMenu!=null)w.MoreNav.ContextMenu.IsOpen=false;
                             Pump();Eq(w.Current,PageId.Personalization);
-                            Require(Descendants<RadioButton>(w.ContentArea).Count(b=>b.GroupName=="SkinChoice")==3);
+                            Require(Descendants<RadioButton>(w.ContentArea).Count(b=>b.GroupName=="SkinChoice")==0);
                             Require(Descendants<RadioButton>(w.ContentArea).Count(b=>b.GroupName=="ModeChoice")==2);
-                            var background=Descendants<Button>(w.ContentArea).Single(b=>
-                                System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("壁纸设置"));
-                            Hit(background);Click(background);Pump();Require(w.PaneTitle.Text=="壁纸设置" && w.Shade.IsVisible);
-                            Require(w.TryBack());Pump();Eq(w.Current,PageId.Personalization);
+                            var editor=Descendants<FinishLayout>(w.ContentArea.Content).Single();
+                            Require(!w.Shade.IsVisible && editor.IsVisible);
+                            var preset=Descendants<Button>(editor).Single(b=>System.Windows.Automation.AutomationProperties.GetName(b)=="晨曦");
+                            Hit(preset);Click(preset);Pump();
+                            Require(!w.Shade.IsVisible && Descendants<MapFinishSample>(editor).Single().Draft.Mode=="dawn");
                             Hit(w.PageBack);Click(w.PageBack);Pump();Eq(w.Current,PageId.Files);
                             Click(w.MoreNav);Pump();
                             var settings=w.MoreNav.ContextMenu.Items.OfType<MenuItem>().Single(item=>Equals(item.Header,"设置"));
@@ -223,7 +224,7 @@ namespace SpaceManager.Tests
                             // PageDeck 在切页后保留已访问页面。隐藏的个性化页不能参与交互。
                             var oldOptions=Descendants<RadioButton>(w.ContentArea)
                                 .Where(b=>b.GroupName is "SkinChoice" or "ModeChoice").ToArray();
-                            Require(oldOptions.Length==5 && oldOptions.All(b=>!b.IsVisible && !b.IsKeyboardFocusWithin && !b.Focus()),
+                            Require(oldOptions.Length==2 && oldOptions.All(b=>!b.IsVisible && !b.IsKeyboardFocusWithin && !b.Focus()),
                                 "个性化选项不应在设置页取得焦点");
                             Require(w.ContentArea.Children.Cast<UIElement>().All(p=>p==settingsPage || p.Visibility==Visibility.Collapsed));
                             foreach(var key in new[]{"details","sheet:confirm"})

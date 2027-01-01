@@ -107,9 +107,9 @@ namespace SpaceManager
             bool prepare=Environment.ProcessorCount>=4;
             // 在主库交给后台前读完主题设置。构造画刷不再串在读快照和解码之前。
             var (skin,dark)=Appearance.ReadTheme(db);
-            var paper=prepare && skin==SkinKind.Glass ? Task.Run(()=>FrostedPaper.Prepare(dark)) : null;
+            var paper=prepare && !dark && skin==SkinKind.Glass ? Task.Run(FrostedPaper.PrepareDay) : null;
             startupRead=Task.Run(()=>new StartupState(db,Index,drives));
-            Appearance.Apply(skin,dark,deferPaper:prepare);
+            Appearance.Apply(skin,dark,deferPaper:paper!=null);
             using(var warm=FirstView.PrepareGraphics())
             {
                 // 仅在加载 BAML 时暂缓样式对字形渲染的首次请求，布局前恢复原样式。
@@ -120,6 +120,7 @@ namespace SpaceManager
             Wheel=new WheelMotion(this);
             StyleNavigation();
             PrepareNavigation();
+            BorderLight=new BorderLight(this);
             PreviewMouseDown+=(s,e)=>{
                 if(e.ChangedButton==MouseButton.XButton1 && !e.Handled)e.Handled=TryBack();
                 if(e.ChangedButton==MouseButton.XButton2 && !e.Handled && Current==PageId.Files && !Shade.IsVisible)e.Handled=Files.ForwardOne();
@@ -139,6 +140,10 @@ namespace SpaceManager
             MinHeight = minimum.Height;
             Width = Math.Max(MinWidth, Math.Min(1320, max.Width * .92));
             Height = Math.Max(MinHeight, Math.Min(854, max.Height * .92));
+            void PlaceToast()=>ToastBox.Margin=new Thickness(24,0,24,
+                ProgressArea.IsVisible?ProgressArea.ActualHeight+18:30);
+            ProgressArea.SizeChanged+=(_,_)=>PlaceToast();
+            ProgressArea.IsVisibleChanged+=(_,_)=>PlaceToast();
             toastTimer.Tick += (s, e) => HideToast();
             volumeTimer.Tick += async (s, e) => await RefreshVolumes();
             delayedCheck.Tick += async (s, e) => { delayedCheck.Stop(); await RefreshVolumes(); };
@@ -388,8 +393,10 @@ namespace SpaceManager
             ((StatsView)views[PageId.Stats]).OpenApp(id);
         }
         // 部分页面在打开侧栏之前就用 Content 比较请求归属，因此容器始终可读。
-        internal readonly ContentControl PaneContent=new ContentControl
+        internal ContentControl PaneContent=NewPane();
+        private static ContentControl NewPane()=>new ContentControl
             {Name="PaneContent",Focusable=false,HorizontalContentAlignment=HorizontalAlignment.Stretch};
+        private Grid drawerRoot;
         internal GlassSheet Drawer;
         internal Border SheetShadow,PaneFoot;
         internal Button Dismiss;
@@ -409,6 +416,7 @@ namespace SpaceManager
             PaneScroll.Content=PaneContent;
             WheelMotion.Attach(PaneScroll);
             Drawer=Get<GlassSheet>(nameof(Drawer));
+            drawerRoot=root;
             Shade.Children.Add(root);
         }
         internal void ShowPanel(string title, FrameworkElement content, UIElement footer = null, double width = 453, string key = "")
@@ -451,6 +459,7 @@ namespace SpaceManager
             PaneFoot.Child = footer;
             PaneFoot.Visibility = Ui.Show(footer != null);
             Shade.Visibility = Visibility.Visible;
+            LayoutObjectLayer();
             if(opening || changedMode)FadeView(Drawer);
             PaneScroll.ScrollToTop();
             if(IsActive)Dismiss.Focus();
@@ -459,6 +468,7 @@ namespace SpaceManager
         {
             if (Shade.Visibility != Visibility.Visible)
                 return;
+            RestoreObjectLayer(false);
             Wheel.Stop();
             CancelQuestion();StopSpaceTool();StopSheet();
             if (panelKey.StartsWith("verify:",StringComparison.Ordinal)) checkingCapacity?.Cancel();
@@ -551,8 +561,10 @@ namespace SpaceManager
         }
         private void CancelClicked(object s, RoutedEventArgs e)
         {
+            if(scanReceipt){ClearScanDisplay();return;}
             activity?.Cancel();
             CancelWork.IsEnabled = false;
+            if(scanRows.Length>0)DrawScan();
             ProgressStage.Text = "正在安全停止";
             ProgressPercent.Visibility = Visibility.Collapsed;
             DescribeProgress();
@@ -590,6 +602,8 @@ namespace SpaceManager
                 return null;
             var ct = new CancellationTokenSource();
             int jobVersion=Db.JobVersion;
+            if(scanReceipt)ClearScanDisplay();
+            if(refresh!=null)StartScanDisplay(refresh);
             activity = ct;
             bool shown = false;
             var last = new ProgressInfo { Stage = title, Detail = "正在准备…" };
@@ -601,8 +615,8 @@ namespace SpaceManager
                 shown = true;
                 CancelWork.IsEnabled = true;
                 HideToast();
-                ReportProgress(last);
                 ProgressArea.Visibility = Visibility.Visible;
+                if(scanRows.Length>0)DrawScan();else ReportProgress(last);
             }
             async Task ShowIfStillRunning()
             {
@@ -615,7 +629,12 @@ namespace SpaceManager
             {
                 if (activity != ct || ct.IsCancellationRequested) return;
                 last = info;
-                if (shown) ReportProgress(info);
+                if(scanRows.Length>0)
+                {
+                    AdvanceScan(info);
+                    if(shown)DrawScan();
+                }
+                else if (shown) ReportProgress(info);
             });
             var trace=SupportSummary.Begin(SupportSummary.Classify(title));
             try
@@ -643,11 +662,12 @@ namespace SpaceManager
             {
                 if (shown)
                 {
-                    ProgressArea.Visibility = Visibility.Collapsed;
+                    if(scanRows.Length==0)ProgressArea.Visibility = Visibility.Collapsed;
                     Bar.IsIndeterminate = false;
                     if (TaskbarItemInfo != null)
                         TaskbarItemInfo.ProgressState = System.Windows.Shell.TaskbarItemProgressState.None;
                 }
+                if(scanRows.Length>0)EndScanDisplay(refresh,shown);
                 activity = null;
                 ct.Dispose();
                 FinishExit();
@@ -700,6 +720,7 @@ namespace SpaceManager
             {
                 StopTransitions();
                 if(Drawer!=null)Drawer.MaxWidth = DrawerLimit;
+                LayoutObjectLayer();
                 Adapt();
                 QueuePaperInk();
             }
@@ -745,42 +766,46 @@ namespace SpaceManager
             if(views.TryGetValue(PageId.Home,out var overview))((HomeView)overview).Surface.ResizeTabs();
             FitNavigation(moving);
             ProgressArea.Margin = new Thickness(gap,0,gap,compact?4:8);
-            ProgressDetail.Visibility = Ui.Show(ActualWidth>=900);
+            ProgressDetail.Visibility = Ui.Show(scanRows.Length==0 && ActualWidth>=900);
             ProgressDetail.MaxWidth = Math.Min(284,4*Math.Floor(ActualWidth*.23/4));
             ProgressStage.MaxWidth = NarrowHeader?88:compact?120:176;
+            if(scanRows.Length>0)DrawScan();
             ProgressCount.MaxWidth = NarrowHeader?104:compact?156:232;
             ContentArea.Margin=immersive?new Thickness(0):new Thickness(gap,ActualHeight<670?8:12,gap,gap);
         }
         private void StyleNavigation()
         {
-            bool gilt=Appearance.Skin==SkinKind.Gilt, gel=Appearance.Skin==SkinKind.Gel;
             bool glass=GlassArt.Active, dark=Desk.Dark;
-            Resources["NavInk"] = glass ? MapPaint.Brush(dark ? "#FAFAFC" : "#0959B9") :
-                gilt ? Brushes.White : Desk.Ink;
-            Resources["NavRest"] = glass ? MapPaint.Brush(dark ? "#D2D4DB" : "#33363D") : Desk.Ink;
-            Resources["NavSelected"] = glass ? MapPaint.Brush(dark?"#408DBCF4":"#B8FFFFFF") : FindResource(gilt ? "Action" : "Mint");
+            Resources["NavInk"] = glass ? MapPaint.Brush(dark ? "#FAFAFA" : "#0959B9") :
+                Desk.Ink;
+            Resources["NavRest"] = glass ? MapPaint.Brush(dark ? "#DFDFDF" : "#33363D") : Desk.Ink;
+            // 选中块用中灰透色，避免半透明白色在亮壁纸上反复提亮，掩盖小号标题。
+            Resources["NavSelected"] = glass ? MapPaint.Brush(dark?"#66929292":"#B8FFFFFF") : FindResource("Mint");
+            Resources["OptionPill"] = glass && dark ? MapPaint.Brush("#F0585858") : Resources["NavSelected"];
             Resources["NavEdge"] = glass ? Brushes.Transparent : FindResource("Trim");
-            Resources["BarSurface"] = glass ? MapPaint.Brush(dark?"#C01B2B41":"#D6F3F8FF") : FindResource(gel ? "ControlSurface" : "PanelSurface");
-            Resources["RailEdge"] = glass ? MapPaint.Brush(dark?"#38C5DDF4":"#30556C8B") : FindResource("PanelEdge");
-            if (GelPane.Active) GelPane.Style(Resources);
+            Resources["BarSurface"] = !glass ? FindResource("PanelSurface") : dark
+                ? Appearance.Gradient(90,(0,"#D8434343"),(.25,"#D5323232"),(.72,"#D52A2A2A"),(1,"#D4353535"))
+                : MapPaint.Brush("#D6F3F8FF");
+            Resources["RailEdge"] = glass && !dark ? MapPaint.Brush("#30556C8B") : FindResource("PanelEdge");
             Resources["IslandSurface"]=Resources["BarSurface"];
             Resources["IslandEdge"]=Resources["RailEdge"];
             Resources["IslandShadow"]=Brushes.Transparent;
             // 与盘签同色系，任务条在明亮图片前仍有独立、均匀的文字对比度。
-            Resources["TaskSurface"] = glass ? MapPaint.Brush(dark?"#D9193046":"#E8F3F9FF") : Resources["BarSurface"];
-            Resources["TaskInk"] = glass ? MapPaint.Brush(dark?"#F2FCFF":"#153F5B") : FindResource("Accent");
-            Resources["TaskDetail"] = glass ? MapPaint.Brush(dark?"#D5E6F2":"#354E64") : FindResource("Sub");
-            Resources["TaskTrack"] = MapPaint.Brush(dark?"#408AB7D0":"#37618BAA");
+            Resources["TaskSurface"] = glass ? MapPaint.Brush(dark?"#E0282828":"#E8F3F9FF") : Resources["BarSurface"];
+            Resources["TaskInk"] = glass ? MapPaint.Brush(dark?"#FAFAFA":"#153F5B") : FindResource("Accent");
+            Resources["TaskDetail"] = glass ? MapPaint.Brush(dark?"#D9D9D9":"#354E64") : FindResource("Sub");
+            Resources["TaskTrack"] = MapPaint.Brush(dark?"#40BEBEBE":"#37618BAA");
             if(glass)Bar.Template=(ControlTemplate)FindResource("GlassProgress");
             else Bar.ClearValue(Control.TemplateProperty);
             Bar.Height=glass?18:5;
             UpdateProgressMotion();
-            Resources["BarRadius"]=new CornerRadius(gilt?0:gel?18:19);
-            Resources["RailInset"]=new CornerRadius(gilt?0:gel?15:16);
+            Resources["BarRadius"]=new CornerRadius(19);
+            Resources["RailInset"]=new CornerRadius(16);
             PageSelection.Refresh();
         }
         internal void UpdateProgressMotion()
         {
+            foreach(var row in scanRows)row.Beam.Refresh();
             if(!Bar.IsVisible)return;
             Bar.ApplyTemplate();
             if(Bar.Template?.FindName("PART_Indicator",Bar) is ProgressBeam beam)
@@ -1010,6 +1035,7 @@ namespace SpaceManager
                 FinishExit();
                 return;
             }
+            RestoreObjectLayer(false);
             CancelQuestion();StopSpaceTool();StopSheet();CloseBoard(false);
             shuttingDown = true;
             StopPreparation();
@@ -1075,6 +1101,7 @@ namespace SpaceManager
         {
             SystemParameters.StaticPropertyChanged-=SystemMotionChanged;
             StopTransitions();
+            RestoreObjectLayer(false);
             StopSheet();
             if (exiting)
                 return;

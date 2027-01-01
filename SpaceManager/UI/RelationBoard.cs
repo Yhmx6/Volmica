@@ -77,6 +77,7 @@ namespace SpaceManager
         {
             host=owner;
             Focusable=true;
+            FocusVisualStyle=null;
             RefreshPaper();
             var surface=new Grid();Content=surface;
             surface.RowDefinitions.Add(new RowDefinition{Height=GridLength.Auto});
@@ -97,8 +98,8 @@ namespace SpaceManager
             System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(close,true);
             System.Windows.Shell.WindowChrome.SetIsHitTestVisibleInChrome(commands,true);
             var head=Ui.Pair(left,commands);
-            new Border{Height=52,Margin=new Thickness(0,0,148,0),
-                Padding=new Thickness(12,5,4,5),Child=head}.AddTo(surface);
+            new FrostPanel{Height=52,Background=Ui.Color("PanelSurface"),BorderBrush=Ui.Color("Hairline"),
+                BorderThickness=new Thickness(0,0,0,1),Padding=new Thickness(12,5,152,5),Child=head}.AddTo(surface);
             body.ColumnDefinitions.Add(new ColumnDefinition());body.ColumnDefinitions.Add(new ColumnDefinition{Width=GridLength.Auto});
             Grid.SetRow(body,1);body.AddTo(surface);
             diagram.AddTo(body);
@@ -125,7 +126,7 @@ namespace SpaceManager
             DockPanel.SetDock(heading,Dock.Top);heading.Gap(0,9).AddTo(right);
             evidence=LibraryUi.Scroll(inspector);
             evidence.AddTo(right);
-            side=new Border{Width=302,Padding=new Thickness(18,14,16,12),BorderBrush=Ui.Color("Edge"),
+            side=new BoardSurface{Width=302,Padding=new Thickness(18,14,16,12),BorderBrush=Ui.Color("PanelEdge"),
                 BorderThickness=new Thickness(1),Child=right,Style=Ui.Style("Panel"),Margin=new Thickness(8,0,10,0)};
             side.Visibility=Visibility.Collapsed;
             Grid.SetColumn(side,1);side.AddTo(body);
@@ -146,7 +147,7 @@ namespace SpaceManager
                 LibraryUi.Tool(ToolSymbol.Move,"移动到…","移动到…",()=>host.MoveSelection(selected.Values.ToArray(),WorkType.Move)));
             moveCommands.Gap(0,0,3,8).AddTo(status);
             progress.AddTo(status);
-            foot=new Border{BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(0,1,0,0),
+            foot=new FrostPanel{Background=Ui.Color("PanelSurface"),BorderBrush=Ui.Color("Hairline"),BorderThickness=new Thickness(0,1,0,0),
                 Padding=new Thickness(16,6,10,6),Child=status};
             Grid.SetRow(foot,2);foot.AddTo(surface);
             viewport.SizeChanged+=(s,e)=>{
@@ -177,7 +178,7 @@ namespace SpaceManager
             };
             viewport.MouseLeftButtonUp+=(s,e)=>{if(viewport.IsMouseCaptured)viewport.ReleaseMouseCapture();};
             viewport.LostMouseCapture+=(s,e)=>{viewport.Cursor=null;pinned=null;};
-            Loaded+=(s,e)=>{Focus();FitAt(Anchor);};
+            Loaded+=(s,e)=>{if(host.IsActive)Focus();FitAt(Anchor);};
         }
         private void LayoutInspector()
         {
@@ -189,7 +190,7 @@ namespace SpaceManager
             side.Margin=single?new Thickness(14,2,14,14):new Thickness(8,0,10,0);
             foot.Visibility=diagram.Visibility=Ui.Show(!detail);
             actions.Columns=single && actions.Children.Count>1?2:1;
-            if(detail && !side.IsKeyboardFocusWithin)hide.Focus();
+            if(detail && host.IsActive && !side.IsKeyboardFocusWithin)hide.Focus();
             back.Content=ActualWidth<780?"返回":"上个中心";
         }
         internal bool Dismiss()
@@ -199,6 +200,7 @@ namespace SpaceManager
             side.Visibility=Visibility.Collapsed;active=null;
             LayoutInspector();
             UpdateSelection();
+            if(!host.IsActive)return true;
             if(key!=null && frames.TryGetValue(key,out var frame) && Ui.FindChild<Button>(frame) is Button source)
                 source.Focus();
             else Focus();
@@ -391,9 +393,8 @@ namespace SpaceManager
                 pair.Value.IsChecked=selected.ContainsKey(pair.Key);
                 if(frames.TryGetValue(pair.Key,out var frame))
                 {
-                    bool emphasized=pair.Key==current.Identity || active?.Other.Identity==pair.Key;
-                    frame.SetResourceReference(Border.BorderBrushProperty,
-                        selected.ContainsKey(pair.Key)?"Accent":emphasized?"Trim":"Edge");
+                    bool marked=selected.ContainsKey(pair.Key) || active?.Other.Identity==pair.Key;
+                    frame.SetResourceReference(Border.BorderBrushProperty,marked?"SelectionEdge":"PanelEdge");
                 }
             }
             syncing=false;
@@ -591,8 +592,8 @@ namespace SpaceManager
                 branch.Arc.Point1=new Point(origin.X+span*.37,origin.Y);
                 branch.Arc.Point2=new Point(edge.X-span*.37,edge.Y);
                 branch.Arc.Point3=edge;
-                Canvas.SetLeft(branch.Label,(origin.X+edge.X)/2-49);
-                Canvas.SetTop(branch.Label,(origin.Y+edge.Y)/2-13);
+                Canvas.SetLeft(branch.Label,(origin.X+edge.X-branch.Label.Width)/2);
+                Canvas.SetTop(branch.Label,(origin.Y+edge.Y-branch.Label.Height)/2);
             }
             UpdateSelection();
         }
@@ -611,34 +612,84 @@ namespace SpaceManager
             var figure=new PathFigure{IsClosed=false,IsFilled=false};
             var arc=new BezierSegment{IsStroked=true};
             figure.Segments.Add(arc);path.Figures.Add(figure);
-            var line=new System.Windows.Shapes.Path{Stroke=color,StrokeThickness=1.9,
-                Data=path,IsHitTestVisible=false,Opacity=.88};
+            var line=new System.Windows.Shapes.Path{Stroke=color,StrokeThickness=1.55,StrokeDashCap=PenLineCap.Round,
+                Data=path,IsHitTestVisible=false,Opacity=.80};
             if(item.Group || item.Link.Uncertain || item.Link.Missing)line.StrokeDashArray=new DoubleCollection{4,3};
             Put(line,0,0);
-            var tag=new Border{Background=Ui.Color("Sheet"),BorderBrush=Ui.Color("Edge"),BorderThickness=new Thickness(1),
-                Padding=new Thickness(6,4,6,4),Height=27,Width=98,IsHitTestVisible=false};
-            tag.SetResourceReference(Border.CornerRadiusProperty,"ButtonRadius");
-            bool arrowLeft=left!=item.Link.Incoming;
-            string label=item.Group?"按位置分组":(arrowLeft?"← ":"")+item.Label+(arrowLeft?"":" →");
-            var text=LibraryUi.Trimmed(label,11.6,"Sub",true);
-            text.Foreground=color;text.TextAlignment=TextAlignment.Center;tag.Child=text;
+            Panel.SetZIndex(line,-1);
+            // 正文样式有固定行高。这里用自然行高，箭头独占一列，按实际宽度居中。
+            var tag=new FrostPanel{BorderThickness=new Thickness(1),CornerRadius=new CornerRadius(14),
+                Height=28,IsHitTestVisible=false,Background=Ui.Color("MenuSurface"),BorderBrush=Ui.Color("PanelEdge")};
+            var row=new StackPanel{Orientation=Orientation.Horizontal,HorizontalAlignment=HorizontalAlignment.Center,
+                VerticalAlignment=VerticalAlignment.Center};
+            var text=Ui.Text(item.Label,"Hint",null,compact?11.5:12);
+            text.Foreground=SystemParameters.HighContrast?SystemColors.WindowTextBrush:color;
+            text.FontWeight=FontWeights.Medium;
+            text.VerticalAlignment=VerticalAlignment.Center;
+            text.AddTo(row);
+            if(!item.Group)
+            {
+                bool arrowLeft=left!=item.Link.Incoming;
+                var arrow=new System.Windows.Shapes.Path{
+                    Data=Geometry.Parse(arrowLeft?"M11,5 H1 M5,1 L1,5 5,9":"M1,5 H11 M7,1 L11,5 7,9"),
+                    Width=12,Height=10,Stroke=text.Foreground,StrokeThickness=1.3,StrokeLineJoin=PenLineJoin.Round,
+                    StrokeStartLineCap=PenLineCap.Round,StrokeEndLineCap=PenLineCap.Round,
+                    VerticalAlignment=VerticalAlignment.Center,Margin=arrowLeft?new Thickness(0,0,5,0):new Thickness(5,0,0,0)};
+                row.Children.Insert(arrowLeft?0:1,arrow);
+            }
+            tag.Child=row;
+            row.Measure(new Size(double.PositiveInfinity,double.PositiveInfinity));
+            tag.Width=Math.Min(compact?98:116,Math.Max(78,Math.Ceiling(row.DesiredSize.Width)+20));
+            AutomationProperties.SetName(tag,item.Label);
             Put(tag,0,0);
             return new Branch{Wire=line,Label=tag,Curve=figure,Arc=arc};
         }
-        private Button GroupCard(Tile item,Rect box)
+        // 整张卡只绘制一次玻璃边缘，缩放时与内容一起变换，不创建逐卡壁纸快照。
+        private sealed class BoardSurface : ReflectiveBorder
+        {
+            private readonly GlassLens lens=new GlassLens();
+            internal bool CenterCard;
+            protected override void RenderSurface(DrawingContext dc)
+            {
+                if(ActualWidth<4 || ActualHeight<4)return;
+                var area=new Rect(1,1,ActualWidth-2,ActualHeight-2);
+                double radius=CornerRadius.TopLeft;
+                if(!GlassArt.Active)
+                {
+                    dc.DrawRoundedRectangle(SystemColors.WindowBrush,MapPaint.Outline(IsKeyboardFocusWithin?
+                        SystemColors.HighlightBrush:SystemColors.WindowTextBrush,1.5),area,radius,radius);
+                    return;
+                }
+                // 画板已经用整张壁纸作底。和地图一样只保留一层浅色文字保护。
+                var tint=Desk.Dark?(CenterCard?"#BA3B3B3B":"#B3222222"):(CenterCard?"#85D6EBFF":"#86F7FCFF");
+                dc.DrawRoundedRectangle(MapPaint.Brush(tint),null,area,radius,radius);
+                lens.Draw(dc,area,radius,VisualTreeHelper.GetDpi(this).PixelsPerDip,
+                    Desk.Dark?Color.FromRgb(80,80,80):Color.FromRgb(126,172,218),area,null,true,finish:MapFinish.For(this),compact:true,projected:true);
+                dc.DrawRoundedRectangle(null,MapPaint.Outline(IsKeyboardFocusWithin?Desk.FocusEdge:BorderBrush,
+                    IsKeyboardFocusWithin?1.8:.8),area,radius,radius);
+            }
+            internal BoardSurface()
+            {
+                SetResourceReference(CornerRadiusProperty,"PanelRadius");
+                SetResourceReference(BorderBrushProperty,"PanelEdge");
+                IsKeyboardFocusWithinChanged+=(_,_)=>InvalidateVisual();
+            }
+        }
+        private Border GroupCard(Tile item,Rect box)
         {
             var block=new StackPanel();
             var title=LibraryUi.Trimmed(FilePath.GetFileName(item.Folder).Length>0?FilePath.GetFileName(item.Folder):item.Folder,15,"Ink",true);
             Ui.Pair(title,Ui.Badge(FilePath.GetPathRoot(item.Folder).TrimEnd('\\'),"Accent","Pale")).AddTo(block);
             Ui.Pair(Ui.Text(item.Count+" 项","Hint","Sub",13),Ui.Glyph(ToolSymbol.Next,15,"Dim")).Gap(10).AddTo(block);
             var button=Ui.Btn("展开 "+item.Folder,()=>{
-                expanded=item.Folder;Draw();resetGroup.Focus();
-            });
+                expanded=item.Folder;Draw();if(host.IsActive)resetGroup.Focus();
+            },"BoardAction");
             button.GotKeyboardFocus+=(s,e)=>Reveal(box);
-            button.Width=box.Width;button.Height=box.Height;
+            button.Padding=new Thickness(12,6,12,6);
             button.Content=block;button.HorizontalContentAlignment=HorizontalAlignment.Stretch;
             button.ToolTip=item.Folder;
-            Put(button,box.Left,box.Top);return button;
+            var panel=new BoardSurface{Width=box.Width,Height=box.Height,Child=button};
+            Put(panel,box.Left,box.Top);return panel;
         }
         private void Reveal(Rect box)
         {
@@ -655,31 +706,36 @@ namespace SpaceManager
         private Border Card(CatalogEntry item,RelationHit link,Rect box)
         {
             bool main=link==null;
-            var border=new Border{Width=box.Width,Height=box.Height,
-                BorderThickness=new Thickness(main?2:1.35),Background=Ui.Color("Sheet"),BorderBrush=Ui.Color("PanelEdge"),
-                Padding=new Thickness(3),Tag=item};
-            border.SetResourceReference(Border.CornerRadiusProperty,"PanelRadius");
+            var border=new BoardSurface{Width=box.Width,Height=box.Height,CenterCard=main,Tag=item};
             var card=new Grid();
             var body=new StackPanel();
             var line=new DockPanel();
-            var kind=LibraryUi.Symbol(item.Folder?"文件夹":item.Kind,item.Key,compact?30:main?42:36,item,true);
-            kind.Gap(0,0,0,compact?3:7).AddTo(line);
+            var kind=LibraryUi.Symbol(item.Folder?"文件夹":item.Kind,item.Key,compact?27:main?38:32,item,true);
+            var icon=new FrostPanel{Background=Ui.Color("ControlSurface"),CornerRadius=new CornerRadius(12),
+                Padding=new Thickness(compact?2:4),Child=kind,VerticalAlignment=VerticalAlignment.Center};
+            icon.Gap(0,0,0,compact?7:10).AddTo(line);
             var intro=new StackPanel{VerticalAlignment=VerticalAlignment.Center};
             string disk=Ntfs.Root(item.Path).TrimEnd('\\');
             string type=item.Offline?"离线":main?"当前中心":link.Missing || link.Uncertain?"待核实":
                 item.Folder?(item.Kind==Kind.Project?"项目":"文件夹"):item.Type;
-            bool warning=item.Offline || link?.Missing==true || link?.Uncertain==true;
-            LibraryUi.Trimmed(disk+"  "+type,12.5,warning?"Red":main?"Accent":"Sub",true).AddTo(intro);
-            LibraryUi.Trimmed(link?.Missing==true?"最后位置":Info.Bytes(item.Bytes,2),12,"Dim").Gap(2).AddTo(intro);
-            intro.Gap(0,0,0,15).AddTo(line);
+            string ink=item.Offline || link?.Missing==true?"Red":main?"Accent":link.Uncertain?"Ochre":"Sub";
+            var state=Ui.Text(disk+"  "+type,"Hint",ink,compact?11.5:12.5);
+            state.FontWeight=FontWeights.Medium;
+            state.TextTrimming=TextTrimming.CharacterEllipsis;
+            state.AddTo(intro);
+            Ui.Text(link?.Missing==true?"最后位置":Info.Bytes(item.Bytes,2),"Hint","Sub",12).Gap(3).AddTo(intro);
+            intro.Gap(0,0,0,17).AddTo(line);
             line.AddTo(body);
-            FileNameView.Heading(item.Name,main?17:15).Gap(compact?6:main?12:9).AddTo(body);
-            var select=Ui.Btn("查看依据 "+item.Name,()=>Inspect(link),"Quiet");
-            select.HorizontalContentAlignment=HorizontalAlignment.Stretch;
-            select.VerticalContentAlignment=VerticalAlignment.Center;
-            select.Padding=new Thickness(compact?6:10,5,compact?6:10,5);select.Content=body;
+            var heading=FileNameView.Heading(item.Name,compact?13.5:main?17:15);
+            heading.ToolTip=null;
+            heading.Gap(compact?7:main?12:9).AddTo(body);
+            var select=Ui.Btn("查看依据 "+item.Name,()=>Inspect(link),"BoardAction");
+            select.Padding=new Thickness(compact?10:15,5,compact?10:15,5);
+            select.Content=body;
             select.Help(item.Path+"\n"+(main?"当前中心":link.Label+" · "+link.State)+(item.Offline?" · 离线":"")+
                 (link?.Missing==true?"":" · "+Info.Bytes(item.Bytes,2)));
+            select.ToolTip=new ToolTip{Content=select.ToolTip,Placement=PlacementMode.Bottom,PlacementTarget=select,
+                VerticalOffset=6,Background=Ui.Color("MenuSurface"),Foreground=Ui.Color("Ink")};
             select.Tag=item;select.AddTo(card);
             var check=new CheckBox{IsChecked=selected.ContainsKey(item.Identity),HorizontalAlignment=HorizontalAlignment.Right,
                 VerticalAlignment=VerticalAlignment.Top,Tag=item,ToolTip="选中后可加入合集",Width=21,Height=22,Padding=new Thickness(0)};
@@ -691,7 +747,7 @@ namespace SpaceManager
                 else selected.Remove(item.Identity);
                 UpdateSelection();
             });
-            check.Gap(8,0,0,6).AddTo(card);
+            check.Gap(10,0,0,9).AddTo(card);
             border.GotKeyboardFocus+=(s,e)=>Reveal(new Rect(Canvas.GetLeft(border),Canvas.GetTop(border),box.Width,box.Height));
             border.Child=card;
             frames[item.Identity]=border;checks[item.Identity]=check;

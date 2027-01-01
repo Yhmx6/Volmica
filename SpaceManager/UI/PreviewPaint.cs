@@ -110,7 +110,7 @@ namespace SpaceManager
                     dc.DrawRectangle(shade,null,new Rect(r.Left,r.Bottom-span,w,span));
                 }
             }
-            if(active)dc.DrawRectangle(Brush("#15093774"),null,r);
+            if(active && ShowStateEdge)dc.DrawRectangle(Brush("#15000000"),null,r);
             dc.Pop();
             if(deform)dc.Pop();
             dc.PushClip(clip);
@@ -137,12 +137,14 @@ namespace SpaceManager
             }
             dc.Pop();
             if(deform)dc.PushTransform(shell);
-            dc.DrawRoundedRectangle(null,Outline(active?Desk.Focus:Brush(Desk.Dark?"#66FFFFFF":"#26122240"),active?2:1),r,radius,radius);
+            bool marked=active && ShowStateEdge;
+            dc.DrawRoundedRectangle(null,Outline(marked?StateEdge:Brush(Desk.Dark?"#66FFFFFF":"#26000000"),
+                IsKeyboardFocused?2:marked?1.4:1),r,radius,radius);
             if(deform)dc.Pop();
-            if(active && w>8 && h>8)
+            if(IsKeyboardFocused && w>8 && h>8)
             {
                 r.Inflate(-2,-2);
-                dc.DrawRoundedRectangle(null,Outline(Brushes.White),r,radius-2,radius-2);
+                dc.DrawRoundedRectangle(null,Outline(Desk.Dark?Brushes.Black:Brushes.White),r,radius-2,radius-2);
             }
         }
     }

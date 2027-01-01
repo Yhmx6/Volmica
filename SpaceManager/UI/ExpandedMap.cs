@@ -72,7 +72,9 @@ namespace SpaceManager
         }
         private readonly Func<SpaceLeaf,SpaceTile> create;
         private readonly IList<SpaceTile> active;
-        private readonly Canvas surface=new Canvas();
+        // 投影使用滚动视口坐标。显式贴齐原点，避免 WPF 将略窄的画布居中，
+        // 使底图与按钮分别出现一条圆角边缘。
+        private readonly Canvas surface=new Canvas{HorizontalAlignment=HorizontalAlignment.Left,VerticalAlignment=VerticalAlignment.Top};
         private readonly TranslateTransform maskOffset=new TranslateTransform();
         private readonly TranslateTransform focus=new TranslateTransform(),edge=new TranslateTransform();
         internal bool Projected {get;private set;}
@@ -557,19 +559,31 @@ namespace SpaceManager
             Position(number,view);surface.Children.Add(view);bands.Add(number,view);
             InvalidateVisual();
         }
+        private void SetProjection(bool ready)
+        {
+            if(Projected==ready)return;
+            Projected=ready;
+            // 底片可用性改变时，只有浅色图片的保护层浓度会改变。
+            // 画布平移和同状态的取景更新不重绘文字、图标。
+            if(!Desk.Dark && Window.GetWindow(this) is MainWindow { MapStyle.HasPicture:true })
+            {
+                foreach(var tile in active)tile.InvalidateVisual();
+                foreach(var pair in recent)
+                    foreach(SpaceTile tile in pair.layer.Children)tile.InvalidateVisual();
+            }
+        }
         protected override void OnRender(DrawingContext dc)
         {
             base.OnRender(dc);
-            Projected=false;
             if(projections!=null && (!GlassArt.Active || stopped))DropProjections();
             if(stopped || !GlassArt.Active || Window.GetWindow(this) is not MainWindow window ||
                 !window.Wallpaper.IsVisible || window.MapStyle.Opaque ||
-                window.MapStyle.Transparency==100 && !window.MapStyle.HasPicture)return;
+                window.MapStyle.Transparency==100 && !window.MapStyle.HasPicture){SetProjection(false);return;}
             var canvas=Ui.Parent<DiskCanvas>(this);
             var paper=window.Wallpaper;
             var source=paper.GetLighting(canvas?.Resizing==true);
+            SetProjection(source!=null);
             if(source==null)return;
-            Projected=true;
             var origin=OpeningApps && !projectionAligned && canvas is { Sliding:false, Resizing:false } && source.SamePhoto(canvas.Field)
                 ? canvas.Field.OriginAt(canvas.Region.TopLeft) : paper.TranslatePoint(new Point(),this);
             if(canvas?.Sliding==true)origin.Offset(canvas.RenderTransform.Value.OffsetX,0);

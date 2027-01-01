@@ -69,8 +69,8 @@ namespace SpaceManager.Tests
                 Case("S01 • 主导航与旧版偏好，移除快捷筛选、清理页和三段选择器",()=>
                 {
                     var all=Descendants<RadioButton>(win.Rail).ToArray();
-                    Require(all.SequenceEqual(new[]{win.HomeNav,win.FilesNav,win.AppsShortcut,win.CollectionsNav,win.StatsNav,win.JobsNav,win.SetNav,win.PersonalNav}),"页签顺序 "+string.Join(",",all.Select(x=>x.Name)));
-                    Require(all.Take(6).Select(x=>x.Content as string).SequenceEqual(new[]{"总览","文件","应用","合集","统计","记录"}));
+                    Require(all.SequenceEqual(new[]{win.HomeNav,win.CollectionsNav,win.StatsNav,win.JobsNav,win.FilesNav,win.AppsShortcut,win.SetNav,win.PersonalNav}),"页签顺序 "+string.Join(",",all.Select(x=>x.Name)));
+                    Require(all.Take(6).Select(x=>x.Content as string).SequenceEqual(new[]{"总览","合集","统计","记录","文件","应用"}));
                     Eq(AutomationProperties.GetName(win.SetNav),"设置");
                     Eq(AutomationProperties.GetName(win.PersonalNav),"个性化");
                     Require(win.NavigationIsland.IsAncestorOf(win.MoreNav) && win.NavigationIsland.IsAncestorOf(view.BackButton));
@@ -99,32 +99,27 @@ namespace SpaceManager.Tests
                     style.Transparency=-1;
                     Require(MapFinish.Read(Info.Json(style)).Mode=="default");
                     var original=win.MapStyle;
-                    win.EditMapStyle();Pump(100);Require(win.Shade.IsVisible);
-                    var controls=Descendants<Slider>(win.PaneContent).ToList();
+                    win.Navigate(PageId.Personalization);Pump(100);Require(!win.Shade.IsVisible);
+                    var editor=Descendants<FinishLayout>(win.ContentArea.Content).Single();
+                    var controls=Descendants<Slider>(editor).ToList();
                     Eq(controls.Count,5);
                     Eq(controls[1].Value,(double)original.FrostLevel);
                     Eq(AutomationProperties.GetName(controls[2]),"方块不透明度");
                     Eq(AutomationProperties.GetName(controls[3]),"色彩浓度");
                     controls[1].Value=44;
                     controls[2].Value=controls[3].Value=100;
-                    var draft=Descendants<MapFinishSample>(win.PaneContent).Single().Draft;
+                    var draft=Descendants<MapFinishSample>(editor).Single().Draft;
                     Require(draft.Opaque && draft.TintPercent==100 && draft!=original);
-                    var tabs=Descendants<RadioButton>(win.PaneContent).Where(b=>b.GroupName=="PaperGroup").ToList();
-                    Eq(tabs.Count,2);
-                    var area=Descendants<FinishPreview>(win.PaneContent).Single();
-                    foreach(string tab in new[]{"自定义","预设","自定义"})
-                    {
-                        tabs.Single(b=>AutomationProperties.GetName(b)==tab).IsChecked=true;
-                        Pump(75);
-                        var choices=Descendants<Button>(win.PaneContent).Where(b=>b.IsVisible).ToList();
-                        if(tab=="自定义")
-                            Require(choices.Select(AutomationProperties.GetName).SequenceEqual(new[]{"选择纯色","选择图片"}));
-                        else Eq(choices.Count,4);
-                        Require(area.IsVisible && area.ActualHeight>=36 && controls[0].IsVisible==(tab=="自定义" && draft.HasPicture));
-                        Require(draft.Opaque && draft.TintPercent==100 && win.MapStyle==original);
-                        Require(win.PaneFoot.IsVisible && Descendants<Button>(win.PaneFoot).Count(b=>b.IsVisible)==3);
-                    }
-                    win.HideDrawer();Require(win.MapStyle==original);
+                    var choices=Descendants<Button>(editor).Select(AutomationProperties.GetName).ToList();
+                    foreach(string name in new[]{"默认","晴空","晨曦","青屿","选择纯色","选择图片","恢复默认","取消","应用"})
+                        Require(choices.Contains(name));
+                    var area=Descendants<FinishPreview>(editor).Single();
+                    Require(area.IsVisible && area.ActualHeight>=36 && controls[0].IsVisible==draft.HasPicture);
+                    Require(win.MapStyle==original);
+                    Descendants<Button>(editor).Single(b=>AutomationProperties.GetName(b)=="取消")
+                        .RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+                    Require(win.MapStyle==original && controls[1].Value==original.FrostLevel);
+                    win.Navigate(PageId.Home);
                     win.SaveMapStyle(restored);
                     Require(win.Db.Get(MapFinish.Key)==Info.Json(restored));
                     win.SaveMapStyle(original);

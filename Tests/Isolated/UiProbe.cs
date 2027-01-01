@@ -6,6 +6,7 @@ using System.Reflection;
 using System.IO;
 using System.Windows;
 using System.Windows.Media;
+using System.Windows.Shell;
 using System.Windows.Controls;
 using System.Windows.Controls.Primitives;
 using System.Windows.Threading;
@@ -74,15 +75,17 @@ internal static partial class Screens
             db.Set("backup-orig","sample-25");
             db.Set("credentialIdentity","not-a-credential");
         }
+        if(mode is "glass" or "skip")db.Toggle("night",false);
         db.Toggle("scanStartup",false);db.Toggle("watchIndex",mode=="refresh");
         db.Toggle("disableMotion",false);
         if(mode!="empty")
         {
-            int count=mode is "cancel" or "refresh"?4864:384;
+            int count=mode is "cancel" or "refresh" or "browse" or "onboard"?4864:384;
             var content=new byte[1450];
             for(int i=0;i<count;i++)
                 using(var file=new FileStream(Path.Combine(big,"sample-"+i+(i%3==0?".jpg":".txt")),FileMode.CreateNew,FileAccess.Write))file.Write(content,0,content.Length);
             File.WriteAllText(Path.Combine(tree,"E\u0301cran_中文%.txt"),"self contained");
+            if(mode is "boarddetail" or "nightreading")Directory.CreateDirectory(Path.Combine(tree,"Studio"));
             var disk=Ntfs.VolumeAt(tree);
             disk.Label="隔离样本";
             var snap=new Snapshot{Volumes={disk}};
@@ -90,15 +93,27 @@ internal static partial class Screens
             for(int i=0;i<apps;i++)
                 snap.Apps.Add(new Installed{Id="fixture-"+i,Name="本地应用 "+i,Publisher="测试",Version="1.0",Kind="桌面应用",Source="模拟登记"});
             db.Set("activeVolume",disk.Id);
-            var idx=new FileIndex(db);
-            var current=idx.Update(snap,disk.Id,db.Preferences(),default,full:true,testRoot:tree,areas:
-                new ClassificationAreas(Path.Combine(tree,"demo"),Path.Combine(tree,"common"),Path.Combine(tree,"programs")));
-            Assert(current.Volumes.Single().Files==count+1 && current.Volumes.Single().Generation>0,"fixture generation");
-            if(mode=="accelerate")
+            if(mode is "boarddetail" or "nightreading")
             {
-                Assert(idx.FileName==Path.Combine(store,"index.db"),"synthetic paths only");
-                using var legacy=idx.Write();
-                legacy.Exec("DROP INDEX by_search_size; ALTER TABLE entry DROP COLUMN search_alias");
+                snap.Apps[0].Name="星云工作室";
+                snap.Apps[0].Roots.Add(new RootInfo{VolId=disk.Id,Path=big,Role="应用本体",Source="自建目录"});
+            }
+            if(mode is "onboard" or "skip")
+            {
+                db.SaveSnapshot(snap);
+            }
+            else
+            {
+                var idx=new FileIndex(db);
+                var current=idx.Update(snap,disk.Id,db.Preferences(),default,full:true,testRoot:tree,areas:
+                    new ClassificationAreas(Path.Combine(tree,"demo"),Path.Combine(tree,"common"),Path.Combine(tree,"programs")));
+                Assert(current.Volumes.Single().Files==count+1 && current.Volumes.Single().Generation>0,"fixture generation");
+                if(mode=="accelerate")
+                {
+                    Assert(idx.FileName==Path.Combine(store,"index.db"),"synthetic paths only");
+                    using var legacy=idx.Write();
+                    legacy.Exec("DROP INDEX by_search_size; ALTER TABLE entry DROP COLUMN search_alias");
+                }
             }
         }
         if(mode is "preference" or "prefowner")
@@ -153,12 +168,12 @@ internal static partial class Screens
             win.TestConfirmExit=()=>{throw new Exception("unexpected confirmation");};
             Console.WriteLine("IsTest="+win.IsTest+" simulated="+win.IsTest+" apps="+win.Data.Apps.Count+" motion="+win.MotionEnabled);
             if(mode=="empty")Assert(win.Data.Apps.Count==0 && win.Data.Volumes.Count==0,"empty");
-            else Assert(win.Data.Apps.Count==(mode=="extra"?1660:60) && win.Data.Volumes.Single().Generation>0,"valid sample");
+            else Assert(win.Data.Apps.Count==(mode=="extra"?1660:60) && (mode is "onboard" or "skip" || win.Data.Volumes.Single().Generation>0),"valid sample");
             double frame=-1,interactive=-1;
             EventHandler paint=(s,e)=>
             {
                 if(frame>=0 || !win.IsLoaded || !win.IsVisible || !win.IsEnabled || !win.ContentArea.IsArrangeValid || win.ContentArea.Content==null ||
-                   win.ContentArea.Content.ActualWidth<=0 || win.Current!=PageId.Home || mode!="empty" && (View.Map.Data==null || View.Map.Tiles.Count==0))return;
+                   win.ContentArea.Content.ActualWidth<=0 || win.Current!=PageId.Home || mode is not ("empty" or "onboard" or "skip") && (View.Map.Data==null || View.Map.Tiles.Count==0))return;
                 frame=SinceStart;
                 win.Dispatcher.BeginInvoke(DispatcherPriority.Input,new Action(()=>{if(!win.Busy && win.Home.IsEnabled)interactive=SinceStart;}));
             };
@@ -172,6 +187,18 @@ internal static partial class Screens
             Check();Memory("startup");Pump(210);
             switch(mode)
             {
+                case "glass":GlassCheck();break;
+                case "browse":BrowseCheck();break;
+                case "onboard":case "skip":FirstScan(mode);break;
+                case "legacy":Legacy();break;
+                case "personal":Personal();break;
+                case "selection":SelectionFeedback();break;
+                case "night":NightMatrix();break;
+                case "nightreading":NightReading();break;
+                case "sweep":NightMatrix(true);break;
+                case "multidisk":MultiDisk();break;
+                case "boarddetail":BoardDetail();break;
+                case "modalwash":ModalWash();break;
                 case "startup":break;
                 case "exitdrive":ExitDriveProbe();return;
                 case "privatepage":PrivatePageProbe();break;
@@ -272,6 +299,620 @@ internal static partial class Screens
         win.WritePref(pref);
         Assert(win.Db.Preferences()["fixture-1"].Tags==pref.Tags && win.Db.PreferenceDamaged("fixture-0"),"healthy preference");
         Console.WriteLine("PREFERENCE damaged row isolated, usage off, writes disabled, other app remains editable");
+    }
+    static void Capture(FrameworkElement subject,string name)
+    {
+        Check();
+        var b=new System.Windows.Media.Imaging.RenderTargetBitmap((int)subject.ActualWidth,(int)subject.ActualHeight,96,96,PixelFormats.Pbgra32);
+        var visual=new DrawingVisual();
+        var source=new VisualBrush(subject){AutoLayoutContent=false};
+        if(subject is Window)
+        {
+            // 缩窗后被裁掉的画布可能比客户区大，只取实际可见视口。
+            source.ViewboxUnits=BrushMappingMode.Absolute;
+            source.Viewbox=new Rect(subject.RenderSize);
+        }
+        using(var ctx=visual.RenderOpen())ctx.DrawRectangle(source,null,new Rect(subject.RenderSize));
+        b.Render(visual);
+        var png=new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b));
+        using(var file=File.Create(name+".png"))png.Save(file);
+    }
+    static void Click(ButtonBase button)=>button.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent));
+    static void FirstScan(string mode)
+    {
+        var v=win.Data.Volumes.Single();
+        win.IsolateIndex(new Dictionary<string,string>{{v.Id,tree}});
+        Assert(v.Generation==0 && win.OfferWelcome(),"first offer");
+        win.Width=560;win.Height=510;Pump(200);
+        Capture(win,"welcome");
+        CheckCaption();
+        Assert(win.WelcomeLayer.TranslatePoint(new Point(),win.Frame).Y<2 &&
+            win.WelcomeCard.TranslatePoint(new Point(),win.Frame).Y>=52,"welcome caption");
+        if(mode=="skip")
+        {
+            Click(win.WelcomeSkip);Pump(300);
+            Assert(!win.Busy && !win.OfferWelcome() && win.Data.Drive(v.Id).Generation==0 && !win.Db.Flag("index.pending."+v.Id),"skip");
+            return;
+        }
+        Click(win.WelcomeSave);
+        Until(()=>win.Busy && win.CancelWork.IsVisible,"start before cancel");
+        Click(win.CancelWork);
+        Until(()=>!win.Busy && win.RetryScan.IsVisible,"cancel receipt");
+        Assert(win.Db.Flag("index.pending."+v.Id) && win.Data.Drive(v.Id).Generation==0 &&
+            !win.ProgressStage.Text.Contains("100%") && win.ScanRows.Text.Contains("已取消"),"unfinished disk");
+        Click(win.RetryScan);
+        Until(()=>win.Busy && win.ProgressArea.IsVisible && win.ScanDetailButton.IsVisible,"index visible");
+        Click(win.ScanDetailButton);
+        Pump(48);
+        Assert(win.ScanDetails.IsVisible && !win.ProgressStage.Text.Contains("100%") && win.Rail.IsEnabled && win.ContentArea.IsEnabled,"active details");
+        Capture(win,"progress");
+        Click(win.ScanDetailButton);
+        win.Navigate(PageId.Collections);
+        Until(()=>!win.Busy && win.Current==PageId.Collections,"background completion",60000);
+        Assert(win.Data.Drive(v.Id).Generation>0 && win.ProgressStage.Text.Contains("100%") && !win.OfferWelcome(),"published");
+        Click(win.ScanDetailButton);Pump(180);
+        Assert(!win.Db.Flag("index.pending."+v.Id),"cleared incomplete marker");
+        Console.WriteLine("RECEIPT "+win.ScanRows.Text.Replace('\n',' '));
+        Assert(win.ScanRows.Text.Contains("保存结果") && win.ScanRows.Text.Contains("已核实"),"stages");
+        Capture(win,"done");
+        Click(win.CancelWork);
+        win.Navigate(PageId.Home);Pump(120);
+        Assert(!win.ProgressArea.IsVisible,"receipt closed");
+        using(var db=win.Index.Read())
+        {
+            var key=Ntfs.Fact(big).Key.Low;
+            var wanted=new HashSet<ulong>{key};var parents=new HashSet<ulong>();var output=new HashSet<string>();
+            ChangeJournal.ResolveParents(db,win.Data.Drive(v.Id).Generation,wanted,parents,output,default);
+            Assert(wanted.Count==0 && parents.Contains(key) && output.SetEquals(new[]{big}),"resolve by file number");
+            wanted.Add(ulong.MaxValue);
+            ChangeJournal.ResolveParents(db,win.Data.Drive(v.Id).Generation,wanted,parents,output,default);
+            Assert(wanted.SetEquals(new[]{ulong.MaxValue}),"unresolved parent");
+        }
+        foreach(var id in new[]{VolumeScreen.EveryDisk,v.Id,VolumeScreen.EveryDisk,v.Id})
+        {
+            var timer=Stopwatch.StartNew();double elapsed=-1;
+            EventHandler render=(_,_)=>{
+                if(View.Selected==id && View.Map.Data?.Disk.Id==id && View.Map.IsArrangeValid &&
+                    View.Map.IsEnabled && View.Map.Tiles.Any(x=>x.IsEnabled && x.IsVisible))elapsed=timer.Elapsed.TotalMilliseconds;
+            };
+            CompositionTarget.Rendering+=render;
+            try{View.SelectDrive(id);Until(()=>elapsed>=0,"disk switch");}
+            finally{CompositionTarget.Rendering-=render;}
+            Console.WriteLine($"DISK usable={elapsed:F2}");
+            Pump(60);
+        }
+    }
+    static void CheckCaption()
+    {
+        Check();
+        foreach(var b in new[]{win.Mini,win.Maxi,win.Quit})
+        {
+            var center=new Point(b.ActualWidth/2,b.ActualHeight/2);
+            var hit=win.InputHitTest(b.TranslatePoint(center,win)) as DependencyObject;
+            Assert(Ui.Parent<Button>(hit)==b && b.IsEnabled,"caption "+b.Name);
+            if(b==win.Maxi)Assert(win.OverMaximize(b.PointToScreen(center)),"maximize");
+        }
+        var gap=new Point(win.ActualWidth*.30,25);
+        var target=win.InputHitTest(gap);
+        Assert(target!=null && !WindowChrome.GetIsHitTestVisibleInChrome(target),"caption drag");
+    }
+    static void ModalWash()
+    {
+        win.Width=1090;win.Height=704;
+        foreach(bool dark in new[]{false,true})
+        {
+            win.SetAppearance(dark);Pump(180);
+            string mode=dark?"dark":"light";
+            Capture(win,"rest-"+mode);
+            foreach(bool side in new[]{false,true})
+            {
+                win.ShowPanel(side?"归属详情":"空间详情",Ui.Text("已核对本机索引。"),null,450,side?"owner:sample":"sheet:object");
+                Pump(200);
+                Capture(win,(side?"side-":"sheet-")+mode);
+                CheckCaption();
+                var wash=(Border)((Grid)win.Shade.Children[0]).FindName("PanelWash");
+                double top=wash.TranslatePoint(new Point(),win.Frame).Y;
+                double bottom=wash.TranslatePoint(new Point(0,wash.ActualHeight),win.Frame).Y;
+                Console.WriteLine($"WASH {mode} side={side} top={top} bottom={bottom} frame={win.Frame.ActualHeight}");
+                Assert(top<2 && bottom>=win.Frame.ActualHeight-2 && !win.Rail.IsHitTestVisible,"incomplete wash");
+                Assert(win.Drawer.TranslatePoint(new Point(),win.Frame).Y>=52,"over caption");
+                Assert(win.TryBack() && !win.Shade.IsVisible,"close panel");Pump(80);
+                Assert(win.Rail.IsHitTestVisible,"restore toolbar");
+            }
+            var dialog=Ui.BuildConfirmation(win,"确认测试","仅显示自建样本","确定",false);
+            Guard.Verify();
+            Assert(!dialog.ShowActivated && !dialog.ShowInTaskbar && dialog.Owner==win,"isolated confirmation");
+            dialog.Show();Pump(120);
+            Assert(win.OwnedDialogWash.IsVisible,"owned dialog wash");
+            Capture(win,"owner-"+mode);
+            dialog.Close();Pump(100);
+            Assert(!win.OwnedDialogWash.IsVisible,"owned dialog cleanup");
+            if(dark)
+            {
+                win.Width=620;win.Height=510;Pump(340);
+                win.ShowPanel("小窗",Ui.Text("紧凑窗口"),null,430,"sheet:test");Pump(100);
+                CheckCaption();Capture(win,"compact");
+                win.HideDrawer();
+            }
+        }
+    }
+    static void BoardDetail()
+    {
+        Check();
+        var disk=win.Data.Volumes.Single();
+        var app=win.Data.Apps.Single(x=>x.Id=="fixture-0");
+        var sample=Path.Combine(tree,"Studio");
+        Directory.CreateDirectory(sample);
+        CatalogEntry Node(string name,int n)=>new CatalogEntry{Key="sample"+n,Path=Path.Combine(tree,name),
+            Volume=disk.Id,Folder=true,Kind=Kind.App,Bytes=(n+1L)*1234567890};
+        var data=new RelationRead{Center=Node("星云工作室",0)};
+        for(int i=0;i<4;i++)data.Items.Add(new RelationHit{Other=Node(new[]{"素材库","剪辑项目与历史版本","缓存文件","本地工作区"}[i],i+1),
+            Type=i==3?"程序归属":"归属线索",Incoming=i<3,Uncertain=i<3});
+        win.Width=1320;win.Height=854;win.SetAppearance(false);Pump(160);
+        var board=new RelationBoard(win);
+        win.RelationHost.Content=board;win.RelationHost.Visibility=Visibility.Visible;
+        Pump(100);board.Present(data);Pump(180);Capture(win,"board");
+        Assert(board.Scene.Children.OfType<Border>().Count(x=>x.Tag is CatalogEntry)==5,"card count");
+        var wallpaper=new System.Windows.Media.Imaging.RenderTargetBitmap(960,560,96,96,PixelFormats.Pbgra32);
+        var sampleArt=new DrawingVisual();
+        using(var draw=sampleArt.RenderOpen())
+        {
+            draw.DrawRectangle(new LinearGradientBrush(Colors.LightCyan,Colors.CornflowerBlue,32),null,new Rect(0,0,960,560));
+            draw.DrawEllipse(new RadialGradientBrush(Colors.MidnightBlue,Colors.SlateBlue),null,new Point(724,313),196,272);
+            draw.DrawEllipse(new LinearGradientBrush(Colors.Thistle,Colors.AliceBlue,0),null,new Point(408,48),257,248);
+        }
+        wallpaper.Render(sampleArt);wallpaper.Freeze();
+        win.SaveMapStyle(new MapFinish{Mode="picture",Picture=wallpaper,Blur=24});Pump(120);
+        board.Present(data);Pump(160);Capture(win,"board-picture");
+        win.SaveMapStyle(new MapFinish());Pump(120);
+        var nodeButton=Find<Button>(board.Scene).First(b=>b.Tag==data.Items[0].Other);
+        var point=nodeButton.TranslatePoint(new Point(nodeButton.ActualWidth*.5,nodeButton.ActualHeight*.5),win);
+        Assert(Ui.Parent<Button>(win.InputHitTest(point) as DependencyObject)==nodeButton,"glass hit");
+        var captions=board.Scene.Children.OfType<FrostPanel>().ToArray();
+        Assert(captions.Length==4 && captions.All(x=>x.Child is StackPanel tag &&
+            tag.ActualWidth<=x.ActualWidth-2 && tag.ActualHeight<x.ActualHeight &&
+            tag.Children.OfType<TextBlock>().Single().Text.Length==4),"connector text");
+        Click(nodeButton);Pump(170);
+        Assert(board.Dismiss(),"inspect and return");Pump(110);
+        var check=Ui.FindChild<CheckBox>(board.Scene);
+        check.IsChecked=true;
+        check.RaiseEvent(new RoutedEventArgs(ButtonBase.ClickEvent,check));
+        Pump(50);
+        Assert(board.SelectedCount==1,"selection");
+        win.Width=740;win.Height=540;win.SetAppearance(true);Pump(150);
+        board.Present(data);Pump(120);Capture(win,"board-dark");
+        board.ZoomAt(1.3,new Point(230,100));board.Pan(15,30);board.Fit();
+        Assert(board.SelectedCount==1,"zoom selection");
+        var grouped=new RelationRead{Center=data.Center};
+        for(int i=0;i<24;i++)grouped.Items.Add(new RelationHit{Other=Node("分镜"+i,10+i),Type="工程引用"});
+        board.Present(grouped);Pump(120);
+        Click(Find<Button>(board.Scene).Single(x=>Name(x).StartsWith("展开 ")));Pump(150);
+        Assert(board.GroupPath!="" && board.ScrollLimit>0,"group and scroll");
+        board.ScrollBoard(board.ScrollLimit);Pump(100);
+        Assert(Find<Button>(board.Scene).Any(x=>x.Tag==grouped.Items.Last().Other),"last row");
+        win.CloseBoard(false);win.Width=1320;win.Height=854;win.SetAppearance(false);Pump(120);
+        var owned=win.Index.Connections(app.Id);
+        Console.WriteLine("OWNED "+string.Join("|",owned.Select(x=>x.Role+" "+x.Files+" "+x.Category)));
+        Assert(owned.Any(x=>Ntfs.Same(x.Path,big) && x.Files==384),"indexed application");
+        var amount=owned.Sum(x=>x.Bytes);
+        var leaf=new SpaceLeaf{Id=app.Id,Category=Kind.App,Name=app.Name,Bytes=amount};
+        leaf.SetProduct(app,win.Data,null,disk.Id);
+        win.ShowObject(leaf,disk.Id);
+        Pump(500);Capture(win,"object");
+        var actions=((WrapPanel)win.PaneFoot.Child).Children.OfType<Button>().ToArray();
+        string Name(Button b)=>System.Windows.Automation.AutomationProperties.GetName(b);
+        Console.WriteLine("ACTIONS "+string.Join("|",actions.Select(Name)));
+        Assert(actions.Any(b=>Name(b)=="打开文件夹") && actions.Any(b=>Name(b)=="应用与归属") &&
+            actions.Select(b=>b.Style).Distinct().Count()==1,"unified object actions");
+        string target=null;
+        win.TestObjectFolder=value=>target=value;
+        var primary=win.Drawer;
+        var page=win.PaneContent.Content;
+        var scroll=win.PaneScroll;
+        Click(actions.Single(x=>Name(x)=="打开文件夹"));
+        Assert(Ntfs.Same(target,big) && primary.IsVisible,"single directory");
+        var launch=actions.Single(x=>Name(x)=="应用与归属");
+        Click(launch);Pump(300);
+        Assert(primary.IsVisible && win.Drawer!=primary && !primary.IsEnabled && win.PaneTitle.Text=="应用管理与归属","parent sheet");
+        Capture(win,"secondary");
+        CheckCaption();
+        Assert(win.Shade.Children.OfType<Grid>().All(g=>g.TranslatePoint(new Point(),win.Frame).Y<2 &&
+            g.ActualHeight>=win.Frame.ActualHeight-3),"secondary covers caption");
+        IEnumerable<T> Find<T>(DependencyObject root) where T:DependencyObject
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            {
+                var next=VisualTreeHelper.GetChild(root,i);
+                if(next is T match)yield return match;
+                foreach(var child in Find<T>(next))yield return child;
+            }
+        }
+        var tabs=Find<RadioButton>(win.Drawer).Where(x=>x.Content is string).ToArray();
+        var own=tabs.Single(x=>Equals(x.Content,"归属详情"));
+        Assert(own.IsChecked==true,"ownership");
+        var manage=tabs.Single(x=>Equals(x.Content,"应用管理"));
+        manage.IsChecked=true;Pump(320);
+        var rail=Ui.Parent<SelectionRail>(manage);
+        Console.WriteLine($"TAB active={manage.IsChecked} previous={own.IsChecked} actual={rail.Current} expected={manage.TranslatePoint(new Point(),rail)}");
+        Assert(own.IsChecked!=true && Math.Abs(rail.Current.X-manage.TranslatePoint(new Point(),rail).X)<2,"tab feedback");
+        Assert(win.PaneFoot.IsVisible,"management");
+        Capture(win,"management");
+        Assert(win.TryBack() && win.Drawer==primary && primary.IsEnabled && win.PaneContent.Content==page && scroll==win.PaneScroll,"back to object");
+        win.Width=550;win.Height=520;Pump(160);scroll.ScrollToEnd();Pump(100);
+        double y=scroll.VerticalOffset;
+        Click(launch);Pump(180);Capture(win,"narrow");
+        Click(win.Dismiss);Pump(120);
+        Assert(win.Drawer==primary && primary.IsVisible && Math.Abs(scroll.VerticalOffset-y)<1 && y>0,"scroll restored");
+        Click(launch);win.HideDrawer();Pump(120);
+        Assert(!win.Shade.IsVisible && win.Shade.Children.Count==1,"exit both panels");
+        win.Width=1090;win.Height=720;Pump(120);
+        disk.Breakdown.Add(new StoragePart{Owner=app.Id,Kind=Kind.App,Path=sample,Role="共享支持组件",Title=app.Name,Bytes=amount+99});
+        void Show()
+        {
+            win.ShowObject(leaf,disk.Id);
+            Pump(260);
+            actions=((WrapPanel)win.PaneFoot.Child).Children.OfType<Button>().ToArray();
+        }
+        Show();
+        var choose=actions.Single(x=>Name(x)=="打开文件夹");
+        target=null;Click(choose);Pump(100);
+        var menu=choose.ContextMenu;
+        Assert(target==null && menu?.IsOpen==true && menu.Items.Count==2,"choose two");
+        Capture(menu,"choices");
+        var pos=menu.Items.OfType<MenuItem>().Single(x=>System.Windows.Automation.AutomationProperties.GetName(x).EndsWith("Studio"));
+        pos.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+        menu.IsOpen=false;
+        Assert(Ntfs.Same(target,sample) && win.Shade.IsVisible,"selected folder");
+        target=null;
+        Directory.Move(sample,Path.Combine(tree,"Studio-old"));
+        Directory.CreateDirectory(sample);
+        bool blocked=false;
+        try{pos.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));}
+        catch(InvalidOperationException ex)when(ex.InnerException is IOException){blocked=true;}
+        Assert(blocked && target==null,"same-name replacement");
+        win.HideDrawer();
+        disk.Online=false;Show();
+        Assert(!actions.Single(x=>Name(x)=="打开文件夹").IsEnabled,"offline");
+        disk.Online=true;win.HideDrawer();
+        Console.WriteLine("BOARDDETAIL glass, selection, two layouts, folder dispatch intercepted, replacement/offline blocked, stacked pages and scroll");
+    }
+    static void MultiDisk()
+    {
+        // 只向展示层注入两卷的状态。没有请求扫描、变更日志或访问这些模拟盘符。
+        Check();
+        var x=new Volume{Id="sim-a",Root=@"X:\",Format="NTFS",Online=true,Files=2000000,Measured=1234567};
+        var y=new Volume{Id="sim-b",Root=@"Y:\",Format="NTFS",Online=true,Files=1000000};
+        var request=new RefreshRequest{ConfirmedRoots=new Dictionary<string,string>{{x.Id,x.Root},{y.Id,y.Root}},
+            Origin=RefreshOrigin.FullScan,Outcome=RefreshOutcome.Failed};
+        void Call(string method,params object[] args)=>typeof(MainWindow).GetMethod(method,priv).Invoke(win,args);
+        win.Width=760;
+        Call("StartScanDisplay",request);
+        win.ProgressArea.Visibility=Visibility.Visible;
+        Click(win.ScanDetailButton);
+        void Send(Volume v,long count)
+        {
+            Call("AdvanceScan",new ProgressInfo{VolumeId=v.Id,CompleteScan=true,Step=IndexStep.Attributes,
+                Count=count,Bytes=long.MaxValue/2,Skipped=12});
+            Call("DrawScan");Pump(50);
+        }
+        Send(x,1006036);
+        Assert(win.ScanRows.Text.Contains("等待中") && win.ScanRows.Text.Contains("尚未去重") &&
+            !win.ScanSummary.Text.Contains("暂计") && !win.ProgressStage.Text.Contains("%"),"unknown");
+        Call("FinishDisk",x.Id,x,null);
+        Send(y,10000);
+        Assert(win.ProgressCount.Text.StartsWith("1 / 2") && !win.ProgressStage.Text.Contains("%"),"no reset");
+        var beams=win.ScanTrack.Children.OfType<ProgressBeam>().ToArray();
+        Assert(beams.Length==2 && !beams[0].IsIndeterminate && beams[1].IsIndeterminate && !beams[1].Moving,"motion off");
+        Capture(win,"two");
+        Call("FinishDisk",y.Id,null,"已断开，需重试");
+        Call("EndScanDisplay",request,true);
+        Pump(100);
+        Assert(win.RetryScan.IsVisible && !win.ProgressStage.Text.Contains("100%") && win.ScanRows.Text.Contains("已断开"),"partial commit");
+        Capture(win,"partial");
+        Click(win.CancelWork);
+        var row=new ScanRow(y);
+        row.Report(new ProgressInfo{CompleteScan=true,Step=IndexStep.Attributes});
+        for(int i=1;i<=5;i++)
+        {
+            Pump(1020);
+            row.Report(new ProgressInfo{CompleteScan=true,Step=IndexStep.Attributes,Count=i*10000});
+        }
+        Assert(row.Estimate().Contains("预计"),"stable estimate");
+        row.Report(new ProgressInfo{CompleteScan=true,Step=IndexStep.Attributes,Count=1100000});
+        Assert(row.Estimate()=="","withdraw estimate");
+        Console.WriteLine("MODEL two drives, pending/partial/overcount, motion off, estimate withdrawn");
+    }
+    static void Personal()
+    {
+        Check();
+        win.SetAppearance(false);
+        win.Navigate(PageId.Personalization);Pump(350);
+        IEnumerable<T> Find<T>(DependencyObject root) where T:DependencyObject
+        {
+            for(int i=0;i<VisualTreeHelper.GetChildrenCount(root);i++)
+            {
+                var next=VisualTreeHelper.GetChild(root,i);
+                if(next is T child)yield return child;
+                foreach(var nested in Find<T>(next))yield return nested;
+            }
+        }
+        var page=win.ContentArea.Content;
+        var editor=Find<FinishLayout>(page).Single();
+        var sample=Find<MapFinishSample>(page).Single();
+        var scroll=Find<ScrollViewer>(page).First();
+        string Name(DependencyObject x)=>System.Windows.Automation.AutomationProperties.GetName(x);
+        var buttons=Find<Button>(editor).ToDictionary(x=>Name(x));
+        var sliders=Find<FinishSlider>(editor).ToDictionary(x=>Name(x));
+        var modes=Find<RadioButton>(editor).Where(x=>x.GroupName=="ModeChoice").ToArray();
+        Assert(!win.Shade.IsVisible && modes.Length==2 && buttons.Count==9 && sliders.Count==5,"inline editor");
+        void Tap(string name)
+        {
+            Assert(buttons[name].IsEnabled && buttons[name].IsVisible,"action "+name);
+            Click(buttons[name]);Pump(100);
+        }
+        var original=win.MapStyle;
+        Capture(win,"initial");
+        foreach(string name in new[]{"默认","晴空","晨曦","青屿"})
+        {
+            Tap(name);
+            Assert(sample.Draft.Mode==MapFinish.Backgrounds.Single(x=>x.Name==name).Key && win.MapStyle==original,"preset");
+        }
+        sliders["磨砂强度"].Value=32;
+        sliders["方块不透明度"].Value=67;
+        sliders["色彩浓度"].Value=59;
+        sliders["边缘高光"].Value=27;
+        modes.Single(x=>Equals(x.Content,"深色")).IsChecked=true;Pump(260);
+        Assert(Desk.Dark && sample.Draft.Mode=="forest" && sample.Draft.FrostLevel==32 && win.MapStyle==original,"mode preserves draft");
+        Capture(win,"dark");
+        Tap("取消");Assert(win.MapStyle==original && sample.Draft.Mode==original.Mode && Desk.Dark,"cancel");
+        editor.SelectColor(System.Drawing.Color.FromArgb(53,91,133));
+        Assert(sample.Draft.Mode=="color" && sample.Draft.Color=="#355B85" && !sliders["背景模糊"].IsVisible,"solid color");
+        Tap("应用");
+        Assert(MapFinish.Read(win.Db.Get(MapFinish.Key)).Color=="#355B85","save color");
+        var path=Path.Combine(tree,"天空与海 · 样本.png");
+        var picture=new System.Windows.Media.Imaging.RenderTargetBitmap(800,480,96,96,PixelFormats.Pbgra32);
+        var scene=new DrawingVisual();
+        using(var draw=scene.RenderOpen())
+        {
+            draw.DrawRectangle(new LinearGradientBrush(Colors.Lavender,Colors.CornflowerBlue,25),null,new Rect(0,0,800,480));
+            draw.DrawEllipse(Brushes.PeachPuff,null,new Point(560,180),94,94);
+            draw.DrawEllipse(Brushes.SteelBlue,null,new Point(40,560),690,310);
+            draw.DrawEllipse(Brushes.MidnightBlue,null,new Point(800,620),550,340);
+        }
+        picture.Render(scene);
+        var png=new System.Windows.Media.Imaging.PngBitmapEncoder();
+        png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(picture));
+        using(var file=File.Create(path))png.Save(file);
+        void Load(string file)
+        {
+            var task=editor.LoadPicture(file);
+            Until(()=>task.IsCompleted,"local image");task.GetAwaiter().GetResult();Pump(120);
+        }
+        Load(path);
+        Assert(sample.Draft.HasPicture && sliders["背景模糊"].IsVisible,"picture preview");
+        sliders["背景模糊"].Value=19;
+        sliders["磨砂强度"].Value=25;
+        modes.Single(x=>Equals(x.Content,"浅色")).IsChecked=true;Pump(250);
+        Assert(!Desk.Dark && sample.Draft.HasPicture && sample.Draft.Blur==19,"mode preserves image");
+        Tap("应用");Pump(320);
+        Assert(win.MapStyle.HasPicture && MapFinish.Read(win.Db.Get(MapFinish.Key)).Blur==19 && !buttons["应用"].IsEnabled,"save");
+        sliders["色彩浓度"].Value=61;
+        foreach(int w in new[]{1200,1024,840,839,560,480})
+        foreach(int h in w>=840 ? new[]{720,650,600,580,510,455} : new[]{780,710,700,640,570,455})
+        {
+            win.Width=w;win.Height=h;Pump(125);
+            if((w,h) is (1200,720) or (1024,600) or (840,455) or (839,710) or (560,640) or (480,455))
+                Capture(win,"picture"+w);
+            Console.WriteLine($"LAYOUT {w}x{h} page={page.ActualWidth:F1}x{page.ActualHeight:F1} editor={editor.ActualHeight:F1} scroll={scroll.ScrollableHeight:F1} preview={sample.ActualHeight:F1}");
+            Assert(scroll.ScrollableHeight<=1,"footer outside "+w+"x"+h);
+            Assert(sample.Draft.TintPercent==61 && sample.Draft.HasPicture && sample.ActualHeight>=36,"resize keeps draft");
+            foreach(var control in buttons.Values.Cast<FrameworkElement>().Concat(sliders.Values).Concat(modes))
+            {
+                var pt=control.TranslatePoint(new Point(control.ActualWidth*.5,control.ActualHeight*.5),win);
+                var hit=win.InputHitTest(pt) as DependencyObject;
+                if(control is FinishSlider track)
+                {
+                    var row=(Grid)track.Parent;
+                    Assert(track.TranslatePoint(new Point(),row).X>=100 && track.ActualWidth>145,"track overlaps "+Name(track));
+                }
+                Assert(hit==control || hit!=null && control.IsAncestorOf(hit),"hit "+Name(control)+" "+w);
+            }
+        }
+        Tap("恢复默认");Assert(sample.Draft.Mode=="default" && win.MapStyle.HasPicture,"reset draft");
+        Tap("取消");Assert(sample.Draft.HasPicture && sample.Draft.TintPercent==50,"revert");
+        Load(path+".missing");
+        Assert(sample.Draft.HasPicture && Find<TextBlock>(editor).Any(x=>x.IsVisible && x.Text.Contains("图片无法打开")),"unreadable");
+        Capture(win,"failed");
+        var pending=editor.LoadPicture(path);
+        Click(buttons["取消"]);Until(()=>pending.IsCompleted,"cancel read");
+        Assert(sample.Draft.Picture==win.MapStyle.Picture,"cancel read result");
+        Tap("晨曦");var late=editor.LoadPicture(path);
+        win.Navigate(PageId.Home);Until(()=>late.IsCompleted,"leave");Pump(220);
+        win.Navigate(PageId.Personalization);Pump(240);
+        Assert(sample.Draft.Picture==win.MapStyle.Picture && sample.Draft.HasPicture && !buttons["应用"].IsEnabled,"leave and reopen");
+        Tap("恢复默认");Tap("应用");
+        Assert(win.MapStyle.Mode=="default" && MapFinish.Read(win.Db.Get(MapFinish.Key)).Path=="","save default");
+        win.SaveMapStyle(new MapFinish{Mode="picture",Path=path+".missing"});
+        sliders["磨砂强度"].Value=22;
+        Assert(!buttons["应用"].IsEnabled && !sliders["背景模糊"].IsVisible,"missing saved picture");
+        Tap("默认");Tap("应用");
+        Console.WriteLine("PERSONAL presets, color, sliders, theme, image, error, cancel, leave and apply passed");
+    }
+    static void Legacy()
+    {
+        foreach(string id in new[]{"Gel","Gilt"})
+        foreach(bool dark in new[]{false,true})
+        {
+            string path=Path.Combine(home,id+dark);
+            string finish=Info.Json(new MapFinish{Mode="picture",Path=Path.Combine(tree,"synthetic.png"),Blur=22});
+            using(var old=new Store(path))
+            {
+                old.Set("skin",id);old.Toggle("night."+id,dark);
+                old.Set(MapFinish.Key,finish);
+                var result=Appearance.ReadTheme(old);
+                Assert(result.Skin==SkinKind.Glass && result.Dark==dark,"old preference");
+                old.Toggle("night",!dark);
+                Assert(Appearance.ReadTheme(old).Dark!=dark,"global preference");
+                old.SaveAppearance(SkinKind.Glass,dark);
+            }
+            using var again=new Store(path);
+            Assert(Appearance.ReadTheme(again)==(SkinKind.Glass,dark) && again.Get(MapFinish.Key)==finish,"reopen");
+        }
+        foreach(bool dark in new[]{false,true})
+        {
+            win.SetAppearance(dark);
+            win.Width=dark?560:1150;
+            win.Navigate(PageId.Home);Pump(160);
+            double Left(FrameworkElement el)=>el.TranslatePoint(new Point(),win.NavigationIsland).X;
+            double Right(FrameworkElement el)=>Left(el)+el.ActualWidth;
+            foreach(var (page,tab) in new[]{(PageId.Collections,win.CollectionsNav),(PageId.Stats,win.StatsNav),(PageId.Jobs,win.JobsNav)})
+            {
+                Click(win.MoreNav);Pump(130);
+                var menu=win.MoreNav.ContextMenu;
+                var item=menu.Items.OfType<MenuItem>().Single(b=>Equals(b.Header,tab.Content));
+                item.RaiseEvent(new RoutedEventArgs(MenuItem.ClickEvent));
+                menu.IsOpen=false;
+                Until(()=>win.Current==page && tab.IsChecked==true,"page menu "+page);
+                Pump(360);
+                Assert(win.PageLocation.Text=="" && tab.FontWeight==FontWeights.Normal && tab.Focusable &&
+                    win.MoreNav.FocusVisualStyle!=null && win.MoreNav.Focusable,"location and focus");
+                foreach(bool open in new[]{false,true,false})
+                {
+                    win.ShowNavigation(open);Pump(280);
+                    Assert(tab.IsVisible && Math.Abs(Left(tab)-Right(win.HomeNav))<1 &&
+                        Math.Abs(Left(win.MoreNav)-Right(open?win.AppsShortcut:tab))<1,"page order "+page);
+                    var center=tab.TranslatePoint(new Point(tab.ActualWidth/2,tab.ActualHeight/2),win);
+                    var hit=win.InputHitTest(center) as DependencyObject;
+                    Assert(hit==tab || hit!=null && tab.IsAncestorOf(hit),"current tab hit "+page);
+                    Console.WriteLine($"TAB {page} dark={dark} open={open} homeEnd={Right(win.HomeNav)} start={Left(tab)} end={Right(tab)} more={Left(win.MoreNav)}");
+                }
+                Capture(win.NavigationIsland,"tab"+page+dark);
+                if(page==PageId.Collections)Capture(win,"nav"+dark);
+                Click(win.PageBack);Pump(290);
+                Assert(win.Current==PageId.Home && !tab.IsVisible && Math.Abs(Right(win.HomeNav)-Left(win.MoreNav))<1,"return");
+            }
+            win.Navigate(PageId.Personalization);Pump(280);
+            Capture(win,"settings"+dark);
+        }
+        Console.WriteLine("LEGACY 4 restored, reopened; menu and return in light/dark");
+    }
+    static void BrowseCheck()
+    {
+        Check();
+        var v=win.Data.Volumes.Single();
+        win.IsolateIndex(new Dictionary<string,string>{{v.Id,tree}});
+        var secret=Path.Combine(big,"sample-0.jpg");
+        win.ChangePrivacy(new PrivateItem{Volume=v.Id,Key=Ntfs.Fact(secret).TagKey,Name="sample-0.jpg",Location=PrivateItem.Relative(secret),Category=Kind.Docs},false);
+        win.OpenFiles(tree,true,v.Id);
+        Until(()=>win.Current==PageId.Files && !Field<bool>(win.Files,"reading") && Ntfs.Same(win.Files.Address.Text,tree),"open parent");
+        Pump(160);
+        var files=win.Files;
+        for(int i=0;i<3;i++)
+        {
+            var timer=Stopwatch.StartNew();
+            Task scan=i==2?win.RefreshAll():null;
+            if(scan!=null)Until(()=>win.Busy,"scan");
+            var start=timer.Elapsed.TotalMilliseconds;
+            var go=files.GoAsync(big,expectedVolume:v.Id);
+            double first=-1;int count=0;bool exposed=false;
+            EventHandler paint=(s,e)=>{
+                if(first<0 && files.Listing.IsVisible && files.Listing.IsEnabled && files.Listing.Items.Count>0 &&
+                    files.Listing.ItemContainerGenerator.ContainerFromIndex(0) is ListBoxItem { IsArrangeValid:true })
+                {
+                    first=timer.Elapsed.TotalMilliseconds-start;
+                    count=files.Listing.Items.Count;
+                    exposed=files.Listing.Items.Cast<FileRow>().Any(x=>x.Path==secret);
+                    files.Listing.SelectedIndex=0;
+                }
+            };
+            CompositionTarget.Rendering+=paint;
+            try{Until(()=>go.IsCompleted && first>=0,"selectable");}
+            finally{CompositionTarget.Rendering-=paint;}
+            go.GetAwaiter().GetResult();
+            Console.WriteLine($"BROWSE i={i} first={first:F2} rows={count} all={timer.Elapsed.TotalMilliseconds-start:F2} final={files.Listing.Items.Count}");
+            Assert(count<4863 && !exposed && !files.Listing.Items.Cast<FileRow>().Any(x=>x.Path==secret),"first batch privacy");
+            Assert(files.Listing.Items.Count==4863 && files.Listing.SelectedItem!=null,"rows/selection");
+            if(scan!=null)
+            {
+                Until(()=>scan.IsCompleted,"full scan",60000);
+                scan.GetAwaiter().GetResult();
+                Console.WriteLine($"SCAN total={timer.Elapsed.TotalMilliseconds:F2} files={win.Data.Drive(v.Id).Files}");
+            }
+            if(i==1)
+            {
+                files.Order.SelectedIndex=1;
+                var previous=files.Listing.ItemsSource;
+                var refresh=files.GoAsync(big);
+                Assert(files.Listing.IsVisible && files.Listing.ItemsSource==previous && !files.Listing.IsEnabled,"retain size order");
+                Until(()=>refresh.IsCompleted,"size order");
+                files.Order.SelectedIndex=0;
+            }
+            var back=files.GoAsync(tree);
+            Until(()=>back.IsCompleted,"back");
+            Pump(60);
+        }
+        var stale=files.GoAsync(big);
+        Until(()=>files.Listing.IsEnabled && files.Listing.Items.Count>=24,"partial before cancel");
+        var last=files.GoAsync(tree);
+        Until(()=>last.IsCompleted && stale.IsCompleted,"last folder");
+        Assert(Ntfs.Same(files.Address.Text,tree) && files.Listing.Items.Count<5,"obsolete rows");
+    }
+    static void GlassCheck()
+    {
+        Check();
+        var picture=new System.Windows.Media.Imaging.RenderTargetBitmap(640,360,96,96,PixelFormats.Pbgra32);
+        var sample=new DrawingVisual();
+        using(var draw=sample.RenderOpen())
+            draw.DrawRectangle(new LinearGradientBrush(Colors.RoyalBlue,Colors.CadetBlue,25),null,new Rect(0,0,640,360));
+        picture.Render(sample);picture.Freeze();
+        win.SaveMapStyle(new MapFinish{Mode="picture",Picture=picture});
+        Pump(350);
+        var map=View.Map;
+        var data=map.Data;
+        var rows=Enumerable.Range(0,60).Select(i=>new SpaceLeaf{Id="unit-"+i,Name="应用 "+i,Category=Kind.App,
+            Bytes=10000000-i*100000,Source=new StoragePart{Kind=Kind.App,Title="应用 "+i,Owner="unit-"+i}}).ToArray();
+        data.Groups.RemoveAll(g=>g.Name==Kind.App);
+        data.Groups.Add(SpaceNode.Group("section:"+Kind.App,Kind.App,rows));
+        win.Wallpaper.Visibility=Visibility.Hidden;
+        map.Expand(data,Kind.App,rows.Length,0,null,rows);
+        Pump(600);
+        var view=map.Expanded;
+        var tile=map.Tiles.First(x=>x.IsVisible && x.ActualWidth>80);
+        tile.PublishIcon(Field<int>(tile,"iconTicket"),picture);
+        Pump(180);
+        Assert(!Desk.Dark && !view.Projected && tile.HasArtwork,"unprojected fixture");
+        win.Wallpaper.Visibility=Visibility.Visible;
+        view.InvalidateVisual();
+        Pump(450);
+        Assert(view.Projected,"projection ready");
+        var origin=tile.TranslatePoint(new Point(),view);
+        var delta=origin-tile.Spot.Slot.TopLeft;
+        Console.WriteLine($"OFFSET {delta} slot={tile.Spot.Slot} size={tile.RenderSize} scroll={view.VerticalOffset}");
+        byte[] Shot(string name)
+        {
+            var b=new System.Windows.Media.Imaging.RenderTargetBitmap((int)tile.ActualWidth,(int)tile.ActualHeight,96,96,PixelFormats.Pbgra32);
+            var frame=new DrawingVisual();
+            var rect=new Rect(tile.TranslatePoint(new Point(),win),tile.RenderSize);
+            using(var draw=frame.RenderOpen())
+                draw.DrawRectangle(new VisualBrush(win){ViewboxUnits=BrushMappingMode.Absolute,Viewbox=rect},null,new Rect(tile.RenderSize));
+            b.Render(frame);
+            var png=new System.Windows.Media.Imaging.PngBitmapEncoder();
+            png.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(b));
+            using(var stream=File.Create(name+".png"))png.Save(stream);
+            var bytes=new byte[b.PixelWidth*b.PixelHeight*4];
+            b.CopyPixels(bytes,b.PixelWidth*4,0);
+            Console.WriteLine($"SHOT {name} mean={bytes.Average(x=>(double)x):F2}");
+            return bytes;
+        }
+        var before=Shot("before");
+        // 与悬停共用 active 绘制分支，不向桌面发送输入。
+        tile.Linked=true;tile.InvalidateVisual();Pump(220);Shot("active");
+        tile.Linked=false;tile.InvalidateVisual();Pump(220);var after=Shot("after");
+        double diff=before.Zip(after,(x,y)=>Math.Abs(x-y)).Average();
+        Console.WriteLine($"DELTA {diff:F3}");
+        Assert(diff<1,"stale light protection");
+        Assert(Math.Abs(delta.X)<.75,"offset projection");
     }
     static void AppList()
     {
@@ -701,42 +1342,239 @@ INSERT INTO jobs(id,stamp,state,doc) SELECT printf('demo-%05d',n),$0+n,
         Assert(Icons.Resolve(focus,new[]{pin}).GetAwaiter().GetResult()!=null && Icons.InfoFor(focus)?.Decoded==true,"retry");
         Icons.Invalidate();ContentPreview.Reset();Memory("cache-reset",true);
     }
+    static void SelectionFeedback()
+    {
+        Check();
+        var map=View.Map;
+        static bool Neutral(SolidColorBrush b)=>b.Color.R==b.Color.G && b.Color.G==b.Color.B;
+        static IEnumerable<Pen> Pens(DrawingGroup group)
+        {
+            foreach(var drawing in group.Children)
+            {
+                if(drawing is GeometryDrawing g && g.Pen!=null)yield return g.Pen;
+                if(drawing is DrawingGroup nested)
+                    foreach(var pen in Pens(nested))yield return pen;
+            }
+        }
+        foreach(bool dark in new[]{true,false})
+        {
+            win.SetAppearance(dark);Pump(320);
+            var other=map.OtherUsed;
+            var tile=map.Tiles.First(t=>t.IsVisible && t.ActualWidth>90);
+            Assert(other.IsVisible && other.TileFeedback!=null && map.freeInfo.TileFeedback!=null,"summary feedback");
+            Assert(Neutral(Desk.FocusEdge) && Neutral(Desk.SelectionEdge) && !Neutral(Desk.Focus),"separate outlines");
+            var name=dark?"night":"day";
+            Capture(win,name+"-idle");
+            if(dark)
+            {
+                var saved=win.MapStyle;
+                foreach(int opacity in new[]{0,50,60})
+                {
+                    win.SaveMapStyle(new MapFinish{OpacityPercent=opacity});Pump(180);
+                    // 单独渲染按钮得到的是预乘透明像素。直接测量与窗口合成后的截图。
+                    var at=other.TranslatePoint(new Point(other.ActualWidth*.2,other.ActualHeight*.62),win);
+                    Capture(win,"opacity"+opacity);
+                    using var file=File.OpenRead("opacity"+opacity+".png");
+                    var source=System.Windows.Media.Imaging.BitmapFrame.Create(file);
+                    var image=new System.Windows.Media.Imaging.FormatConvertedBitmap(source,PixelFormats.Bgra32,null,0);
+                    var rgb=new byte[4];
+                    image.CopyPixels(new Int32Rect((int)at.X,(int)at.Y,1,1),rgb,4,0);
+                    Console.WriteLine($"DARK opacity={opacity} at={at} other sample #{rgb[2]:X2}{rgb[1]:X2}{rgb[0]:X2}");
+                    Assert(rgb[3]==255 && rgb[0]>=28 && rgb[0]==rgb[1] && rgb[1]==rgb[2],"dark card separation");
+                }
+                win.SaveMapStyle(saved);Pump(160);
+            }
+            var bounds=other.RenderSize;
+            other.TileFeedback.Aim(true,false);Pump(100);
+            Assert(other.TileFeedback.Scale.ScaleX==1,"reduced motion");
+            win.TestTimeline=true;
+            foreach(var item in new[]{other,map.freeInfo})
+            {
+                item.TileFeedback.Aim(true,false);Pump(290);
+                Assert(Math.Abs(item.TileFeedback.Scale.ScaleX-1.005)<.0001,"tile zoom");
+                if(item==other)
+                {
+                    Assert(other.RenderSize==bounds,"hover layout");
+                    Capture(win,name+"-hover");
+                    var p=other.TranslatePoint(new Point(other.ActualWidth-6,other.ActualHeight*.35),map);
+                    map.Light.SetPointer(p);Pump(70);Capture(win,name+"-light");
+                    map.Light.SetPointer(null);
+                }
+                Assert(!Pens(VisualTreeHelper.GetDrawing(item)).Any(p=>p.Brush is SolidColorBrush b &&
+                    b.Color==Desk.Focus.Color && p.Thickness>=1.9),"blue stroke");
+                item.TileFeedback.Aim(true,true);Pump(180);
+                Assert(Math.Abs(item.TileFeedback.Scale.ScaleX-.985)<.0001,"press");
+                item.TileFeedback.Aim(false,false);Pump(290);
+                Assert(item.TileFeedback.Scale.ScaleX==1,"leave");
+            }
+            Capture(win,name+"-restored");
+            Assert(File.ReadAllBytes(name+"-idle.png").SequenceEqual(File.ReadAllBytes(name+"-restored.png")),"hover residue");
+            tile.Selected=true;tile.InvalidateVisual();Pump(160);
+            var strokes=Pens(VisualTreeHelper.GetDrawing(tile)).ToList();
+            Assert(strokes.Any(p=>p.Brush is SolidColorBrush b && b.Color==Desk.SelectionEdge.Color),"missing selection");
+            Assert(!strokes.Any(p=>p.Brush is SolidColorBrush b && b.Color==Desk.Focus.Color && p.Thickness>=1.9),"blue selection");
+            Capture(win,name+"-selected");
+            tile.Selected=false;tile.InvalidateVisual();
+            win.TestTimeline=false;
+            Console.WriteLine($"SELECTION dark={dark} hover=1.005 press=.985 leave=1 selected={Desk.SelectionEdge.Color} focus={Desk.FocusEdge.Color}");
+        }
+    }
     static void Paper()
     {
         Check();
         const BindingFlags hidden=BindingFlags.NonPublic|BindingFlags.Static;
         var type=typeof(FrostedPaper);
-        foreach(bool dark in new[]{true,false})
+        Assert(!type.Assembly.GetManifestResourceNames().Any(n=>n.Contains("PaperNight")),"obsolete night background");
+        win.SetAppearance(false);Pump(150);
+        win.SetAppearance(true);Pump(240);
+        Assert(win.MapStyle.Mode=="default" && win.Frame.Background==FrostedPaper.Night,"charcoal window");
+        for(int level=0;level<=100;level++)Assert(FrostedPaper.At(true,level)==FrostedPaper.Night,"neutral frost");
+        foreach(var key in new[]{"PanelSurface","GroupSurface","MenuSurface","DialogSurface","Field","ControlSurface",
+            "BarSurface","SegmentRail","TaskSurface","Sheet","ModalWash","NavSelected","ToastSurface"})
         {
-            var sw=Stopwatch.StartNew();
-            var clear=(System.Windows.Media.Imaging.BitmapSource)type.GetMethod("Artwork",hidden).Invoke(null,new object[]{dark});
-            double generated=sw.Elapsed.TotalMilliseconds;
-            var blur=(System.Windows.Media.Imaging.BitmapSource)type.GetMethod("Defocus",hidden).Invoke(null,new object[]{clear,44d});
-            Console.WriteLine($"PAPER dark={dark} draw={generated:F3} diffuse={sw.Elapsed.TotalMilliseconds-generated:F3}");
-            string stem="Paper"+(dark?"Night":"Day");
-            foreach(var row in new[]{("clear",clear),("diffuse",blur)})
+            var surface=(Brush)win.FindResource(key);
+            var colors=surface is GradientBrush g?g.GradientStops.Select(x=>x.Color):new[]{((SolidColorBrush)surface).Color};
+            Assert(colors.All(c=>c.R==c.G && c.G==c.B),"blue cast: "+key);
+        }
+        win.Navigate(PageId.Personalization);Pump(300);
+        Capture(win,"personal-black");
+        var light=win.BorderLight;
+        var card=Field<Border>(Field<FinishLayout>(win.ContentArea.Content,"finish"),"editorCard");
+        Point On(FrameworkElement target,double x,double y)=>target.TranslatePoint(new Point(x,y),win);
+        Point Near(double y)=>On(card,-8,card.ActualHeight*y);
+        void Aim(Point at,string name,int minimum=1)
+        {
+            light.SetPointer(at);Pump(95);
+            Console.WriteLine($"RIM {name} lit={light.LitCount}");
+            Assert(light.LitCount>=minimum,"missing "+name);
+            Capture(win,name);
+        }
+        light.SetPointer(Near(.4));
+        Assert(light.LitCount==0,"disabled motion light");
+        win.TestTimeline=true;
+        var elapsed=Stopwatch.StartNew();
+        for(int step=0;step<120;step++)light.SetPointer(Near(.12+step*.006));
+        Console.WriteLine($"RIM 120 positions dispatcher ms={elapsed.Elapsed.TotalMilliseconds:F2}");
+        Aim(Near(.35),"panels",2);
+        Aim(Near(.74),"along",2);
+        Aim(On(card,-3,1),"corner");
+        Aim(On(win.NavigationIsland,win.NavigationIsland.ActualWidth*.6,win.NavigationIsland.ActualHeight+2),"tray");
+        var choose=Field<UniformGrid>(Field<FinishLayout>(win.ContentArea.Content,"finish"),"customs");
+        Aim(On(choose,choose.ActualWidth*.75,choose.ActualHeight+2),"button");
+        light.SetPointer(null);Pump(100);
+        Capture(win,"clear");
+        Assert(light.LitCount==0 && File.ReadAllBytes("clear.png").SequenceEqual(File.ReadAllBytes("personal-black.png")),"stale glow");
+        win.ShowPanel("跟光测试",Ui.Text("仅在面板的玻璃边缘显示反光。"),null,450,"sheet:sample");
+        Pump(440);Aim(On(win.Drawer,-3,win.Drawer.ActualHeight*.45),"dialog");
+        light.SetPointer(On(win.NavigationIsland,22,24));
+        Assert(light.LitCount==0,"glow behind modal");
+        win.HideDrawer();Pump(300);
+        win.SaveMapStyle(new MapFinish{Shine=0});Pump(320);
+        light.SetPointer(Near(.4));Assert(light.LitCount==0,"shine off");
+        win.SaveMapStyle(new MapFinish());Pump(320);
+        win.TestTimeline=false;
+        var flat=new System.Windows.Media.Imaging.RenderTargetBitmap(160,90,96,96,PixelFormats.Pbgra32);
+        var visual=new DrawingVisual();
+        void CheckGround(int expected)
+        {
+            using(var dc=visual.RenderOpen())dc.DrawRectangle(new VisualBrush(win.Wallpaper),null,new Rect(0,0,160,90));
+            flat.Clear();flat.Render(visual);
+            var pixels=new int[160*90];flat.CopyPixels(pixels,160*4,0);
+            Assert(pixels.All(x=>x==expected),"ground "+expected.ToString("X8")+" got "+pixels[0].ToString("X8"));
+        }
+        CheckGround(unchecked((int)0xff101010));
+        win.SaveMapStyle(new MapFinish{Mode="color",Color="#000000"});Pump(180);
+        CheckGround(unchecked((int)0xff000000));
+        win.SaveMapStyle(new MapFinish());Pump(180);
+        CheckGround(unchecked((int)0xff101010));
+        Console.WriteLine("NIGHT #101010 custom #000000 restored #101010, 14400 pixels each, 101 frost levels");
+        win.Navigate(PageId.Settings);Pump(240);Capture(win,"settings-black");
+        win.Navigate(PageId.Home);Pump(240);Capture(win,"home-black");
+        // 仅移动已有光源，检查靠近缝隙时的反馈和离开后清除，系统指针保持原位。
+        var map=View.Map;
+        var tile=map.Tiles.Where(x=>x.IsVisible).MaxBy(x=>x.Spot.Square.Width*x.Spot.Square.Height);
+        var face=tile.Spot.Square;
+        var edge=map.Layer.TranslatePoint(new Point(face.Right-6,face.Top+face.Height*.32),map);
+        map.Light.SetPointer(edge);Pump(110);
+        Assert(!VisualTreeHelper.GetDescendantBounds(map.Light).IsEmpty,"edge light absent");
+        Capture(win,"existing-light");
+        map.Light.SetPointer(new Point(edge.X,edge.Y+face.Height*.27));Pump(80);Capture(win,"along-map");
+        map.Light.SetPointer(new Point(edge.X-45,edge.Y));Pump(80);Capture(win,"approach-map");
+        map.Light.SetPointer(null);Pump(100);
+        Assert(VisualTreeHelper.GetDescendantBounds(map.Light).IsEmpty,"edge light remained");
+        Console.WriteLine($"EDGE existing reflection at {edge}, clear passed");
+        // 同一组明暗色块穿过壁纸、面板和方块，避免用个人图片或模拟系统选图。
+        var scene=new DrawingVisual();
+        using(var dc=scene.RenderOpen())
+        {
+            var ground=new LinearGradientBrush(Colors.DarkSlateBlue,Colors.DarkTurquoise,32);
+            ground.GradientStops.Add(new GradientStop(Colors.OrangeRed,.48));
+            dc.DrawRectangle(ground,null,new Rect(0,0,960,560));
+            dc.DrawEllipse(Brushes.Moccasin,null,new Point(650,210),124,124);
+            dc.DrawEllipse(Brushes.DarkMagenta,null,new Point(40,680),690,370);
+        }
+        var photo=new System.Windows.Media.Imaging.RenderTargetBitmap(960,560,96,96,PixelFormats.Pbgra32);
+        photo.Render(scene);photo.Freeze();
+        var style=new MapFinish{Mode="picture",Picture=photo,Path=Path.Combine(tree,"色彩测试.png"),Blur=12};
+        win.SaveMapStyle(style);Pump(280);Capture(win,"home-photo");
+        win.Navigate(PageId.Personalization);Pump(260);Capture(win,"personal-photo");
+        win.Navigate(PageId.Home);Pump(240);
+        foreach(bool opaque in new[]{false,true})
+        {
+            style.OpacityPercent=opaque?100:50;
+            int Through(int value)
             {
-                string file=stem+"-"+row.Item1+".png";
-                var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
-                encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(row.Item2));
-                using(var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write))encoder.Save(output);
-                var source=type.Assembly.GetManifestResourceStream("SpaceManager."+file);
-                bool embedded=source!=null;
-                using(var stream=source??File.OpenRead(file))
+                var bitmap=System.Windows.Media.Imaging.BitmapSource.Create(2,2,96,96,PixelFormats.Bgra32,null,
+                    Enumerable.Repeat(unchecked((int)0xff000000)|value*0x010101,4).ToArray(),8);
+                bitmap.Freeze();
+                var area=new Rect(0,0,120,80);
+                var layer=new DrawingVisual();
+                using(var dc=layer.RenderOpen())
                 {
-                    var decoded=System.Windows.Media.Imaging.BitmapFrame.Create(stream,System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
-                    var read=new System.Windows.Media.Imaging.FormatConvertedBitmap(decoded,PixelFormats.Pbgra32,null,0);
-                    int width=clear.PixelWidth,height=clear.PixelHeight;
-                    var a=new byte[width*height*4];var b=new byte[a.Length];
-                    row.Item2.CopyPixels(a,width*4,0);read.CopyPixels(b,width*4,0);
-                    Assert(read.PixelWidth==width && read.PixelHeight==height && a.SequenceEqual(b),"texture changed "+file);
-                    var origins=type.GetField(dark?"Night":"Day",hidden).GetValue(null);
-                    var surfaces=origins.GetType().GetProperty("Value").GetValue(origins);
-                    var loaded=(System.Windows.Media.Imaging.BitmapSource)surfaces.GetType().GetField(row.Item1,priv).GetValue(surfaces);
-                    loaded.CopyPixels(b,width*4,0);
-                    Assert(a.SequenceEqual(b) && loaded.IsFrozen,"runtime mismatch");
-                    Console.WriteLine($"MATCH file={file} exactBytes={a.Length} embedded={embedded} saved={Bytes(file)}");
+                    dc.DrawRectangle(Brushes.Black,null,area);
+                    var material=CategoryGlass.For(Kind.App,true);
+                    new GlassLens().Draw(dc,area,12,1,material.Accent,area,new GlassField(bitmap,area.Size,1),true,
+                        crystal:material,finish:style);
                 }
+                var plate=new System.Windows.Media.Imaging.RenderTargetBitmap(120,80,96,96,PixelFormats.Pbgra32);
+                plate.Render(layer);
+                var rgb=new byte[4];plate.CopyPixels(new Int32Rect(60,40,1,1),rgb,4,0);
+                return (rgb[0]+rgb[1]+rgb[2])/3;
+            }
+            int low=Through(0),high=Through(100);
+            Console.WriteLine($"TRANSMISSION opaque={opaque} low={low} high={high} delta={high-low}");
+            Assert(opaque?high==low:high-low>=45 && high<110,"wallpaper exposure");
+        }
+        win.SaveMapStyle(new MapFinish());
+        win.SetAppearance(false);Pump(200);
+        var sw=Stopwatch.StartNew();
+        var clear=(System.Windows.Media.Imaging.BitmapSource)type.GetMethod("Artwork",hidden).Invoke(null,null);
+        double generated=sw.Elapsed.TotalMilliseconds;
+        var blur=(System.Windows.Media.Imaging.BitmapSource)type.GetMethod("Defocus",hidden).Invoke(null,new object[]{clear,44d});
+        Console.WriteLine($"PAPER dark=False draw={generated:F3} diffuse={sw.Elapsed.TotalMilliseconds-generated:F3}");
+        const string stem="PaperDay";
+        foreach(var row in new[]{("clear",clear),("diffuse",blur)})
+        {
+            string file=stem+"-"+row.Item1+".png";
+            var encoder=new System.Windows.Media.Imaging.PngBitmapEncoder();
+            encoder.Frames.Add(System.Windows.Media.Imaging.BitmapFrame.Create(row.Item2));
+            using(var output=new FileStream(file,FileMode.CreateNew,FileAccess.Write))encoder.Save(output);
+            var source=type.Assembly.GetManifestResourceStream("SpaceManager."+file);
+            bool embedded=source!=null;
+            using(var stream=source??File.OpenRead(file))
+            {
+                var decoded=System.Windows.Media.Imaging.BitmapFrame.Create(stream,System.Windows.Media.Imaging.BitmapCreateOptions.PreservePixelFormat,System.Windows.Media.Imaging.BitmapCacheOption.OnLoad);
+                var read=new System.Windows.Media.Imaging.FormatConvertedBitmap(decoded,PixelFormats.Pbgra32,null,0);
+                int width=clear.PixelWidth,height=clear.PixelHeight;
+                var a=new byte[width*height*4];var b=new byte[a.Length];
+                row.Item2.CopyPixels(a,width*4,0);read.CopyPixels(b,width*4,0);
+                Assert(read.PixelWidth==width && read.PixelHeight==height && a.SequenceEqual(b),"texture changed "+file);
+                var origins=type.GetField("Day",hidden).GetValue(null);
+                var surfaces=origins.GetType().GetProperty("Value").GetValue(origins);
+                var loaded=(System.Windows.Media.Imaging.BitmapSource)surfaces.GetType().GetField(row.Item1,priv).GetValue(surfaces);
+                loaded.CopyPixels(b,width*4,0);
+                Assert(a.SequenceEqual(b) && loaded.IsFrozen,"runtime mismatch");
+                Console.WriteLine($"MATCH file={file} exactBytes={a.Length} embedded={embedded} saved={Bytes(file)}");
             }
         }
     }

@@ -146,6 +146,8 @@ namespace SpaceManager
             bool invalid=!IsCombined && d?.Online==true && (d.IndexError!=null || d.NeedsCheck || d.Total<=0);
             if(section==null && invalid)
                 text=d.IndexError!=null?"上次索引未完成，请重新扫描":d.Total<=0?"容量待核对":"读数可能已过时，请刷新";
+            if(section==null && d?.Online==true && Host.Calculating(d.Id))
+                text="可用 "+Desk.Amount(d.Available)+"   ·   "+(unindexed?"分类计算中":"正在核对，显示上次结果");
             if(warn)text="剩余不足 10%   ·   "+text;
             MapCaption.SetResourceReference(TextBlock.ForegroundProperty,warn?"Red":"Dim");
             MapCaption.Margin=new Thickness(section==null?0:10,0,0,0);

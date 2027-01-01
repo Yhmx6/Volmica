@@ -217,7 +217,7 @@ namespace SpaceManager.Tests
             SynchronizationContext.SetSynchronizationContext(new DispatcherSynchronizationContext(Dispatcher.CurrentDispatcher));
             app.Resources.MergedDictionaries.Add(new ResourceDictionary{Source=new Uri("/"+typeof(MainWindow).Assembly.GetName().Name+";component/Theme.xaml", UriKind.Relative)});
             app.DispatcherUnhandledException+=(s,e)=>{ Console.Error.WriteLine("UI failure "+e.Exception);e.Handled=true;Failed++; };
-            Case("M18 • 旧版夜间设置与三套主题的独立明暗记忆",ThemePreferences);
+            Case("M18 • 旧版夜间设置与玻璃明暗记忆",ThemePreferences);
             var data=ReferenceData();
             AttachPreviewIcons(data);
             var db=new Store(Dir("分区图"));
@@ -285,7 +285,7 @@ namespace SpaceManager.Tests
                     Require(!Desk.Dark&&!db.Flag("night"));
                 });
                 Case("M19 • 换肤保留地图位置，玻璃光源不拦截点击或残留",()=>ThemeMap(win));
-                Case("M20 • 辅助功能切换主题和明暗，果冻按压与关闭动效",()=>ThemeInteraction(win));
+                Case("M20 • 辅助功能切换玻璃明暗模式",()=>ThemeInteraction(win));
                 Case("M10 • 主视图鼠标命中、比较切换和返回",()=>
                 {
                     view.SelectDrive("demo:C");win.ShowNavigation(true);Pump(100);

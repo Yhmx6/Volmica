@@ -11,6 +11,7 @@ namespace SpaceManager
     public partial class MainWindow
     {
         internal readonly FileIndex Index;
+        private readonly Dictionary<string,string> journalGaps=new(Info.CI);
         private readonly Dictionary<string,ChangeFeed> feeds=new Dictionary<string,ChangeFeed>(Info.CI);
         private const int IdleCheckMs=600,ActiveCheckMs=180;
         private readonly DispatcherTimer changeTimer=new DispatcherTimer{Interval=TimeSpan.FromMilliseconds(IdleCheckMs)};
@@ -73,7 +74,7 @@ namespace SpaceManager
             {
                 var disk=Data.Drive(p.Key);
                 if(disk?.Supported==true && Ntfs.Same(ScanRoot(disk),p.Value.Root))continue;
-                p.Value.Dispose();feeds.Remove(p.Key);
+                p.Value.Dispose();feeds.Remove(p.Key);journalGaps.Remove(p.Key);
                 if(disk!=null)disk.NeedsCheck=true;
             }
             foreach(var v in Data.Volumes.Where(v=>v.Supported && v.Generation>0))EnsureFeed(v);
@@ -261,6 +262,15 @@ namespace SpaceManager
             var failures=new List<string>();
             var published=new HashSet<string>();
             var touched=new List<ChangeFeed>();
+            if(request.Manual)
+            {
+                try
+                {
+                    foreach(var volume in before.Volumes.Where(v=>request.Covers(v) && v.Generation==0))
+                        Db.Toggle("index.pending."+volume.Id,true);
+                }
+                catch(Exception ex){Alert("无法记录待扫描范围，未开始扫描",ex);return;}
+            }
             var answer=await RunIndex(request,(ct,p)=>
             {
                 request.Outcome=RefreshOutcome.Failed;
@@ -288,8 +298,11 @@ namespace SpaceManager
                     bool committed=false;
                     try
                     {
+                        if(request.Manual)p.Report(new ProgressInfo{VolumeId=id,Stage="检查索引"});
                         string scope = ScanRoot(v);
                         bool full = request.Full || v.Generation==0 || v.IndexError!=null || !Ntfs.Same(v.IndexRoot,scope);
+                        string reason=request.Full?"完整重扫":v.Generation==0?"首次建立索引":v.IndexError!=null?
+                            "上次索引异常，完整重扫":full?"索引范围变化，完整重扫":"按目录通知刷新";
                         if (full && !request.Manual)
                             throw new IOException("当前没有可安全增量更新的索引，请按 F5 补齐。");
                         using var prefetch=!full && request.Early is { } ticket && feed.Current(ticket)?
@@ -315,18 +328,24 @@ namespace SpaceManager
                         if(!full && !continuous && (request.Manual || request.Resume))
                         {
                             var journalFolders=new HashSet<string>(Info.CI);
-                            continuous=!IsTest && ChangeJournal.Replay(v,Index,journalFolders,ct,out replayed);
-                            if(continuous)folders.UnionWith(journalFolders);
-                            else if(request.Manual)full=true;
+                            string gap="隔离样本不读取卷日志";
+                            continuous=!IsTest && ChangeJournal.Replay(v,Index,journalFolders,ct,out replayed,out gap);
+                            if(continuous)
+                            {
+                                reason="按变更日志刷新";
+                                folders.UnionWith(journalFolders);
+                            }
+                            else if(request.Manual){full=true;reason=gap+"，完整重扫";}
                             else
                             {
+                                Dispatcher.Invoke(()=>journalGaps[id]=gap);
                                 folders.UnionWith(Index.SpotChanges(v,ct));
                                 if(folders.Count==0 && Index.Pending(id).Length==0)continue;
                             }
                         }
                         if(!full && request.Manual && folders.Count==0)folders.Add(scope);
                         if(folders.Count>0)Index.MarkDirty(id,folders,request.Sequence,ct);
-                        p.Report(new ProgressInfo{Stage=full?"完整核对 "+v.Name:"更新变化位置",Detail="已完成 "+published.Count+" / "+targets.Length+" 个磁盘"});
+                        if(request.Manual)p.Report(new ProgressInfo{VolumeId=id,CompleteScan=full,ScanReason=reason,Stage=full?"完整核对 "+v.Name:"更新变化位置",Detail="已完成 "+published.Count+" / "+targets.Length+" 个磁盘"});
                         var watched=request.Origin==RefreshOrigin.Watcher && request.Early==null && continuous &&
                             folders.Count is >0 and <=3 ? initial.Where(x=>folders.Contains(x.Key))
                                 .ToDictionary(x=>x.Key,x=>x.Value,Info.CI) : null;
@@ -348,7 +367,14 @@ namespace SpaceManager
                         Dispatcher.Invoke(()=>
                         {
                             CheckFailures.Remove(id);
-                            if (request.Manual) ShowIndex(ready);
+                            if(full || continuous)journalGaps.Remove(id);
+                            if (request.Manual)
+                            {
+                                if(before.Drive(id)?.Generation==0)
+                                    Try(()=>Db.Toggle("index.pending."+id,false));
+                                FinishDisk(id,active);
+                                ShowIndex(ready);
+                            }
                             else PublishQuiet(ready,id,folders.ToArray());
                         }, request.Early!=null?DispatcherPriority.Normal:DispatcherPriority.Background);
                     }
@@ -371,8 +397,13 @@ namespace SpaceManager
                         feed.Lost();
                         string why = Info.ShortError(ex);
                         failures.Add(v.Name+" "+why);
-                        Dispatcher.Invoke(()=>SetCheckNote(id,"部分位置待核对",why));
-                        if(request.Manual)break;
+                        Dispatcher.Invoke(()=>
+                        {
+                            SetCheckNote(id,"部分位置待核对",why);
+                            if(request.Manual)FinishDisk(id,null,"需重试 · "+why);
+                        });
+                        // 卷间相互独立，某盘的失败不丢弃其他已确认目标。
+                        if(!request.Manual || ex is not (IOException or UnauthorizedAccessException))break;
                     }
                 }
                 request.Outcome=failures.Count==0?RefreshOutcome.Completed:RefreshOutcome.Failed;
@@ -402,7 +433,7 @@ namespace SpaceManager
                 int deferred = completed.Sum(v=>v.DeferredFolders);
                 if(deferred>0)Toast("已保留可读区域的索引，"+deferred+" 个变化目录尚未核对。稍后可按 F5。",true);
                 else if(completed.Any(v => v.CheckNote != "")) Toast("已发布可读范围，监听有缺口。请在扫描报告查看需要补充核对的卷。",true);
-                else Toast("已核对 "+string.Join("、",completed.Select(x=>x.Name))+"。"+(all?"不支持或离线的位置见扫描报告。":""));
+                else if(!scanReceipt)Toast("已核对 "+string.Join("、",completed.Select(x=>x.Name))+"。"+(all?"不支持或离线的位置见扫描报告。":""));
             }
             if(Current==PageId.Home)
             {

@@ -38,21 +38,30 @@ namespace SpaceManager
         internal async void ShowOwnership(string id,string label, bool showArtwork = false)
         {
             if(string.IsNullOrEmpty(id) || Privacy.Owner(id))return;
-            int ticket=++requestPanel;
             var host=new StackPanel();
-            var status=Ui.Explanation("正在核对本机索引…","Hint").AddTo(host);
             ShowPanel("归属详情",host,null,514,"owner:"+id);
+            await FillOwnership(id,label,host,host,showArtwork);
+        }
+        private async Task FillOwnership(string id,string label,StackPanel host,StackPanel page,bool showArtwork=false)
+        {
+            if(!Index.Exists)
+            {
+                Ui.Explanation("尚未建立文件索引，扫描后可查看归属详情。","Hint").Gap(16).AddTo(host);
+                return;
+            }
+            int ticket=++requestPanel;
+            Ui.Explanation("正在核对本机索引…","Hint").Gap(16).AddTo(host);
             try
             {
                 var list=await Task.Run(()=>Index.Connections(id));
-                if(shuttingDown || ticket!=requestPanel || PaneContent.Content!=host)return;
+                if(shuttingDown || ticket!=requestPanel || PaneContent.Content!=page || Privacy.Owner(id))return;
                 host.Children.Clear();
                 list.RemoveAll(x=>Privacy.Owner(x.Owner,x.Volume) || Privacy.Path(x.Volume,x.Path));
                 var owned=list.Where(x=>x.Owner==id).ToArray();
                 var associated=list.Where(x=>x.Owner!=id).ToArray();
                 var title=owned.FirstOrDefault()?.Title??Data.Get(id)?.Name??label;
                 var hero=new StackPanel();
-                if(owned.Any(x=>x.Category is Kind.Game or Kind.App))
+                if(host==page && owned.Any(x=>x.Category is Kind.Game or Kind.App))
                 {
                     var fallback=Ui.Glyph(ToolSymbol.Brand,28,"Accent").Gap(0,0,0,12);
                     var bar = new Grid();
@@ -65,17 +74,18 @@ namespace SpaceManager
                     AttachArtwork(bar,id,fallback,42);
                     ArtworkControls(id, bar, () => ShowOwnership(id, title, true)).AddTo(hero).IsExpanded = showArtwork;
                 }
-                else Ui.Explanation(title,"SectionTitle","Ink",19).AddTo(hero);
+                else if(host==page)Ui.Explanation(title,"SectionTitle","Ink",19).AddTo(hero);
                 long online=owned.Where(x=>Data.Drive(x.Volume)?.Online==true).Sum(x=>x.Bytes);
                 var scope = Ui.Text("在线占用", "Hint", "Sub").Help("已建立索引的在线磁盘合计，关联容量不重复计入。");
                 scope.VerticalAlignment = VerticalAlignment.Center;
-                Ui.Pair(Ui.Text(Info.Bytes(online), "PageTitle", "Ink", 28), scope).Gap(11).AddTo(hero);
+                if(owned.Length!=0)
+                    Ui.Pair(Ui.Text(Info.Bytes(online), "PageTitle", "Ink", 28), scope).Gap(11).AddTo(hero);
                 foreach(var byDisk in owned.GroupBy(x=>x.Volume))
                 {
                     var v=Data.Drive(byDisk.Key);
                     AddSummary(hero,(v?.Name??"历史磁盘")+(v?.Online==true?"":" · 离线"),Info.Bytes(byDisk.Sum(x=>x.Bytes)));
                 }
-                Ui.Card(hero,16).AddTo(host);
+                if(hero.Children.Count!=0)Ui.Card(hero,16).AddTo(host);
                 var links=owned.SelectMany(x=>x.Related.Split('|')).Where(x=>x!="" && x!=id).Distinct(Info.CI).ToArray();
                 if(links.Length>0)
                 {
@@ -108,7 +118,12 @@ namespace SpaceManager
                 if(associated.Length>0){Ui.Section("关联与共享 · 未重复计入").AddTo(host);Rows(associated,true);}
                 if(list.Count==0)Ui.Explanation("尚无已计量的文件位置。","Hint").Gap(16).AddTo(host);
             }
-            catch(Exception e){if(PaneContent.Content==host)status.Text="无法核对关联。"+Info.ShortError(e);}
+            catch(Exception e)
+            {
+                if(ticket!=requestPanel || PaneContent.Content!=page)return;
+                host.Children.Clear();
+                Ui.Explanation("无法核对关联。"+Info.ShortError(e),"Hint").AddTo(host);
+            }
         }
         private List<OwnerOption> Targets()
         {

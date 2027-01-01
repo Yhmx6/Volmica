@@ -26,7 +26,7 @@ namespace SpaceManager
             Func<CancellationToken, IProgress<ProgressInfo>, Snapshot> work)
         {
             if (request.Manual)
-                return await Run(request.Full ? "扫描全部磁盘" : "刷新磁盘", work, delayMs: request.Full ? 0 : 500,refresh:request);
+                return await Run(request.Full ? "扫描全部磁盘" : "刷新磁盘", work, delayMs: request.Full || Data.Volumes.Any(v=>request.Covers(v) && v.Generation==0) ? 0 : 500,refresh:request);
             if (shuttingDown || closeAfter) return null;
             if (silentIndex != null) throw new InvalidOperationException("目录核对已在进行。");
             using var cancel = silentIndex = new CancellationTokenSource();

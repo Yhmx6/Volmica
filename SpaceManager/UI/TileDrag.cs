@@ -141,7 +141,7 @@ namespace SpaceManager
         {
             EndCarry(Carry);
             dragging=tile;
-            if ((GelPane.Active || GlassArt.Active) && tile != null && !tile.Line && tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21)
+            if (GlassArt.Active && tile != null && !tile.Line && tile.Spot.Square.Width >= 21 && tile.Spot.Square.Height >= 21)
             {
                 BeginCarry(tile, p, false, press);
                 UpdateLiftTargets();
@@ -163,11 +163,11 @@ namespace SpaceManager
             var pane=new Grid();
             var blur=new Border{Background=glassSource,Margin=new Thickness(-12),Effect=new System.Windows.Media.Effects.BlurEffect{Radius=24,KernelType=System.Windows.Media.Effects.KernelType.Gaussian}};
             pane.Children.Add(blur);
-            pane.Children.Add(new Border{Background=Brush(Desk.Dark?"#E51A2335":"#E8FFFFFF"),Padding=new Thickness(13),Child=text});
+            pane.Children.Add(new Border{Background=Brush(Desk.Dark?"#E51C1C1C":"#E8FFFFFF"),Padding=new Thickness(13),Child=text});
             pane.Clip=new RectangleGeometry(new Rect(0,0,179,95),12,12);
             ghost=new Border
             {
-                Background=Brush("#0AFFFFFF"), BorderBrush=Brush(Desk.Dark?"#B8CDD9FF":"#F2FFFFFF"),
+                Background=Brush("#0AFFFFFF"), BorderBrush=Brush(Desk.Dark?"#B8FFFFFF":"#F2FFFFFF"),
                 BorderThickness=new Thickness(1.3), CornerRadius=new CornerRadius(13), Child=pane,Height=98,
                 Width=182,RenderTransform=new RotateTransform(-4),RenderTransformOrigin=new Point(.5,.5),
                 Effect=new System.Windows.Media.Effects.DropShadowEffect {Color=Brush("#182741").Color,ShadowDepth=7,BlurRadius=18,Opacity=.25}

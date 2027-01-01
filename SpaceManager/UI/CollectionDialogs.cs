@@ -65,8 +65,8 @@ namespace SpaceManager
                 var candidates=await Task.Run(()=>Index.ObjectEntries(data,summary,positions,token),token);
                 candidates.RemoveAll(Privacy.Hidden);
                 if(token.IsCancellationRequested || candidates.Count==0)return;
-                var save=Ui.Btn("加入合集",()=>ChooseCollection(candidates,candidates.Count==1,true),"Flat");
-                footer.Children.Insert(0,save.Gap(0,0,0,8));
+                var save=Ui.Btn("加入合集",()=>ChooseCollection(candidates,candidates.Count==1,true),"ObjectAction",ToolSymbol.Collection);
+                footer.Children.Insert(0,save);
                 OfferRelations(panel,summary,leaf,scope,candidates,token);
             }
             catch(Exception ex) when(ex is OperationCanceledException or Microsoft.Data.Sqlite.SqliteException || Discovery.Recoverable(ex)){}

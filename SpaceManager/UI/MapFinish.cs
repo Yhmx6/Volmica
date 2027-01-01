@@ -167,24 +167,28 @@ namespace SpaceManager
         {
             bool photo=finish.HasPicture;
             bool glass=GlassArt.Active;
-            // 长文本页只增加独立的对比层，切页不重解码、不改变地图的折射底图。
-            bool protectText=reading && finish.Custom;
-            readingVeil.Visibility=Ui.Show(protectText);
-            if(protectText)readingVeil.Background=MapPaint.Brush(Desk.Dark?"#98111B30":"#A6F6FAFF");
             // 染色与银边在上层绘制。单独拖动它们时保留背景和折射采样。
             var next=(finish.Mode,finish.Color,finish.Picture,finish.Blur,finish.FrostLevel,finish.Transparency,Desk.Dark,glass);
-            if(applied==next && paper.Background!=null)return;
+            if(applied==next && paper.Background!=null)
+            {
+                ReadingLayer(finish,reading);
+                return;
+            }
             if(applied.source!=finish.Picture || applied.dark!=Desk.Dark)
             {
                 captionSample=null;
+                photoShade=null;
                 captionUnavailable=false;
             }
             applied=next;
             opening=null;
             Background=Desk.Paper;
-            grain.Background=glass?FrostedPaper.Grain:null;
-            grain.Opacity=finish.FrostLevel*.01;
             paper.Background=finish.Paper();
+            // 默认深色和明确选取的纯黑不叠噪点，避免把纯色选择染成默认灰。
+            bool plainDark=Desk.Dark && (paper.Background==FrostedPaper.Night ||
+                paper.Background is SolidColorBrush solid && solid.Color==Colors.Black);
+            grain.Background=glass && !plainDark?FrostedPaper.Grain:null;
+            grain.Opacity=finish.FrostLevel*.01;
             int blur=photo?finish.Blur:0;
             blurAmount=blur;
             scatter=finish.FrostLevel*.01*Math.Sqrt(finish.Coating);
@@ -194,9 +198,10 @@ namespace SpaceManager
             else if(paper.Effect is not BlurEffect current || current.Radius!=blur)
                 paper.Effect=new BlurEffect{ Radius=blur,KernelType=KernelType.Gaussian };
             // 玻璃透明度只减弱板面着色和散射，底图及板间缝隙不跟着增白或变暗。
-            veil.Background=FrostedPaper.At(Desk.Dark,100);
+            veil.Background=Desk.Dark?Brushes.Black:FrostedPaper.At(false,100);
             veil.Opacity=finish.Veil;
             photoSource=photo;
+            ReadingLayer(finish,reading);
             diffuse=null;
         }
 
@@ -342,6 +347,113 @@ namespace SpaceManager
 
         internal GlassField GetLighting(bool resizing)=>resizing && field!=null?field:Lighting;
 
+        // 阅读页只调节壁纸上的黑色遮罩。较暗处保留色彩，亮处为正文留出对比度。
+        // 缩略图与标题栏取色共用，限制在内存内，不写入光照缓存。
+        private ImageBrush photoShade;
+        private static double ReadingAlpha(Color c)
+        {
+            double level=Math.Sqrt(Frost.Luminance(c));
+            return Math.Clamp(1-.25/Math.Max(.01,level),.30,.76);
+        }
+        private void ReadingLayer(MapFinish finish,bool reading)
+        {
+            bool protect=reading && finish.Custom;
+            readingVeil.Visibility=Ui.Show(protect);
+            if(!protect){readingVeil.Background=null;return;}
+            readingVeil.Margin=default;
+            readingVeil.Opacity=1;
+            if(!Desk.Dark)
+            {
+                readingVeil.Background=MapPaint.Brush("#A6F6FAFF");
+                return;
+            }
+            readingVeil.Background=Brushes.Black;
+            if(finish.Mode=="color")
+            {
+                readingVeil.Opacity=ReadingAlpha(finish.Swatch.Color);
+                return;
+            }
+            if(!finish.HasPicture){readingVeil.Opacity=0;return;}
+            if(!captionUnavailable)
+            {
+                try
+                {
+                    readingVeil.Margin=paper.Margin;
+                    readingVeil.Background=ReadingShade(finish.Picture);
+                    return;
+                }
+                catch(Exception ex)when(RenderFailure(ex))
+                {
+                    captionUnavailable=true;
+                }
+            }
+            readingVeil.Opacity=.74;
+        }
+
+        private ImageBrush ReadingShade(BitmapSource picture)
+        {
+            if(photoShade!=null)return photoShade;
+            var field=CaptionSample(picture);
+            const int n=SampleSide;
+            var alpha=new byte[n*n];
+            for(int y=0;y<n;y++)
+            for(int x=0;x<n;x++)
+            {
+                field.Sample((x+.5)/n,(y+.5)/n,out var b,out var g,out var r);
+                double amount=ReadingAlpha(Color.FromRgb((byte)r,(byte)g,(byte)b));
+                alpha[y*n+x]=(byte)Math.Round(255*Math.Max(.52,amount));
+            }
+            // 先扩展亮区再平滑。降低缩略图台阶和明暗交界的亮圈，只在换图时处理。
+            var peak=new byte[n*n];
+            var pixels=new byte[n*n*4];
+            const int radius=3;
+            for(int y=0;y<n;y++)
+            for(int x=0;x<n;x++)
+            {
+                byte value=0;
+                for(int j=Math.Max(0,y-radius);j<=Math.Min(n-1,y+radius);j++)
+                for(int i=Math.Max(0,x-radius);i<=Math.Min(n-1,x+radius);i++)
+                    value=Math.Max(value,alpha[j*n+i]);
+                peak[y*n+x]=value;
+            }
+            for(int y=0;y<n;y++)
+            for(int x=0;x<n;x++)
+            {
+                int sum=0,total=0;
+                for(int j=Math.Max(0,y-radius);j<=Math.Min(n-1,y+radius);j++)
+                for(int i=Math.Max(0,x-radius);i<=Math.Min(n-1,x+radius);i++)
+                {
+                    int weight=(radius+1-Math.Abs(i-x))*(radius+1-Math.Abs(j-y));
+                    sum+=weight*peak[j*n+i];total+=weight;
+                }
+                pixels[(y*n+x)*4+3]=(byte)((sum+total/2)/total);
+            }
+            // 保持原图逻辑宽高，和底图按同一 UniformToFill 裁切；窗口变化不重建遮罩。
+            var mask=BitmapSource.Create(n,n,96*n/picture.Width,96*n/picture.Height,
+                PixelFormats.Pbgra32,null,pixels,n*4);
+            mask.Freeze();
+            photoShade=new ImageBrush(mask){Stretch=Stretch.UniformToFill};
+            photoShade.Freeze();
+            return photoShade;
+        }
+
+        private const int SampleSide=96;
+        private GlassField CaptionSample(BitmapSource picture)
+        {
+            if(captionSample!=null)return captionSample;
+            var scene=new DrawingVisual();
+            var square=new Rect(0,0,SampleSide,SampleSide);
+            using(var dc=scene.RenderOpen())
+            {
+                dc.DrawRectangle(Desk.Paper,null,square);
+                dc.DrawImage(picture,square);
+            }
+            var thumb=new RenderTargetBitmap(SampleSide,SampleSide,96,96,PixelFormats.Pbgra32);
+            thumb.Render(scene);
+            thumb.Freeze();
+            return captionSample=new GlassField(thumb,new Size(1,1),1);
+        }
+
         // 取色依据是应用自己的底图。只保留一张内存缩略图，按 UniformToFill 的裁切坐标
         // 取样，窗口缩放不重复解码。地图的折射底片已压暗，不能直接用来判断文字反差。
         internal bool? BrightBehind(FrameworkElement label, Point at)
@@ -355,27 +467,12 @@ namespace SpaceManager
                PresentationSource.FromVisual(label)!=PresentationSource.FromVisual(this))return null;
             try
             {
-                if(captionSample==null)
-                {
-                    const int side=96;
-                    var scene=new DrawingVisual();
-                    var square=new Rect(0,0,side,side);
-                    using(var dc=scene.RenderOpen())
-                    {
-                        dc.DrawRectangle(Desk.Paper,null,square);
-                        dc.DrawImage(picture,square);
-                    }
-                    var thumb=new RenderTargetBitmap(side,side,96,96,PixelFormats.Pbgra32);
-                    thumb.Render(scene);
-                    thumb.Freeze();
-                    captionSample=new GlassField(thumb,new Size(1,1),1);
-                }
                 var point=label.TranslatePoint(at,this);
                 double w=ActualWidth,h=ActualHeight;
                 double zoom=Math.Max((w+2*blurAmount)/picture.Width,(h+2*blurAmount)/picture.Height);
                 double x=.5+(point.X-w*.5)/(picture.Width*zoom);
                 double y=.5+(point.Y-h*.5)/(picture.Height*zoom);
-                captionSample.Sample(x,y,out var b,out var g,out var r);
+                CaptionSample(picture).Sample(x,y,out var b,out var g,out var r);
                 return Frost.DarkInk(Color.FromRgb((byte)Math.Round(r),(byte)Math.Round(g),(byte)Math.Round(b)));
             }
             catch(Exception ex)when(RenderFailure(ex))
@@ -411,7 +508,7 @@ namespace SpaceManager
                 if(!shuttingDown && MapStyle==saved)Toast("背景图片暂时不可用，已显示主题背景。",true);
             }
         }
-        private static bool FatalPictureError(Exception ex)=>ex is OutOfMemoryException or StackOverflowException or AccessViolationException;
+        internal static bool FatalPictureError(Exception ex)=>ex is OutOfMemoryException or StackOverflowException or AccessViolationException;
         internal void SaveMapStyle(MapFinish finish)
         {
             var value=finish.Copy();

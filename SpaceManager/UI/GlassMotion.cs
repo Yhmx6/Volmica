@@ -17,7 +17,7 @@ namespace SpaceManager
             enabled && clientAnimation && !highContrast;
         internal bool MotionEnabled => CanAnimate(!Db.MotionDisabled,
             IsTest ? TestTimeline : SystemParameters.ClientAreaAnimation,SystemParameters.HighContrast);
-        internal bool SelectorMotion => (GlassArt.Active || GelPane.Active) && MotionEnabled;
+        internal bool SelectorMotion => GlassArt.Active && MotionEnabled;
         internal bool GlassMotion => GlassArt.Active && MotionEnabled;
 
         internal event Action ResetToolbar;
@@ -389,12 +389,12 @@ namespace SpaceManager
             }
             shade=new DrawingGroup{Opacity=0};
             using(var dc=shade.Open())
-                dc.DrawRectangle(MapPaint.Brush(Desk.Dark?"#52031123":"#2A192A46"),null,full);
+                dc.DrawRectangle(MapPaint.Brush(Desk.Dark?"#52000000":"#2A192A46"),null,full);
             edge=new DrawingGroup{Opacity=0};
             using(var dc=edge.Open())
             {
                 var rim=Appearance.Gradient(68,(0,"#E9FFFFFF"),(.47,"#3AF4FAFF"),(1,"#99CCE4FF"));
-                dc.DrawGeometry(null,new Pen(MapPaint.Brush(Desk.Dark?"#39010510":"#20213D75"),3.5),mask);
+                dc.DrawGeometry(null,new Pen(MapPaint.Brush(Desk.Dark?"#39000000":"#20213D75"),3.5),mask);
                 dc.DrawGeometry(null,new Pen(rim,1.25),mask);
             }
             var aperture=new RectAnimation(Closing?stage:compact,Closing?compact:stage,time){EasingFunction=curve};

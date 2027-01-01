@@ -250,7 +250,7 @@ namespace SpaceManager.Tests
                                 w.SetAppearance(dark);
                                 Pump(140);
                             Require(w.Frame.Background.IsFrozen && ReferenceEquals(w.Frame.Background,FrostedPaper.Get(dark)));
-                                Eq(((SolidColorBrush)w.Background).Color,dark?Colors.Black:Colors.White);
+                                Eq(((SolidColorBrush)w.Background).Color,dark?FrostedPaper.Night.Color:Colors.White);
                                 var controls=w.Home.Disks.Children.OfType<MapButton>().Where(b=>b.IsVisible).ToArray();
                                 Require(controls.Length>=3,"盘签不足");
                                 foreach(var b in controls)
@@ -436,8 +436,6 @@ namespace SpaceManager.Tests
                             w.SetAppearance(!dark);Pump();Require(Beam().Moving);
                             Require(ReferenceEquals(Beam().Fill,w.FindResource("MeterFill")) &&
                                 w.ProgressArea.Background is SolidColorBrush,"切换明暗后任务条仍在使用旧颜色");
-                            w.SetSkin(SkinKind.Gel);Pump();Require(!beam.Moving && Beam()==null);
-                            w.SetSkin(SkinKind.Glass);Pump();beam=Beam();Require(beam.Moving);
                             db.Toggle("disableMotion",true);w.UpdateProgressMotion();Require(!beam.Moving);
                             db.Toggle("disableMotion",false);w.UpdateProgressMotion();Require(beam.Moving);
                             Click(w.CancelWork);
@@ -457,9 +455,8 @@ namespace SpaceManager.Tests
                         bool original=Desk.Dark;
                         void CheckPreview(bool night)
                         {
-                            var choice=Descendants<RadioButton>(w.ContentArea).Single(b=>Equals(b.Tag,SkinKind.Glass));
-                            var picture=(DrawingImage)Descendants<Image>(choice).Single().Source;
-                            Require(picture.IsFrozen,"缩略图需可复用");
+                            var picture=(DrawingImage)Descendants<Image>(w.ContentArea).Single(x=>Equals(x.Tag,SkinKind.Glass)).Source;
+                        Require(picture.IsFrozen,"缩略图需可复用");
                             var brushes=((DrawingGroup)picture.Drawing).Children.OfType<GeometryDrawing>().Select(x=>x.Brush).ToList();
                             foreach(string key in Kind.Main.Concat(new[]{Kind.System}))
                                 Require(night ? brushes.OfType<SolidColorBrush>().Any(b=>b.Color==GlassLens.DarkTint(CategoryGlass.For(key,true).Accent,true,true))
@@ -470,7 +467,6 @@ namespace SpaceManager.Tests
                             w.Navigate(PageId.Personalization);Pump();
                             w.SetAppearance(true);Pump();CheckPreview(true);
                             w.SetAppearance(false);Pump();CheckPreview(false);
-                            w.SetSkin(SkinKind.Gel);Pump();CheckPreview(false);
                         }
                         finally{w.SetSkin(SkinKind.Glass);w.SetAppearance(original);w.Navigate(PageId.Home);}
                     });

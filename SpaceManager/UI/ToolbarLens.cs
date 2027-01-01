@@ -114,8 +114,8 @@ namespace SpaceManager
                 dc.DrawRoundedRectangle(sample,null,box,radius,radius);
                 dc.Pop();
             }
-            var film=MapPaint.Brush(Desk.Dark?"#384F81AC":"#63FFFFFF");
-            var edge=MapPaint.Brush(Desk.Dark?"#66C4EDFF":"#AFFCFFFF");
+            var film=MapPaint.Brush(Desk.Dark?"#38888888":"#63FFFFFF");
+            var edge=MapPaint.Brush(Desk.Dark?"#66EEEEEE":"#AFFCFFFF");
             dc.DrawRoundedRectangle(film,MapPaint.Outline(edge,.85),box,radius,radius);
             dc.Pop();
             return 1+Math.Min(.09,value*.069);

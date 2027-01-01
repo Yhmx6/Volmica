@@ -154,6 +154,8 @@ namespace SpaceManager
                 if(d.IndexError!=null)Ui.Explanation(d.IndexError,"Body","Red").Gap(5).AddTo(panel);
                 Changes(panel,d.Changes);
             }
+            if(journalGaps.TryGetValue(d.Id,out var gap))
+                Ui.Explanation(gap+"，暂时只补查部分目录。可按 F5 核对原盘。").Gap(7).AddTo(panel);
             if(CheckFailures.TryGetValue(d.Id,out var why))Ui.Explanation(why,"Body","Red").Gap(7).AddTo(panel);
             if(own!=null)
             {

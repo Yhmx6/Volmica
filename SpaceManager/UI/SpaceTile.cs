@@ -18,6 +18,8 @@ namespace SpaceManager
         internal bool IconDeferred { get; private set; }
         public TileSpot Spot { get; private set; }
         public bool Linked, Muted, Matched, Selected;
+        private bool ShowStateEdge=>IsKeyboardFocused || Linked || Selected || Matched || SystemParameters.HighContrast;
+        private Brush StateEdge=>IsKeyboardFocused?Desk.FocusEdge:Desk.SelectionEdge;
         private ImageSource logo;
         internal Action ArtChanged;
         private readonly Brush accent;
@@ -191,15 +193,14 @@ namespace SpaceManager
         {
             var art=new DrawingGroup();
             var tint=new SolidColorBrush(GlowColor);
-            bool gilt=Appearance.Skin==SkinKind.Gilt;
-            bool night=gilt ? Paper()%2==0 : Desk.Dark;
-            var baseColor=night?"#11213D":"#F5FAFF";
-            var high=Mix(tint,gilt?.07:night?.33:.18,baseColor);
-            var low=Mix(tint,gilt?.12:night?.58:.44,baseColor);
+            bool night=Desk.Dark;
+            var baseColor=night?"#171717":"#F5FAFF";
+            var high=Mix(tint,night?.33:.18,baseColor);
+            var low=Mix(tint,night?.58:.44,baseColor);
             var ink=night ? Brushes.White : Brush("#111D32");
             using(var dc=art.Open())
             {
-                double r=gilt?2:14;
+                double r=14;
                 var rect=new Rect(.8,.8,54.4,54.4);
                 dc.DrawRoundedRectangle(Fade(high,low,67),Outline(Brush(night?"#708DB2CE":"#9DFBFFFF"),1.4),rect,r,r);
                 if(visualEntry!=null || logo==null && string.IsNullOrEmpty(Node.Leaf?.Mark))
@@ -249,7 +250,7 @@ namespace SpaceManager
                 }
                 else
                 {
-                    bool darkPaper=Appearance.Skin==SkinKind.Gilt ? Paper()%2==0 : Desk.Dark;
+                    bool darkPaper=Desk.Dark;
                     var backing=OriginalAppArt ? frost?.IconLight(darkPaper) : null;
                     if(backing==null && !Overview && !Tail && !SystemParameters.HighContrast)
                         backing=IconContrast.Support(logo,darkPaper);
@@ -279,7 +280,7 @@ namespace SpaceManager
         {
             if (w < 50 || h<14) return;
             if (hot)
-                dc.DrawRoundedRectangle(Desk.Dark?Brush("#23384A"):Mix(tint,.12), IsKeyboardFocused || Selected ? Outline(tint) : null,new Rect(1,1,w-2,h-2),6,6);
+                dc.DrawRoundedRectangle(Desk.Dark?Desk.Subtle:Mix(tint,.12), ShowStateEdge ? Outline(StateEdge) : null,new Rect(1,1,w-2,h-2),6,6);
             var file = Node.Leaf.File;
             double iconSide = Math.Min(32,h-10);
             if (iconSide>0)
@@ -331,7 +332,7 @@ namespace SpaceManager
             if(w<2 || h<2)return;
             var r=new Rect((ActualWidth-w)/2,(ActualHeight-h)/2,w,h);
             double radius=GlassArt.Corner(r);
-            dc.DrawRoundedRectangle(Brush(Desk.Dark?"#BE1D3249":"#C8E6F3FB"),null,r,radius,radius);
+            dc.DrawRoundedRectangle(Brush(Desk.Dark?"#BE303030":"#C8E6F3FB"),null,r,radius,radius);
             if(w<38 || h<22)return;
             double y=r.Top+h*.5;
             if(h>=44)Write(dc,Node.Name,r.Left+4,y-9,w-8,Math.Min(15,w*.16),Desk.Ink,ppd,Strong,TextAlignment.Center);

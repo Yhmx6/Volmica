@@ -19,9 +19,17 @@ namespace SpaceManager.Tests
             app.DispatcherUnhandledException+=(s,e)=>{Console.Error.WriteLine("UI failure "+e.Exception);e.Handled=true;Failed++;};
             return app;
         }
-        private static void OpenObjectFolder(MainWindow window,string label="查看目录")
+        private static void OpenObjectFolder(MainWindow window,string label=null)
         {
             Require(window.Shade.IsVisible && window.PaneTitle.Text=="空间详情" && window.Drawer.HorizontalAlignment==HorizontalAlignment.Center);
+            if(label==null)
+            {
+                // 站内下钻使用“所在位置”行。底栏的打开文件夹单独测试，禁止实际唤起资源管理器。
+                System.Windows.Controls.Button Position()=>Descendants<System.Windows.Controls.Button>(window.PaneContent)
+                    .FirstOrDefault(b=>b.IsEnabled && System.Windows.Automation.AutomationProperties.GetName(b).StartsWith("查看位置 "));
+                SpinUntil(()=>Position()!=null);
+                Click(Position());return;
+            }
             var go=Descendants<System.Windows.Controls.Button>(window.PaneFoot).Single(b=>
                 System.Windows.Automation.AutomationProperties.GetName(b)==label);
             Click(go);

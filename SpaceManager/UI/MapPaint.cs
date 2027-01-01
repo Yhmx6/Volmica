@@ -13,10 +13,8 @@ namespace SpaceManager
     {
         private static readonly Typeface sans = new Typeface(new FontFamily("Segoe UI, Microsoft YaHei UI, Microsoft YaHei"), FontStyles.Normal, FontWeights.Normal, FontStretches.Normal);
         private static readonly Typeface semibold = new Typeface(sans.FontFamily, FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal);
-        private static readonly Typeface roman = new Typeface("Cambria, SimSun, Microsoft YaHei UI");
-        private static readonly Typeface title = new Typeface(roman.FontFamily, FontStyles.Normal, FontWeights.Bold, FontStretches.Normal);
-        internal static Typeface Body => Appearance.Skin==SkinKind.Gilt ? roman : sans;
-        internal static Typeface Strong => Appearance.Skin==SkinKind.Gilt ? title : semibold;
+        internal static Typeface Body => sans;
+        internal static Typeface Strong => semibold;
         internal static readonly Typeface Symbols = new Typeface("Segoe MDL2 Assets");
         private static readonly Dictionary<string, SolidColorBrush> cache = new Dictionary<string, SolidColorBrush>(StringComparer.Ordinal);
         internal static SolidColorBrush Brush(string hex)
@@ -185,6 +183,9 @@ namespace SpaceManager
             VisualTree = new FrameworkElementFactory(typeof(Border))
         };
         public Action<DrawingContext, double, double, double> Draw;
+        // 摘要和容量卡仍是按钮。只缩放绘制内容，命中矩形与布局保持不变。
+        internal PressFeedback TileFeedback {get;private set;}
+        internal void UseTileFeedback()=>TileFeedback??=new PressFeedback(this,true);
         internal ToolbarFeedback Lens {get;private set;}
         internal void UseLens()=>Lens??=new ToolbarFeedback(this,this);
         internal bool Magnify(DrawingContext dc,double w,double h)
@@ -225,12 +226,17 @@ namespace SpaceManager
             if (ActualWidth < 1 || ActualHeight < 1)
                 return;
             dc.DrawRectangle(Brushes.Transparent, null, new Rect(RenderSize));
+            if(TileFeedback!=null)dc.PushTransform(TileFeedback.Scale);
             Draw?.Invoke(dc, ActualWidth, ActualHeight, VisualTreeHelper.GetDpi(this).PixelsPerDip);
+            if(TileFeedback!=null)dc.Pop();
         }
         protected override void OnPropertyChanged(DependencyPropertyChangedEventArgs args)
         {
             base.OnPropertyChanged(args);
-            if (args.Property == IsPressedProperty && IsLoaded) InvalidateVisual();
+            if(!IsLoaded)return;
+            if(args.Property==IsPressedProperty)InvalidateVisual();
+            if(args.Property==IsPressedProperty || args.Property==IsMouseOverProperty)
+                TileFeedback?.Aim(IsMouseOver,IsPressed);
         }
         protected override void OnMouseEnter(MouseEventArgs e) { base.OnMouseEnter(e); InvalidateVisual(); }
         protected override void OnMouseLeave(MouseEventArgs e) { base.OnMouseLeave(e); InvalidateVisual(); }

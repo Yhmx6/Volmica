@@ -20,30 +20,14 @@ namespace SpaceManager.Tests
             {
                 Eq(Appearance.Skin, SkinKind.Glass);
                 Require(!Desk.Dark, "旧版浅色选择被新库默认值覆盖");
-                win.SetSkin(SkinKind.Gel);
-                Require(!Desk.Dark);
                 win.SetAppearance(true);
-                win.SetSkin(SkinKind.Gilt);
-                Require(!Desk.Dark, "新主题沿用了上一主题的深色");
-                win.SetAppearance(true);
-                win.SetSkin(SkinKind.Glass);
-                Require(!Desk.Dark, "首次切换时丢失了旧版 night");
-                win.SetSkin(SkinKind.Gel);
-                Require(Desk.Dark, "未恢复果冻主题的深色");
-                win.SetAppearance(false);
-                win.SetSkin(SkinKind.Gilt);
-                Require(Desk.Dark, "修改果冻主题时覆盖了英式印金主题");
             }
             finally { win.ForceExit(); Pump(); }
 
             Appearance.Apply(SkinKind.Glass, false);
             using var reopened = new Store(directory);
             Appearance.Load(reopened);
-            Eq(Appearance.Skin, SkinKind.Gilt);
-            Require(Desk.Dark && reopened.Flag("night"), "重开后当前明暗或兼容键错误");
-            Require(!Appearance.PreferredDark(reopened, SkinKind.Glass));
-            Require(!Appearance.PreferredDark(reopened, SkinKind.Gel));
-            Require(Appearance.PreferredDark(reopened, SkinKind.Gilt));
+            Require(Desk.Dark && Appearance.Skin==SkinKind.Glass);
         }
 
         private static void ThemeInteraction(MainWindow win)
@@ -54,11 +38,6 @@ namespace SpaceManager.Tests
             {
                 win.Navigate(PageId.Personalization);
                 Pump();
-                var gel=Descendants<RadioButton>(win.ContentArea).Single(b=>Equals(b.Tag,SkinKind.Gel));
-                var select=(ISelectionItemProvider)new RadioButtonAutomationPeer(gel).GetPattern(PatternInterface.SelectionItem);
-                select.Select();
-                Eq(Appearance.Skin,SkinKind.Gel);
-                Eq(win.Db.Get("skin"),"Gel");
                 void SelectMode(bool night)
                 {
                     var box=Descendants<RadioButton>(win.ContentArea)
@@ -70,25 +49,11 @@ namespace SpaceManager.Tests
                 bool dark=Desk.Dark;
                 SelectMode(!dark);
                 Eq(Desk.Dark,!dark);
-                Eq(win.Db.Flag("night.Gel"),!dark);
+                Eq(win.Db.Flag("night.Glass"),!dark);
                 SelectMode(dark);
                 Eq(Desk.Dark,dark);
                 win.Navigate(PageId.Home);
                 Pump();
-                var tile=win.Home.Surface.Map.Tiles.First();
-                var press=typeof(SpaceTile).GetProperty("IsPressed").GetSetMethod(true);
-                var depth=(DependencyProperty)typeof(SpaceTile).GetField("PressDepthProperty",
-                    BindingFlags.NonPublic|BindingFlags.Static).GetValue(null);
-                foreach(bool off in new[]{false,true})
-                {
-                    win.Db.Toggle("disableMotion",off);
-                    press.Invoke(tile,new object[]{true});
-                    Pump(170);
-                    Eq((double)tile.GetValue(depth),off || !SystemParameters.ClientAreaAnimation || SystemParameters.HighContrast?0d:1d);
-                    press.Invoke(tile,new object[]{false});
-                    Pump(285);
-                    Eq((double)tile.GetValue(depth),0d);
-                }
             }
             finally
             {
@@ -128,9 +93,9 @@ namespace SpaceManager.Tests
                 Eq(Lit(), !SystemParameters.HighContrast, "玻璃光源和高对比度设置不符");
                 var hit = win.InputHitTest(map.TranslatePoint(point, win)) as DependencyObject;
                 Require(Ui.Parent<MapButton>(hit) == tile, "光源遮挡了地图按钮");
-                foreach (var skin in new[] { SkinKind.Gel, SkinKind.Gilt, SkinKind.Glass })
+                foreach (var skin in new[] { SkinKind.Glass })
                 {
-                    win.SetSkin(skin);
+                    win.SetAppearance(!Desk.Dark);
                     Pump();
                     Eq(Appearance.Skin, skin);
                     Eq(view.Selected, "demo:C");
@@ -143,12 +108,12 @@ namespace SpaceManager.Tests
                 }
                 map.Light.SetPointer(null);
                 Require(!Lit(), "清空指针后仍有光源");
-                foreach (var skin in new[] { SkinKind.Gel, SkinKind.Gilt, SkinKind.Glass })
+                foreach (var skin in new[] { SkinKind.Glass })
                 {
                     win.Navigate(PageId.Personalization);Pump();
                     Eq(win.Current, PageId.Personalization);
                     ClickTab(Descendants<RadioButton>(win.ContentArea)
-                        .Single(b => b.GroupName == "SkinChoice" && Equals(b.Tag, skin)));
+                        .Single(b => b.GroupName == "ModeChoice" && Equals(b.Content,Desk.Dark?"浅色":"深色")));
                     Eq(Appearance.Skin, skin);
                     ClickTab(win.HomeNav);
                     Eq(win.Current, PageId.Home);

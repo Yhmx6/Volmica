@@ -4,7 +4,7 @@ using System.Windows.Media;
 
 namespace SpaceManager
 {
-    internal enum SkinKind { Glass, Gel, Gilt }
+    internal enum SkinKind { Glass }
 
     internal sealed partial class Store
     {
@@ -36,13 +36,10 @@ namespace SpaceManager
         }
         internal static (SkinKind Skin,bool Dark) ReadTheme(Store db)
         {
-            var skin = db.Get("skin") switch
-            {
-                nameof(SkinKind.Gel) => SkinKind.Gel,
-                nameof(SkinKind.Gilt) => SkinKind.Gilt,
-                _ => SkinKind.Glass
-            };
-            return (skin,db.Flag("night",PreferredDark(db,skin)));
+            // 旧库可能只有原主题自己的明暗键。只在读取时回退，壁纸及旧版偏好原样保留。
+            var old=db.Get("skin");
+            bool fallback=old is "Gel" or "Gilt" ? db.Flag("night."+old,false) : PreferredDark(db,SkinKind.Glass);
+            return (SkinKind.Glass,db.Flag("night",fallback));
         }
 
         internal static SolidColorBrush Raw(string color)
@@ -115,7 +112,6 @@ namespace SpaceManager
         {
             Skin = skin;
             Desk.Dark = dark;
-            bool gel = skin == SkinKind.Gel, gilt = skin == SkinKind.Gilt;
             var resources = Application.Current.Resources;
             void Set(string key, string value) => resources[key] = Raw(value);
             void Alias(string key, string names)
@@ -143,66 +139,42 @@ namespace SpaceManager
                 paper = Raw(surface).Color;
             }
 
-            if (gel && !dark)
-                Palette("#EAF1FA", "#FCFDFF", "#12253D", "#304965", "#49637D", "#C5D4E7",
-                    "#DEE9F5", "#005A80", "#D5EDF9", "#DEF2FF", "#0084A4", "#00698F", "#005580");
-            else if (gel)
-                Palette("#101929", "#1D2A40", "#EFF8FF", "#D2E5F7", "#B6CFE7", "#3F526C",
-                    "#293950", "#7CE2FF", "#184664", "#2B425C", "#44CAEB", "#04628C", "#037399");
-            else if (gilt && !dark)
-                Palette("#F2EDE3", "#FFFCF5", "#172442", "#334062", "#5F5F67", "#D7C9AF",
-                    "#F0EADC", "#1F335A", "#EBDFBD", "#F7F0DE", "#AA812D", "#1F335A", "#304975");
-            else if (gilt)
-                Palette("#101932", "#1C2948", "#FFF7E6", "#E8E0CE", "#CEC8C1", "#5A5770",
-                    "#293755", "#F2D58A", "#423B36", "#333953", "#DAB562", "#304772", "#405988");
-            else if (dark)
-                Palette("#000000", "#171719", "#FAFAFB", "#DDDEE0", "#C0C2C7", "#434347",
-                    "#232326", "#75DEFF", "#184354", "#343439", "#56D2EF", "#176688", "#1A7890");
+            if (dark)
+                Palette(SystemParameters.HighContrast?"#000000":FrostedPaper.NightBase, "#222222", "#F5F5F5", "#D8D8D8", "#BDBDBD", "#505050",
+                    "#242424", "#75DEFF", "#184354", "#353535", "#56D2EF", "#176688", "#1A7890");
             else
                 Palette("#FFFFFF", "#FFFFFF", "#131417", "#35383C", "#51555C", "#C7C8CC",
                     "#F1F1F3", "#006186", "#DBEFF6", "#EEEEF1", "#157C96", "#155D83", "#0D4A72");
 
             resources["BoardPattern"] = BoardPattern((Brush)resources["Base"], (Brush)resources["Edge"]);
             Set("SpaceDecrease", dark ? "#86E0AE" : "#197053");
-            Set("ModalWash", dark ? "#82051021" : gilt ? "#5215213D" : gel ? "#48203A5B" : "#50162F4D");
-            Set("WelcomeWash", dark ? "#AD051022" : gilt ? "#76162241" : gel ? "#6A1B3759" : "#72152F4D");
-            Set("ModalShadow", gilt ? "#50152546" : gel ? "#49204A78" : "#4E0D243F");
-            resources["ShadowColor"] = Raw(gilt ? "#151F3B" : gel ? "#234B72" : "#0B1C34").Color;
+            Set("ModalWash", dark ? "#82000000" : "#50162F4D");
+            Set("WelcomeWash", dark ? "#AD000000" : "#72152F4D");
+            Set("ModalShadow", "#4E0D243F");
+            resources["ShadowColor"] = Raw("#0B1C34").Color;
             Set("Red", dark ? "#FFB7AD" : "#A33028");
             Set("DangerWash", dark ? "#45282D" : "#FFF2EE");
             Set("DangerEdge", dark ? "#AE6964" : "#DCA49D");
             Set("Ochre", dark ? "#FFD899" : "#884C10");
-            Set("ToastSurface", gilt ? "#23345A" : gel ? "#16476B" : "#123855");
+            Set("ToastSurface", "#123855");
             Set("ToastWarning", "#883C2A");
-            Set("ToastInk", gilt ? "#FFF6E3" : "#FFFFFF");
-            Set("Thumb", dark ? (gilt ? "#878084" : "#60809C") : (gilt ? "#B6A990" : "#93ACC3"));
-            resources["ButtonRadius"] = new CornerRadius(gilt ? 1 : gel ? 17 : 7);
-            resources["PanelRadius"] = new CornerRadius(gilt ? 2 : gel ? 18 : 11);
-            resources["TagRadius"] = new CornerRadius(gilt ? 0 : gel ? 8 : 4);
-            resources["HeadingFont"] = gilt ? new FontFamily("Cambria, SimSun, Microsoft YaHei UI") : resources["UiFont"];
+            Set("ToastInk", "#FFFFFF");
+            Set("Thumb", dark ? "#60809C" : "#93ACC3");
+            resources["ButtonRadius"] = new CornerRadius(7);
+            resources["PanelRadius"] = new CornerRadius(11);
+            resources["TagRadius"] = new CornerRadius(4);
+            resources["HeadingFont"] = resources["UiFont"];
 
-            resources["PanelSurface"] = gilt
-                ? Gradient(35, (0, dark ? "#1F2C4D" : "#FFFCF6"), (1, dark ? "#18233F" : "#F9F4E8"))
-                : gel
-                ? Gradient(63, (0, dark ? "#27354D" : "#FEFFFF"), (.5, dark ? "#1C2A41" : "#F6FAFF"), (1, dark ? "#1B283F" : "#F4F8FE"))
-                : Gradient(65, (0, dark ? "#E61C3550" : "#FAFFFFFF"), (1, dark ? "#D413243D" : "#D9EFF8FE"));
+            resources["PanelSurface"] = Gradient(65, (0, dark ? "#E6262626" : "#FAFFFFFF"), (1, dark ? "#D4141414" : "#D9EFF8FE"));
             // 对话框下方可能有高饱和度的地图，使用不透底的表面保证文字对比度。
             resources["DialogSurface"] = skin == SkinKind.Glass
-                ? Gradient(65, (0, dark ? "#1C3550" : "#FFFFFF"), (1, dark ? "#13243D" : "#EFF8FE"))
+                ? Gradient(65, (0, dark ? "#262626" : "#FFFFFF"), (1, dark ? "#141414" : "#EFF8FE"))
                 : resources["PanelSurface"];
-            resources["PanelEdge"] = gilt
-                ? Gradient(35, (0, "#B48A3D"), (.35, "#E0C68C"), (.7, "#A98444"), (1, "#D3BB85"))
-                : gel
-                ? Gradient(61, (0, dark ? "#7589AFC9" : "#DDFFFFFF"), (.45, dark ? "#394171A3" : "#474091B6"), (1, dark ? "#3E9394C4" : "#3E747FB0"))
-                : Gradient(90, (0, dark ? "#506D86" : "#FFFFFF"), (1, dark ? "#294460" : "#B6CDDE"));
-            resources["ControlSurface"] = gel
-                ? Gradient(72, (0, dark ? "#C8425069" : "#DBFFFFFF"), (.55, dark ? "#A936465B" : "#D1F6FAFF"), (1, dark ? "#A82C4058" : "#CEE9F3FF"))
-                : resources["Paper"];
-            resources["ActionSurface"] = gel
-                ? Gradient(73, (0, "#0C7699"), (.52, "#006A95"), (1, "#00578A"))
-                : resources["Action"];
-            resources["ActionEdge"] = gilt ? resources["PanelEdge"] : resources["Action"];
-            resources["ActionStripe"] = gilt ? resources["Trim"] : Brushes.Transparent;
+            resources["PanelEdge"] = Gradient(90, (0, dark ? "#666666" : "#FFFFFF"), (1, dark ? "#383838" : "#B6CDDE"));
+            resources["ControlSurface"] = resources["Paper"];
+            resources["ActionSurface"] = resources["Action"];
+            resources["ActionEdge"] = resources["Action"];
+            resources["ActionStripe"] = Brushes.Transparent;
             resources["WindowLight"] = resources["Base"];
             resources["MenuSurface"] = resources["Paper"];
             resources["Field"] = resources["Sheet"] = resources["Paper"];
@@ -219,18 +191,28 @@ namespace SpaceManager
                 if(!deferPaper)resources["WindowLight"]=FrostedPaper.Get(dark);
                 resources["BoardPattern"] = BoardPattern(Brushes.Transparent,(Brush)resources["Hairline"]);
             }
+            // 状态轮廓独立于操作强调色。键盘焦点比普通选中更清晰。
+            resources["FocusEdge"]=SystemParameters.HighContrast?SystemColors.HighlightBrush:Raw(dark?"#F5F5F5":"#242424");
+            resources["SelectionEdge"]=SystemParameters.HighContrast?SystemColors.HighlightBrush:Raw(dark?"#A6FFFFFF":"#80000000");
             resources["QuietInk"]=resources[GlassArt.Active?"Ink":"Sub"];
+            // 选中的标签和操作链接不再共用字色。浮动选中块需要压住亮壁纸。
+            bool nightGlass=dark && GlassArt.Active;
+            resources["FileInfo"]=resources[nightGlass?"Sub":"Accent"];
+            resources["OptionInk"]=nightGlass?Brushes.White:resources["Accent"];
+            resources["OptionMark"]=nightGlass?Raw("#D6FFFFFF"):Brushes.Transparent;
+            resources["SliderFill"]=nightGlass?Raw("#83BAFF"):resources["Action"];
+            resources["SliderRail"]=nightGlass?Raw("#5E5E60"):resources["Edge"];
             resources["SegmentSurface"]=GlassArt.Active?Brushes.Transparent:resources["Paper"];
             resources["SegmentEdge"]=GlassArt.Active?Brushes.Transparent:resources["Edge"];
             resources["FileFace"]=resources[GlassArt.Active?"PanelSurface":"Paper"];
             resources["ContentEdge"]=GlassArt.Active?Brushes.Transparent:resources["PanelEdge"];
             resources["FileEdge"]=GlassArt.Active?Brushes.Transparent:resources["Edge"];
-            resources["SegmentRail"]=GlassArt.Active?Raw(dark?"#AB192F49":"#97DBE8F8"):resources["Pale"];
-            resources["GroupSurface"] = gel || gilt || SystemParameters.HighContrast ? resources["Paper"] :
+            resources["SegmentRail"]=GlassArt.Active?Raw(dark?"#CA161616":"#97DBE8F8"):resources["Pale"];
+            resources["GroupSurface"] = SystemParameters.HighContrast ? resources["Paper"] :
                 resources["PanelSurface"];
-            Set("SwitchOn", gilt ? (dark ? "#8E6727" : "#23395F") : gel ? (dark ? "#057C9E" : "#007996") : dark ? "#1479ED" : "#0867D7");
-            resources["FileRadius"]=new CornerRadius(GlassArt.Active || GelPane.Active ? 15 : gilt ? 2 : 10);
-            Alias("Accent", "Green Edge_428BD4 Text_2059AB Text_206CE0 Edge_92C1B7 Edge_319981 Edge_338A7C");
+            Set("SwitchOn", nightGlass ? "#2079DE" : dark ? "#1479ED" : "#0867D7");
+            resources["FileRadius"]=new CornerRadius(GlassArt.Active ? 15 : 10);
+            Alias("Accent", "Green Text_2059AB Text_206CE0");
             Alias("Ink", "Text_283D55 Text_1E344D");
             Alias("Sub", "Text_3C5875");
             Alias("Dim", "Text_83999E Text_8A9DA1 Text_80AC9F Text_79A89D");

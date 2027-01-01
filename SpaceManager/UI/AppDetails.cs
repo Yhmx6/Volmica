@@ -211,6 +211,8 @@ namespace SpaceManager
                 .Where(s => !string.IsNullOrWhiteSpace(s))), "Hint").Gap(3).AddTo(names);
             Grid.SetColumn(names, 1);
             heading.Children.Add(names);
+            bool combined=objectParent!=null && Info.CI.Equals(objectParent.Owner,a.Id);
+            if(!combined && initialPage==4)initialPage=0;
             int currentPage = initialPage;
             ArtworkControls(a.Id, heading, () => InspectApp(a, currentPage, true)).AddTo(sheet).IsExpanded = showArtwork;
             if(readOnly)Ui.Explanation("此应用的偏好无法核实。已保留原记录，暂时关闭偏好编辑和使用历史显示，请先核对备份。","Body","Ochre").Gap(7).AddTo(sheet);
@@ -218,9 +220,10 @@ namespace SpaceManager
                 Ui.Explanation("已核实 WorkBuddy 的分享组件。主程序的安装状态需要另行确认，工作资料和模型独立计量并保留。").Gap(7).AddTo(sheet);
             var segments = new System.Windows.Controls.Primitives.UniformGrid { Rows = 1 };
             new Border { Style = Ui.Style("SegmentBox"), Child = SelectionRail.Group(segments), HorizontalAlignment = HorizontalAlignment.Stretch }.Gap(14, 3).AddTo(sheet);
-            var pages = new StackPanel[4];
-            var tabs = new RadioButton[4];
-            var titles = new[] { "空间占用", "位置明细", "分类", "使用与管理" };
+            var titles = combined ? new[]{"占用","位置","分类","应用管理","归属详情"} :
+                new[] { "空间占用", "位置明细", "分类", "使用与管理" };
+            var pages = new StackPanel[titles.Length];
+            var tabs = new RadioButton[titles.Length];
             for (int i = 0; i < titles.Length; i++)
             {
                 int index = i;
@@ -303,7 +306,9 @@ namespace SpaceManager
                 }
             }
             if(Data.Volumes.Any(x=>x.Generation>0))
-                Ui.DetailLink("关联项目与共享占用", () => ShowOwnership(a.Id, a.Name)).AddTo(content);
+                Ui.DetailLink("关联项目与共享占用", () =>{
+                    if(combined)tabs[4].IsChecked=true;else ShowOwnership(a.Id,a.Name);
+                }).AddTo(content);
             var metadata = new StackPanel();
             if (!string.IsNullOrWhiteSpace(a.Publisher)) Ui.Fact("发布者", a.Publisher).AddTo(metadata);
             var origin = string.IsNullOrEmpty(a.SteamId) ? a.Source : "游戏平台登记";
@@ -447,7 +452,8 @@ namespace SpaceManager
             }
             else
                 Ui.Btn(a.SteamId != "" ? "前往游戏平台管理" : "系统卸载入口", () => Uninstall(a)).AddTo(footer);
-            ShowPanel("应用详情", sheet, footer, 474, "app:" + a.Id);
+            ShowPanel(combined?"应用管理与归属":"应用详情",sheet,footer,combined?520:474,"app:"+a.Id);
+            if(combined)_=FillOwnership(a.Id,a.Name,pages[4],sheet);
             PaneFoot.Visibility = Ui.Show(currentPage == 3);
         }
         private static void RequireVolume(RootInfo r)

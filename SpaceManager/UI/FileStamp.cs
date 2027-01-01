@@ -52,8 +52,7 @@ namespace SpaceManager
             var item=new DrawingGroup();
             using(var dc=item.Open())
             {
-                bool gilt=Appearance.Skin==SkinKind.Gilt;
-                var dye=Brush(gilt ? "#B08234" : shade);
+                var dye=Brush(shade);
                 var light=Mix(dye,.40);
                 var bottom=Mix(dye,.87);
                 var deep=Mix(dye,.81,"#071732");
@@ -79,7 +78,7 @@ namespace SpaceManager
                 else
                 {
                     var box=new Rect(2.5,2.5,27,27);
-                    double radius=gilt?2:7;
+                    double radius=7;
                     dc.DrawRoundedRectangle(Fade(Mix(dye,.84),deep,75),Outline(Mix(dye,.7),.9),box,radius,radius);
                     if(GlassArt.Active)LiquidFace.Draw(dc,box,radius,false,false);
                     ToolGlyph.Draw(dc,symbol,16,16,19.5,Brushes.White);

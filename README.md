@@ -4,9 +4,23 @@
 
 [便携版 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0/Volmica-1.3.0-win-x64-portable.zip)　·　[安装器 EXE](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0/Volmica-1.3.0-win-x64-setup.exe)　·　[源码 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0/Volmica-1.3.0-source.zip)　·　[SHA-256](https://github.com/Yhmx6/Volmica/releases/download/v1.3.0/SHA256SUMS.txt)
 
+### [1.3.1 RC 3 · Windows x64 预发布版](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.1-rc.3)
+
+想试用新的深色玻璃、后台索引和空间详情，可以下载下面的预发布版。日常使用可继续选择上方的 **1.3.0 正式版**。
+
+[便携版 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.3.1-rc.3/Volmica-1.3.1-rc.3-win-x64-portable.zip)　·　[安装器 EXE](https://github.com/Yhmx6/Volmica/releases/download/v1.3.1-rc.3/Volmica-1.3.1-rc.3-win-x64-setup.exe)　·　[源码 ZIP](https://github.com/Yhmx6/Volmica/releases/download/v1.3.1-rc.3/Volmica-1.3.1-rc.3-source.zip)　·　[SHA-256](https://github.com/Yhmx6/Volmica/releases/download/v1.3.1-rc.3/SHA256SUMS.txt)
+
+- 选择磁盘后可以在后台建立索引。展开进度条的“详情”查看各盘阶段。打开大目录时，先显示已核对的项目，再更新完整列表。
+- 在“空间详情”中点“打开文件夹”可进入资源管理器。点“应用与归属”打开第二层，返回时保留原详情。
+- “个性化”把明暗模式、壁纸和玻璃选项放到同一页。主题统一为玻璃，保留旧设置的明暗偏好。暗色下减少卡片反光，亮壁纸上的文字更清楚。
+
+**试用前**　程序和安装器均未签名。建议先从托盘退出旧版，把便携包完整解压到新的可写目录。要换用安装版，请先备份资料，再卸载原安装版。此预发布包不支持跨版本直接覆盖。[安装与回退](Docs/使用指南.md#从旧版更新)　·　[本次验证范围](Docs/验证范围.md#rc-131)
+
+### 正式版 1.3.0
+
 **第一次使用**　核对校验值，完整解压便携包到新的可写目录，保留 `portable.mode`。双击 `Volmica.exe`，可以稍后再扫描。按 F1 打开离线指南。已有旧版时，先从托盘退出并备份完整资料目录。请勿直接覆盖旧目录。
 
-**这次更新**　改进多盘搜索、启动和文件变化后的局部刷新。三套主题支持窄窗和一屏总览。安装中断后可以用同一安装包和路径重试。跨屏时若缩放异常，请退出后重新打开。刷新用时随文件数量、权限和盘位变化。
+**这次更新**　改进多盘搜索、启动和文件变化后的局部刷新。玻璃主题支持窄窗和一屏总览。安装中断后可以用同一安装包和路径重试。跨屏时若缩放异常，请退出后重新打开。刷新用时随文件数量、权限和盘位变化。
 
 [安装和回退](Docs/使用指南.md)　·　[验证范围和已知限制](Docs/验证范围.md)　·　[构建与重建](Docs/现代NET迁移.md)　·　[原生计算库](Native/README.md)　·　[源码公开，限非商业使用](LICENSE.txt)
 
@@ -21,9 +35,9 @@
 
 ### 玻璃主题与自定义
 
-支持浅色和深色模式下的独立壁纸。进入 **个性化 → 壁纸设置 → 自定义** 选本机图片后，可单独调节背景模糊、磨砂强度和玻璃透明度；在深色夜景底图下，数值与层级依然保持可读。
+在 **个性化** 页面切换浅色和深色，直接选择预设壁纸、本机图片或纯色。两种模式共用一套壁纸和玻璃效果。可在同一页预览调整，点“应用”保存。
 
-> **演示说明**　截图和视频均来自玻璃主题的实际窗口。浅色与深色模式都能自选壁纸，切换模式沿用最近应用的同一张图。壁纸不随程序分发。应用和游戏使用真实标识，磁盘、占用与使用记录均为示例。界面按 GiB 显示，D 盘剩余约 40.5 GiB。[数据与图标来源](Docs/预览说明.md)
+> **演示说明**　以下配图和视频来自较早版本的玻璃主题，部分按钮和布局与当前预发布版有差异。浅色与深色模式都能自选壁纸，切换模式沿用最近应用的同一张图。壁纸不随程序分发。应用和游戏使用真实标识，磁盘、占用与使用记录均为示例。界面按 GiB 显示，D 盘剩余约 40.5 GiB。[数据与图标来源](Docs/预览说明.md)
 
 [历史预发布版 RC 3](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.3)　·　[上一正式版 1.2.0](https://github.com/Yhmx6/Volmica/releases/tag/v1.2.0)
 
@@ -65,7 +79,7 @@
 - **资料恢复**　损坏的任务记录单独标记。偏好归属无法确定时，程序会暂停读取使用历史，保留正常应用的标签和原始数据。
 - **更新安装**　识别已核对的 RC 1 与公开 RC 2 安装内容，保留已有快捷方式选择。文件不匹配或上次事务未完成时停止跨版更新。
 
-[从源码构建 RC 3](Docs/候选验收.md) · [诊断日志](Docs/使用指南.md#导出诊断日志) · [安装与修复](Docs/使用指南.md#安装与桌面快捷方式) · [上一版 RC 2](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.2)
+[历史版 1.3.0 RC 3 构建记录](Docs/候选验收.md) · [诊断日志](Docs/使用指南.md#导出诊断日志) · [安装与修复](Docs/使用指南.md#安装与桌面快捷方式) · [上一版 RC 2](https://github.com/Yhmx6/Volmica/releases/tag/v1.3.0-rc.2)
 
 ### 历史版本 · Volmica 1.3.0 RC 3 使用方式
 

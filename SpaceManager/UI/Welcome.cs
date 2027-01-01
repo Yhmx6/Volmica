@@ -98,7 +98,7 @@ namespace SpaceManager
             WelcomeDisk.Help(scope+"\n仅在本机建立索引，可取消。不会移动或删除文件。浏览时按需读取预览和关联信息。");
             WelcomeScope.Visibility=Ui.Show(all);
             WelcomeList.ScrollToTop();
-            WelcomeSave.Content=all?"扫描全部 "+welcomeRoots.Count+" 块磁盘":disk!=null?"开始扫描 "+disk.Name:"开始扫描";
+            WelcomeSave.Content=all?"后台扫描全部 "+welcomeRoots.Count+" 盘":"开始后台扫描";
             WelcomeSave.IsEnabled=all || disk?.Supported==true;
             WelcomeError.Visibility=Ui.Show(hasOptions && !WelcomeSave.IsEnabled);
             WelcomeError.Text="暂无可扫描的 NTFS 磁盘";
@@ -135,13 +135,16 @@ namespace SpaceManager
             Rail.IsEnabled=ContentArea.IsEnabled=true;
             if(IsActive)Home.Surface.Focus();
             if(!scan)return;
-            if(all){Home.Surface.SelectDrive(VolumeScreen.EveryDisk);await ScanConfirmed(welcomeRoots);}
-            else{Home.Surface.SelectDrive(disk.Id);await RefreshDisk(disk);}
+            Home.Surface.SelectDrive(all?VolumeScreen.EveryDisk:disk.Id);
+            await ScanConfirmed(all?welcomeRoots:new System.Collections.Generic.Dictionary<string,string>{{disk.Id,disk.Root}},false);
         }
         internal async Task ContinueStartup()
         {
             await Dispatcher.Yield(DispatcherPriority.ContextIdle);
             if(shuttingDown)return;
+            var pending=Data.Volumes.Where(v=>v.Generation==0 && Db.Flag("index.pending."+v.Id)).ToArray();
+            if(pending.Length>0)
+                Toast("上次未完成："+string.Join("、",pending.Select(v=>v.Name))+"。连接原盘后按 F5 继续。",true);
             if(!Data.Volumes.Any(v=>v.Generation>0) && !Db.Flag("offeredIndex3"))
             {
                 if(Current==PageId.Home && !Shade.IsVisible)

@@ -119,10 +119,9 @@ namespace SpaceManager
             {
                 Options=new ParallelOptions{CancellationToken=stop,MaxDegreeOfParallelism=degree};
             }
-            private bool SingleRefresh(TreeReader reader,int count)
+            private bool SingleConfirmation(TreeReader reader,int count)
             {
-                if(reader.refreshing==0)return false;
-                if(count<ParallelRefreshRows)return true;
+                if(reader.refreshing!=0 && count<ParallelRefreshRows)return true;
                 // Win11 上同一目录句柄的密集相对查询会互等。只对完整预读的普通项
                 // 依次确认，仍逐项执行 Confirm 和必要的句柄回退。读取旧索引可继续重叠。
                 if(reader.metadata==null || !OperatingSystem.IsWindowsVersionAtLeast(10,0,22000))return false;
@@ -138,7 +137,7 @@ namespace SpaceManager
                 bool group=count>=MinParallelRows && Options.MaxDegreeOfParallelism>1 && !reader.VerifyFinalPaths;
                 if(group && Ntfs.TryTag(parent.Directory)!=parent.Key)
                     throw new IOException("读取期间目录身份发生变化。");
-                if(group && !SingleRefresh(reader,count))
+                if(group && !SingleConfirmation(reader,count))
                 {
                     try
                     {
@@ -471,7 +470,8 @@ namespace SpaceManager
             });
             var timer=Stopwatch.StartNew();
             var space=Stopwatch.StartNew();
-            long files=0,bytes=0;
+            long files=0,bytes=0,skipped=0;
+            void Report()=>progress?.Report(new ProgressInfo{Step=IndexStep.Attributes,Stage="建立文件索引",Detail=Disk.Name+"  ·  正在读取属性，尚未去重",Count=files,Bytes=bytes,Skipped=skipped});
             int pending=0;
             var flush=Stopwatch.StartNew();
             try
@@ -479,11 +479,13 @@ namespace SpaceManager
                 while(!queue.IsCompleted)
                 {
                     int wait=pending==0?Timeout.Infinite:(int)Math.Max(0L,480-flush.ElapsedMilliseconds);
+                    long queued=Profile==null?0:Stopwatch.GetTimestamp();
                     if(!queue.TryTake(out var rows,wait,Token))
                     {
                         if(pending>0){db.Commit();pending=0;}
                         continue;
                     }
+                    Profile?.Invoke("queue",Stopwatch.GetTimestamp()-queued);
                     if(space.Elapsed.TotalSeconds>1.5)
                     {
                         FileIndex.CheckStorage(Data);
@@ -493,6 +495,7 @@ namespace SpaceManager
                     if(pending==0){db.Begin();flush.Restart();}
                     foreach(var row in rows)
                     {
+                        if(row.Skip!=null)skipped++;
                         if(row.Name==null)db.Exec("UPDATE entry SET skip=$2 WHERE g=$0 AND n=$1",g,row.Id,row.Skip);
                         else
                         {
@@ -510,13 +513,14 @@ namespace SpaceManager
                     }
                     if(timer.ElapsedMilliseconds>=220)
                     {
-                        progress?.Report(new ProgressInfo{Stage="建立文件索引",Detail=Disk.Name+"  ·  正在读取属性，尚未去重",Count=files,Bytes=bytes});
+                        Report();
                         timer.Restart();
                     }
                 }
                 producer.GetAwaiter().GetResult();
                 Token.ThrowIfCancellationRequested();
                 if(pending>0)db.Commit();
+                Report();
             }
             finally
             {

@@ -131,6 +131,8 @@ namespace SpaceManager
             old?.Controller?.Remove();
         }
 
+        private static readonly Brush nightCap=Appearance.Gradient(90,(0,"#FFFFFF"),(.6,"#F5F5F5"),(1,"#E3E3E4"));
+        private static readonly Pen nightShadow=MapPaint.Outline(MapPaint.Brush("#44000000"),1.1);
         private static readonly Brush shell=Appearance.Gradient(85,(0,"#F0FFFFFF"),(.15,"#A4FFFFFF"),
             (.42,"#82F3F9FF"),(.66,"#50C1E2FF"),(.89,"#9EDCF1FF"),(1,"#F4FFFFFF"));
         private static readonly Brush drop=Appearance.Gradient(90,(0,"#000F2449"),(.65,"#1D15385B"),(1,"#48122B4C"));
@@ -169,6 +171,18 @@ namespace SpaceManager
             var shadow=r;
             shadow.Offset(0,pressed?.52:1.06);
             shadow.Inflate(.43,.43);
+            if(Desk.Dark && !pressed)
+            {
+                // 待机时用清晰的浅色手柄，拖动或切换时再显出透镜的折射。
+                dc.DrawRoundedRectangle(null,nightShadow,shadow,radius+.43,radius+.43);
+                dc.DrawRoundedRectangle(nightCap,null,r,radius,radius);
+                if(slider && ring==Desk.FocusEdge)
+                {
+                    var cue=r;cue.Inflate(2,2);
+                    dc.DrawRoundedRectangle(null,MapPaint.Outline(ring,1.35),cue,radius+2,radius+2);
+                }
+                return;
+            }
             dc.DrawRoundedRectangle(null,MapPaint.Outline(drop,1.3),shadow,radius+.43,radius+.43);
             if(slider)
             {

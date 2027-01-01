@@ -12,27 +12,25 @@ namespace SpaceManager
     {
         private const int Width=880, Height=550;
         private static readonly Rect Sheet=new Rect(0,0,Width,Height);
-        private static readonly Lazy<Surfaces> Day=new Lazy<Surfaces>(()=>new Surfaces(false));
-        private static readonly Lazy<Surfaces> Night=new Lazy<Surfaces>(()=>new Surfaces(true));
+        private static readonly Lazy<Surfaces> Day=new Lazy<Surfaces>(()=>new Surfaces());
         internal static readonly Brush Grain=MakeGrain();
         // 只预读内置位图。位图及颗粒纹理均已冻结，分级画刷仍由 UI 线程创建和复用。
-        internal static void Prepare(bool dark)=>_=(dark?Night:Day).Value;
+        internal static void PrepareDay()=>_=Day.Value;
         internal static Brush Get(bool dark)=>At(dark,58);
-        internal static Brush At(bool dark,int level)=>(dark?Night:Day).Value.At(level);
+        // 基底和内容保持明度差。磨砂调节只改变方块，自选图片和纯色沿用各自的底图。
+        internal const string NightBase="#101010";
+        internal static readonly SolidColorBrush Night=Appearance.Raw(NightBase);
+        internal static Brush At(bool dark,int level)=>dark?Night:Day.Value.At(level);
 
         private sealed class Surfaces
         {
-            private readonly bool night;
             private BitmapSource clear, diffuse;
             private readonly Brush[] steps=new Brush[101];
-            internal Surfaces(bool dark)
+            internal Surfaces()
             {
                 // 内嵌图由下方原算法生成，尺寸及每个 Pbgra32 像素与原图相同。
-                // 无缓存的开发构建仍可使用原路径。只加载当前明暗组合。
-                string name=dark?"PaperNight":"PaperDay";
-                night=dark;
-                clear=Load(name+"-clear");
-                diffuse=Load(name+"-diffuse");
+                clear=Load("PaperDay-clear");
+                diffuse=Load("PaperDay-diffuse");
             }
             private static BitmapSource Load(string name)
             {
@@ -64,7 +62,7 @@ namespace SpaceManager
                 level=Math.Max(0,Math.Min(100,level));
                 if(steps[level]!=null)return steps[level];
                 // 无资源或解码失败时，原始绘图及模糊操作仍在 UI 线程执行。
-                clear??=Artwork(night);
+                clear??=Artwork();
                 diffuse??=Defocus(clear,44);
                 var layers=new DrawingGroup();
                 using(var dc=layers.Open())
@@ -122,7 +120,7 @@ namespace SpaceManager
         }
 
         // 连续的曲面光场。宽阔明暗顺着弧面变化，靠近折面才聚成窄亮带，避免直线横穿文字。
-        private static BitmapSource Artwork(bool dark)
+        private static BitmapSource Artwork()
         {
             var pixels=new byte[Width*Height*4];
             static double Pool(double d)=>1/(1+d*d);
@@ -159,23 +157,10 @@ namespace SpaceManager
                     double edge=blade+.5*Pool((v+.037)*8)-Unit(.5+v*265)*Pool((v-.02)*13.8)*.68;
                     double satin=Pool(w*256)*(.33+.76*bounce)+.62*Pool((w+.019)*15);
                     double bottom=satin-Unit(.5+w*312)*Pool(w*9.2)*.62;
-                    double r,g,blue;
-                    if(dark)
-                    {
-                        double noon=1-.32*y;
-                        double fill=light*22+edge*24+bottom*17;
-                        r=9+13*sky+19*lilac+24*blush+7*roll+10*baseFold+fill;
-                        g=15+40*sky+8*lilac+9*blush+37*sea+21*cold+11*baseFold+fill*1.23;
-                        blue=24+54*sky+32*lilac+22*blush+35*sea+34*cold+29*baseFold+fill*1.45;
-                        r*=noon;g*=noon;blue*=noon;
-                    }
-                    else
-                    {
-                        double fill=light*23+edge*26+bottom*20;
-                        r=226-43*sky-60*sea+4*roll+30*blush-14*lilac-23*cold+fill;
-                        g=237-18*sky-10*sea-21*lilac-15*blush-5*cold-19*baseFold+fill*.74;
-                        blue=246+6*sky-9*sea+7*lilac-38*blush+4*cold-7*baseFold+fill*.55;
-                    }
+                    double fill=light*23+edge*26+bottom*20;
+                    double r=226-43*sky-60*sea+4*roll+30*blush-14*lilac-23*cold+fill;
+                    double g=237-18*sky-10*sea-21*lilac-15*blush-5*cold-19*baseFold+fill*.74;
+                    double blue=246+6*sky-9*sea+7*lilac-38*blush+4*cold-7*baseFold+fill*.55;
                     int offset=(j*Width+i)*4;
                     pixels[offset]=Channel(blue);pixels[offset+1]=Channel(g);
                     pixels[offset+2]=Channel(r);pixels[offset+3]=255;

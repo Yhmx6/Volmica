@@ -114,11 +114,12 @@ INSERT OR IGNORE INTO work SELECT n,0 FROM ancestors",g);
                 count++;
                 if(timer.ElapsedMilliseconds>220)
                 {
-                    progress?.Report(new ProgressInfo{Stage="在本机识别归属",Caption=count.ToString("N0")+" / "+ordered.Count.ToString("N0")+" 个目录",Progress=(double)count/ordered.Count});
+                    progress?.Report(new ProgressInfo{Step=IndexStep.Ownership,Stage="在本机识别归属",Caption=count.ToString("N0")+" / "+ordered.Count.ToString("N0")+" 个目录",Progress=(double)count/ordered.Count});
                     timer.Restart();
                 }
             }
             db.Phase?.Invoke("classified");
+            progress?.Report(new ProgressInfo{Step=IndexStep.Totals,Stage="去重汇总"});
             if(ResolveLinks(db,g,defs,all,token))patchRoot=false;
             db.Phase?.Invoke("deduplicated");
             if(!all)Parents(db,g);
@@ -290,7 +291,7 @@ SELECT $0,$1,t,sum(bytes),sum(logical),sum(files) FROM ("+RollInput+") GROUP BY 
                 if(staging && ++count%4000==0){db.Commit();db.Begin();}
                 if(sw.ElapsedMilliseconds>240)
                 {
-                    progress?.Report(new ProgressInfo{Stage="核对目录与磁盘用量",Detail="按文件身份去重",Caption="正在汇总目录"});
+                    progress?.Report(new ProgressInfo{Step=IndexStep.Totals,Stage="核对目录与磁盘用量",Detail="按文件身份去重",Caption="正在汇总目录"});
                     sw.Restart();
                 }
             }

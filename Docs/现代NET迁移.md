@@ -1,6 +1,6 @@
-# Volmica 1.3.0 · .NET 10 构建与验证
+# Volmica · .NET 10 构建与验证
 
-此分支以 `3be838a` 的 .NET Framework 4.8 版为对照，保留 WPF、Windows Forms 托盘、Windows x64、SQLite 和 Windows 10 22H2 的启动门槛。项目使用 `net10.0-windows10.0.19041.0` 选择 WinRT API，实际最低系统版本仍由 DesktopWindows 检查。公开的 1.3.0 RC 3 保持不变。
+此分支以 `3be838a` 的 .NET Framework 4.8 版为对照，保留 WPF、Windows Forms 托盘、Windows x64、SQLite 和 Windows 10 22H2 的启动门槛。项目使用 `net10.0-windows10.0.19041.0` 选择 WinRT API，实际最低系统版本仍由 DesktopWindows 检查。当前预发布版为 `1.3.1-rc.3`，正式版源码保留在 [v1.3.0](https://github.com/Yhmx6/Volmica/tree/v1.3.0)。
 
 ## 构建
 
@@ -48,9 +48,17 @@ $nsis = (Get-Command makensis.exe).Source
 
 - 若使用独立包缓存，传入 `-FrameworkReferences` 指向 Microsoft.NETFramework.ReferenceAssemblies.net48 1.0.3 的 `build\.NETFramework\v4.8`。默认使用 NuGet 缓存中的该目录。离线还原可显式传入 `-OfflineSource`。请按仓库锁文件和 global.json 使用匹配的 SDK。
 - 混合包产物目录附带 `-hybrid`。只有提供 `-MakeNSIS` 且未要求 `-PortableOnly` 时才额外生成安装器。先从 SDK 发布文件清单核对原生库和运行时依赖，再逐个嵌入程序和声明。安装清单排除 `portable.mode`，辅助程序校验后由安装事务移入目标。应用与运行时均不裁剪，不合并为单文件。更新 .NET 运行时时需要重新构建自包含包。
-- 安装事务按清单处理文件和语言目录，在失败时保留或恢复旧程序和入口。只支持已知旧版及完整核对过的先前发行包，拒绝不匹配的同号构建。若为本机保留的 RC 3 修订版定制升级包，先逐项核实原程序、说明和组件，再通过 `-VerifiedLocalPredecessor` 绑定该版 19 个文件的组合指纹。带本机例外的输出目录另附 `-local`，仅用于本机。不要把这个参数加入公共构建。
+- 安装事务按清单处理文件和语言目录，在失败时保留或恢复旧程序和入口。只支持已知旧版及完整核对过的先前发行包，拒绝不匹配的同号构建。若为历史 1.3.0 RC 3 修订版定制 1.3.0 升级包，先逐项核实原程序、说明和组件，再通过 `-VerifiedLocalPredecessor` 绑定该版 19 个文件的组合指纹。带本机例外的输出目录另附 `-local`，仅用于本机。不要把这个参数加入公共构建。
 - 先从托盘退出并备份完整资料目录。回退时先卸载新程序，再恢复与旧程序相符的资料副本。请保留目录旁的事务记录，使用同一安装包恢复中断的操作。安装器不处理用户资料库。用户设置和数据兼容性要独立验证。
 - 文件名以本次发布清单为准，构建时使用新的输出目录以避免上次产物混入。参见 [Microsoft 自包含部署](https://learn.microsoft.com/en-us/dotnet/core/deploying/)、[NSIS File 指令](https://github.com/NSIS-Dev/Documentation/blob/main/docs/Commands/File.md)、[.NET SDK 重复发布与本机库问题](https://github.com/dotnet/sdk/issues/52151)。该问题用于说明复核文件清单的必要性，不代表当前 SDK 一定会复现。
+
+## 1.3.1 RC 3 交付与重建
+
+当前产品版本为 `1.3.1-rc.3`，文件版本为 `1.3.1.3`。程序集兼容版本仍为 `1.3.0.0`，诊断与“帮助与关于”按产品版本显示。此预发布版使用 .NET 10.0.405 SDK、10.0.16 运行时、Rust 1.101.0 Windows GNU、Unicode NSIS 3.13 与 PowerShell 7。混合包采用上面的 ReadyToRun 构建路径。MinGW 链接器对非 ASCII 路径的支持有限，遇到无法定位系统库或输出目录时，请将工具链和 Cargo 构建目录放到纯英文路径。
+
+`PackageSource.ps1` 归档当前源码，排除构建输出、测试样本及本机设置。交付的便携包使用文件名 `Volmica-1.3.1-rc.3-win-x64-portable.zip`。核验时请对照同一版本的 SHA256SUMS.txt。[当前验证范围](验证范围.md#rc-131)
+
+本版安装器仅对相同版本和匹配清单执行修复。更换版本前请[退出、备份并卸载原安装版](使用指南.md#从旧版更新)。历史构建的升级用例不能用作本版直接覆盖的依据。
 
 ## 1.3.0 交付与重建
 
@@ -75,6 +83,6 @@ python -I -B Tests\Isolated\run.py $dotnet $payload 1.3.0 startup nav extra rapi
 
 - 数据库沿用原结构。大快照继续使用原有序列化路径。原先依赖 JavaScriptSerializer 的本地文档改用 System.Text.Json 和旧格式转换器，保留公有字段、旧日期格式和历史任务恢复所需的字节表示。重复字段和非标准 JSON 会被拒绝。
 - WinRT 使用 Windows 目标框架提供的投影。卷影存储查询使用 System.Management，NTFS 权限检查改用 FileInfo 与 DirectoryInfo 的访问控制扩展方法，继续拒绝不符合条件的自定义访问控制。
-- 当前分支的产品版本为 1.3.0。不要直接用开发构建打开个人资料库。隔离验证不覆盖真实用户的设备、密钥、数据、任务、系统对话框或硬件帧率。
+- 不要直接用开发构建打开个人资料库。隔离验证不覆盖真实用户的设备、密钥、数据、任务、系统对话框或硬件帧率。
 
 依据 [微软 WPF 迁移指南](https://learn.microsoft.com/zh-cn/dotnet/desktop/wpf/migration/)、[桌面程序调用 WinRT](https://learn.microsoft.com/en-us/windows/apps/desktop/modernize/winrt-apis-desktop-apps)、[.NET 应用部署](https://learn.microsoft.com/zh-cn/dotnet/core/deploying/)和 [.NET 支持周期](https://dotnet.microsoft.com/en-us/platform/support/policy/dotnet-core)。

@@ -171,7 +171,7 @@ namespace SpaceManager
             FinishPick(true);
             bool tile = TileMode.IsChecked == true;
             FileColumns.Visibility = Ui.Show(!tile);
-            Listing.Visibility = reading ? Visibility.Hidden : Visibility.Visible;
+            if(!reading)Listing.Visibility=Visibility.Visible;
             Listing.ItemTemplate = tile ? (DataTemplate)FindResource("TileTemplate") : lineTemplate;
             Listing.ItemsPanel = tile ? (ItemsPanelTemplate)FindResource("TilePanel") : lines;
             Listing.Padding = tile ? new Thickness(7, 7, 6, 4) : new Thickness(0);
@@ -252,6 +252,11 @@ namespace SpaceManager
             folderVisit++;
             loading?.Cancel();
             loading=null;
+            if(reading && Listing.ItemsSource!=null)
+            {
+                Listing.ItemsSource=null;
+                source=new List<FileRow>();
+            }
             reading=false;
             searchDelay.Stop();
             FinishPick(true);
@@ -463,7 +468,7 @@ namespace SpaceManager
                 b.Height = height;
                 bool compact=width<182;
                 b.Padding=compact ? new Thickness(4,2,4,2) : new Thickness(7,2,7,2);
-                if (draggingNow) b.BorderBrush = Ui.Color("Accent");
+                if (draggingNow) b.BorderBrush = Ui.Color("SelectionEdge");
                 else
                 {
                     b.ClearValue(BorderBrushProperty);
@@ -510,8 +515,37 @@ namespace SpaceManager
             unavailable=false;
             var policy = new FilePolicy(host.Data, host.Db.DirectoryPath);
             reading = true;
+            bool preview=false,located=false;
+            void PublishLocation(string volume,string folderKey)
+            {
+                if(located)return;
+                located=true;
+                if(restore!=null)
+                {
+                    if(direction<0){history.Pop();future.Push(prior);}
+                    else{future.Pop();history.Push(prior);}
+                }
+                else if(remember && current!="" && !same){history.Push(prior);future.Clear();}
+                Forward.IsEnabled=future.Count>0;
+                if (!Ntfs.Same(current, normalized))
+                    folderDepth = Math.Max(0,depth);
+                if (!same)Search.Text=restore?.Query??"";
+                searchDelay.Stop();
+                if(restore!=null)Order.SelectedIndex=restore.Order;
+                current = normalized;
+                currentId = volume;
+                currentKey = folderKey;
+                Address.Text = normalized;
+                Address.ToolTip = normalized;
+                Address.CaretIndex = normalized.Length;
+                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (!Address.IsKeyboardFocusWithin) Address.ScrollToHorizontalOffset(Address.ExtentWidth); }));
+                SizeColumn.Text = "文件大小";
+                Prev.IsEnabled = history.Count > 0 || ReturnAnalysis.Visibility==Visibility.Visible;
+                Up.IsEnabled = normalized.Length > 3;
+            }
+            bool retain=same && Listing.ItemsSource!=null && (quiet || Order.SelectedIndex is 1 or 5);
             Listing.IsEnabled = false;
-            if(!quiet)
+            if(!retain)
             {
                 Listing.UnselectAll();
                 ShowNote("正在读取目录…");
@@ -523,7 +557,29 @@ namespace SpaceManager
                 var visibility=host.Privacy;
                 // 只对比发布后不再改动的行字段。换目录或隐私变化时换掉列表，避免并发清空。
                 var priorRows=quiet?source:null;
-                Task<(string volume,List<FileRow> input,List<FileLabel> relocated,string folderKey,
+                int limit=Math.Clamp((int)(Listing.ActualHeight/28)+8,24,64);
+                bool canPreview=!retain && restore==null && string.IsNullOrEmpty(targetPath) &&
+                    (!same || Search.Text.Length==0);
+                // 首屏只交付本次访问中已经核对身份和可见性的行。后台仅追加新行。
+                // 列表接受选择，完整核验结束前禁止文件命令。
+                void Preview(string volume,string folderKey,List<FileRow> rows,
+                    IReadOnlyDictionary<string,(string Path,string Tag)> tags)
+                {
+                    if(token.IsCancellationRequested || loading!=cts || !reading ||
+                        visibility!=host.Privacy || !host.Db.TagsCurrent(tags) || (same && Search.Text.Length>0))return;
+                    PublishLocation(volume,folderKey);
+                    if(!same)source=new List<FileRow>();
+                    preview=true;
+                    FileEmpty.Visibility=Visibility.Collapsed;
+                    Listing.ItemsSource=SortRows(rows,Order.SelectedIndex);
+                    if(selected.Count!=0)Listing.Replace(rows.Where(x=>selected.Contains(x.Identity+"|"+x.Name)).ToArray());
+                    Listing.Visibility=Visibility.Visible;
+                    Listing.IsEnabled=true;
+                    Ui.FindChild<ScrollViewer>(Listing)?.ScrollToTop();
+                    ChangeSelection();
+                }
+                var sort=restore?.Order??Order.SelectedIndex;
+                Task<(string volume,List<FileRow> input,List<FileRow> sorted,List<FileLabel> relocated,string folderKey,
                     IReadOnlyDictionary<string,(string Path,string Tag)> tags,bool unchanged)> ReadDirectory()=>Task.Run(() =>
                 {
                     if (!Ntfs.SafeParents(normalized, out string why))
@@ -543,6 +599,7 @@ namespace SpaceManager
                     var input = new List<FileRow>();
                     var relocated = new List<FileLabel>();
                     var protectedThis = policy.ProtectedReason(normalized, true) != "";
+                    var first=canPreview?new List<FileRow>(limit):null;
                     foreach (var item in Ntfs.Enumerate(normalized))
                     {
                         token.ThrowIfCancellationRequested();
@@ -586,7 +643,16 @@ namespace SpaceManager
                                     relocated.Add(new FileLabel { Entity = row.Identity, Path = row.Path, Tag = label.Tag });
                             }
                         }
-                        if(!item.Indirect || !visibility.Path(v.Id,row.Path))input.Add(row);
+                        if(item.Indirect && visibility.Path(v.Id,row.Path))continue;
+                        input.Add(row);
+                        if(first==null || string.IsNullOrEmpty(row.Identity))continue;
+                        first.Add(row);
+                        if(first.Count<limit)continue;
+                        if(!Ntfs.SafeParents(normalized,out _) || Ntfs.VolumeIdentity(normalized).Id!=v.Id ||
+                            Ntfs.Fact(normalized).TagKey!=folderKey)throw new IOException("读取期间目录已变化。");
+                        var batch=first;
+                        first=null;
+                        Dispatcher.Invoke(()=>Preview(v.Id,folderKey,batch,tags),DispatcherPriority.Input,token);
                     }
                     var end=Ntfs.VolumeIdentity(normalized);
                     if(end.Id!=v.Id || !Info.CI.Equals(end.Format,"NTFS") || Ntfs.Fact(normalized).TagKey!=folderKey)
@@ -601,7 +667,10 @@ namespace SpaceManager
                             a.Length==b.Length && a.Marker==b.Marker && a.Folder==b.Folder && a.Link==b.Link &&
                             a.Protected==b.Protected && a.Preview?.Changed==b.Preview?.Changed;
                     }
-                    return (v.Id,input,relocated,folderKey,tags,unchanged);
+                    token.ThrowIfCancellationRequested();
+                    var sorted=unchanged?null:SortRows(input,sort);
+                    token.ThrowIfCancellationRequested();
+                    return (v.Id,input,sorted,relocated,folderKey,tags,unchanged);
                 },token);
                 var result=await ReadDirectory();
                 if(token.IsCancellationRequested || loading!=cts)return;
@@ -609,8 +678,10 @@ namespace SpaceManager
                 int retries=0;
                 while(visibility!=host.Privacy || !host.Db.TagsCurrent(result.tags))
                 {
-                    if(visibility!=host.Privacy)
+                    if(preview || visibility!=host.Privacy)
                     {
+                        preview=false;
+                        selected.Clear();
                         visibility=host.Privacy;
                         priorRows=null;
                         source=new List<FileRow>();
@@ -633,28 +704,13 @@ namespace SpaceManager
                     host.Db.ObserveTagLocations(result.relocated);
                     return;
                 }
-                if(restore!=null)
+                PublishLocation(result.volume,result.folderKey);
+                if(preview)
                 {
-                    if(direction<0){history.Pop();future.Push(prior);}
-                    else{future.Pop();history.Push(prior);}
+                    selected.Clear();
+                    foreach(var row in Selected())
+                        if(!string.IsNullOrEmpty(row.Identity))selected.Add(row.Identity+"|"+row.Name);
                 }
-                else if(remember && current!="" && !same){history.Push(prior);future.Clear();}
-                Forward.IsEnabled=future.Count>0;
-                if (!Ntfs.Same(current, normalized))
-                    folderDepth = Math.Max(0,depth);
-                if (!same)Search.Text=restore?.Query??"";
-                searchDelay.Stop();
-                if(restore!=null)Order.SelectedIndex=restore.Order;
-                current = normalized;
-                currentId = result.volume;
-                currentKey = result.folderKey;
-                Address.Text = normalized;
-                Address.ToolTip = normalized;
-                Address.CaretIndex = normalized.Length;
-                _ = Dispatcher.BeginInvoke(DispatcherPriority.Loaded, new Action(() => { if (!Address.IsKeyboardFocusWithin) Address.ScrollToHorizontalOffset(Address.ExtentWidth); }));
-                SizeColumn.Text = "文件大小";
-                Prev.IsEnabled = history.Count > 0 || ReturnAnalysis.Visibility==Visibility.Visible;
-                Up.IsEnabled = normalized.Length > 3;
                 source = result.input;
                 var focus=source.FirstOrDefault(x=>!string.IsNullOrEmpty(targetKey) && x.Identity==targetKey && Ntfs.Same(x.Path,targetPath));
                 if(focus!=null)focus.Highlight=true;
@@ -664,7 +720,7 @@ namespace SpaceManager
                 if(!host.IsTest && (!same || oldId!=currentId))host.RememberFolder(currentId,normalized);
                 reading = false;
                 Listing.IsEnabled = true;
-                FilterFiles();
+                ApplyFilter(sort==Order.SelectedIndex && Search.Text.Length==0?result.sorted:null);
                 if(selected.Count>0)Listing.Replace(Listing.Items.Cast<FileRow>().Where(x=>selected.Contains(x.Identity+"|"+x.Name)).ToArray());
                 if(focus!=null && Listing.Items.Contains(focus))Listing.ScrollIntoView(focus);
                 else if(restore!=null || same)RestoreScroll(restore??prior);
@@ -680,7 +736,16 @@ namespace SpaceManager
                     reading = false;
                     Listing.IsEnabled = true;
                     Address.Text = current;
-                    if (current != "")
+                    if(preview || located)
+                    {
+                        source=new List<FileRow>();
+                        Listing.ItemsSource=null;
+                        unavailable=true;
+                        Listing.IsEnabled=false;
+                        ShowNote("目录核验未完成，请刷新。"+Info.ShortError(e));
+                        ChangeSelection();
+                    }
+                    else if (current != "")
                     {
                         FilterFiles();
                         unavailable = same;
@@ -704,16 +769,8 @@ namespace SpaceManager
             FileEmpty.Visibility = Visibility.Visible;
         }
         private (string query,int order) lastFilter;
-        private void FilterFiles()
-        {
-            if (!initialized || reading)
-                return;
-            FinishPick(true);
-            var previous=Listing.SelectedItems.Count==0 ? null : new HashSet<FileRow>(Listing.SelectedItems.Cast<FileRow>());
-            lastFilter=(Search.Text,Order.SelectedIndex);
-            string query = SearchText.Key(Search.Text.Trim());
-            var filtered = query.Length == 0 ? source : source.Where(f => SearchText.Contains(f.Name,query) || SearchText.Contains(f.Tags,query));
-            var list = (Order.SelectedIndex switch
+        private static List<FileRow> SortRows(IEnumerable<FileRow> filtered,int order)=>
+            (order switch
             {
                 1 => filtered.OrderByDescending(f => f.Measured ? f.Allocation : f.Folder ? (long?)null : f.Length).ThenBy(f => f.Name),
                 2 => filtered.OrderByDescending(f => f.Stamp).ThenBy(f => f.Name),
@@ -724,6 +781,17 @@ namespace SpaceManager
                 7 => filtered.OrderByDescending(f=>f.Folder).ThenBy(f=>Path.GetExtension(f.Name),Info.CI).ThenBy(f=>f.Name),
                 _ => filtered.OrderByDescending(f => f.Folder).ThenBy(f => f.Name, StringComparer.CurrentCultureIgnoreCase)
             }).ToList();
+        private void FilterFiles()=>ApplyFilter(null);
+        private void ApplyFilter(List<FileRow> sorted)
+        {
+            if (!initialized || reading)
+                return;
+            FinishPick(true);
+            var previous=Listing.SelectedItems.Count==0 ? null : new HashSet<FileRow>(Listing.SelectedItems.Cast<FileRow>());
+            lastFilter=(Search.Text,Order.SelectedIndex);
+            string query = SearchText.Key(Search.Text.Trim());
+            var filtered = query.Length == 0 ? source : source.Where(f => SearchText.Contains(f.Name,query) || SearchText.Contains(f.Tags,query));
+            var list = sorted??SortRows(filtered,Order.SelectedIndex);
             Listing.Visibility=Visibility.Visible;
             Listing.ItemsSource=list;
             if(previous!=null) Listing.Replace(list.Where(previous.Contains).ToArray());
@@ -771,7 +839,7 @@ namespace SpaceManager
         private void Selection(object sender, SelectionChangedEventArgs e) => ChangeSelection();
         private void SelectBlock(FileRow row, ModifierKeys keys)
         {
-            if (reading || !Listing.Items.Contains(row))
+            if (!Listing.IsEnabled || !Listing.Items.Contains(row))
                 return;
             if ((keys & ModifierKeys.Shift) != 0)
             {
@@ -806,6 +874,8 @@ namespace SpaceManager
             Locate.Visibility = TagItem.Visibility = AskFile.Visibility = Ui.Show(list.Count == 1);
             SelectedNote.Text = list.Count == 0 ? Listing.Items.Count.ToString("N0", Info.Display) + " 项" : $"已选 {list.Count:N0} 项  ·  " +
                 (hasFolder ? "含文件夹" : Info.Bytes(list.Cast<FileRow>().Sum(x => x.Length)));
+            if(reading)SelectedNote.Text+=" · 更新中";
+            BatchMenu.IsEnabled=!reading;
             SelectedNote.Help(SelectedNote.Text + (hasFolder ? "\n预览时核算目录大小" : "\nCtrl 或 Shift 多选，双击进入目录"));
         }
         private void Previous(object s, RoutedEventArgs e)=>BackOne();
@@ -878,6 +948,12 @@ namespace SpaceManager
         }
         private void Open(FileRow row)
         {
+            if(reading)
+            {
+                if(row.Folder && !row.Link && !string.IsNullOrEmpty(row.Identity) && Listing.IsEnabled)
+                    _=GoAsync(row.Path,true,folderDepth+1,currentId,row.Identity);
+                return;
+            }
             if (row.Link)
             {
                 host.Toast("为避免进入联接或下载云文件，此处只展示链接。", true);
@@ -949,6 +1025,7 @@ namespace SpaceManager
         }
         private void FileMenu(object s, RoutedEventArgs e, FileRow row)
         {
+            if(reading)return;
             var menu = new ContextMenu { Placement = PlacementMode.MousePoint };
             void Add(string name, Action action, string keys = "")
             {
@@ -1149,7 +1226,7 @@ namespace SpaceManager
             {
                 Mouse.Capture(null);
                 foreach (Button b in Targets.Children.OfType<Button>())
-                    b.BorderBrush = Ui.Color("Accent");
+                    b.BorderBrush = Ui.Color("SelectionEdge");
                 TrashSelected.BorderBrush = Ui.Color("Red");
                 var data = new DataObject();
                 data.SetData("WSM.PrivateSelection", true);

@@ -19,12 +19,8 @@ namespace SpaceManager
         private readonly StackPanel sections;
         private readonly ScrollViewer scroll;
         private readonly SettingsMenu menu;
-        private readonly RadioButton[] themes = new RadioButton[3];
         private RadioButton light, night;
-        private readonly Image[] previews = new Image[3];
-        private FinishPreview finish;
-        private TextBlock finishStatus;
-        private Button finishButton;
+        private FinishLayout finish;
         private bool syncing;
         public SettingsView(MainWindow owner, bool personalization = false)
         {
@@ -220,29 +216,7 @@ namespace SpaceManager
         {
             if(!personalization || appearanceBuilt)return false;
             sections.Children.Clear();
-            Heading("个性化", true);
-            var row = new UniformGrid { Rows = 1, Columns = themes.Length, Margin = new Thickness(-6, 0, -6, 16) }.AddTo(sections);
-            AutomationProperties.SetName(row, "主题");
-            void AddSkin(SkinKind skin, string name)
-            {
-                var tile = new StackPanel();
-                var preview = new Image { MaxHeight = 144, Stretch = Stretch.Uniform }.AddTo(tile);
-                previews[(int)skin] = preview;
-                var label = Ui.Text(name, "SectionTitle", null, 14).Gap(8).AddTo(tile);
-                label.HorizontalAlignment = HorizontalAlignment.Center;
-                var option = new RadioButton
-                {
-                    Content = tile, Style = Ui.Style("SkinOption"), Margin = new Thickness(6, 0, 6, 0),
-                    GroupName = "SkinChoice", Tag = skin
-                }.AddTo(row);
-                AutomationProperties.SetName(option, name);
-                themes[(int)skin] = option;
-                option.Checked += (s, e) => SaveChoice(() => host.SetSkin(skin));
-            }
-            AddSkin(SkinKind.Glass, "玻璃");
-            AddSkin(SkinKind.Gel, "果冻");
-            AddSkin(SkinKind.Gilt, "英式印金");
-            var display = Group(null);
+            sections.Margin=new Thickness(0);
             var modes = new UniformGrid { Rows = 1, Columns = 2 };
             RadioButton Mode(string label, bool dark)
             {
@@ -260,48 +234,20 @@ namespace SpaceManager
             var modesBox = new Border { Style = Ui.Style("SegmentBox"), Child = SelectionRail.Group(modes) };
             var caption = Ui.Text("显示模式", "Hint", "Ink", 14.5);
             caption.VerticalAlignment = VerticalAlignment.Center;
-            Ui.Pair(caption, modesBox).Gap(8, 8, 16, 16).Help("每套主题分别记住明暗选择。").AddTo(display);
-            Divider(display);
-            finishButton=Ui.Btn("壁纸设置",host.EditMapStyle,"PreferenceLink")
-                .Help("选择预设壁纸、自定义图片或纯色，也可调节玻璃效果。").AddTo(display);
-            finishButton.Padding=new Thickness(14.5,12,14.5,12);
-            var detail=new Grid();
-            detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
-            detail.ColumnDefinitions.Add(new ColumnDefinition { Width=new GridLength(1,GridUnitType.Star) });
-            var words=new StackPanel { VerticalAlignment=VerticalAlignment.Center }.AddTo(detail);
-            Ui.Text("壁纸设置","Hint","Ink",15).AddTo(words).FontWeight=FontWeights.SemiBold;
-            finishStatus=Ui.Text("","Hint","Sub",13).Gap(6).AddTo(words);
-            finish=new FinishPreview { Height=112, Margin=new Thickness(12,0,12,0) }.AddTo(detail);
-            Grid.SetColumn(finish,1);
-            finishButton.Content=Ui.Pair(detail,Ui.Glyph(ToolSymbol.Next,15,"Dim"));
-            void FitPreview() => finish.Height=ActualHeight<410 ? 64 : ActualHeight<520 ? 88 : 116;
-            SizeChangedEventHandler adapt=(s,e)=>FitPreview();
-            detail.Loaded+=(s,e)=>{SizeChanged+=adapt;FitPreview();};
-            detail.Unloaded+=(s,e)=>SizeChanged-=adapt;
+            finish = new FinishLayout(host, Ui.Row(caption.Gap(0,0,0,12),modesBox)
+                .Help("浅色和深色立即生效，壁纸和玻璃效果需点应用。")).AddTo(sections);
             appearanceBuilt = true;
             return true;
         }
 
-        internal void SyncFinish()
-        {
-            if(finish==null)return;
-            finish.Paint(host.MapStyle);
-            foreach(var option in themes)
-            {
-                var skin=(SkinKind)option.Tag;
-                bool dark=Appearance.Skin==skin?Desk.Dark:Appearance.PreferredDark(host.Db,skin);
-                previews[(int)skin].Source=SkinPreview.Draw(skin,dark,host.MapStyle);
-            }
-            finishStatus.Text=host.MapStyle.Description+(Appearance.Skin==SkinKind.Glass
-                ? "\n玻璃磨砂  "+host.MapStyle.FrostLevel+"%" : "");
-            AutomationProperties.SetName(finishButton,"壁纸设置，"+finishStatus.Text.Replace("\n","，"));
-        }
+        internal void SyncFinish() => finish?.Refresh();
+        internal void LeaveAppearance() => finish?.Discard();
 
         private void SaveChoice(Action apply)
         {
             if (syncing) return;
             host.Try(apply);
-            if(themes[(int)Appearance.Skin].IsChecked!=true || (Desk.Dark?night:light).IsChecked!=true)SyncAppearance();
+            if((Desk.Dark?night:light).IsChecked!=true)SyncAppearance();
         }
 
         internal void SyncAppearance()
@@ -311,7 +257,6 @@ namespace SpaceManager
             try
             {
                 (Desk.Dark ? night : light).IsChecked = true;
-                themes[(int)Appearance.Skin].IsChecked = true;
                 SyncFinish();
             }
             finally { syncing = false; }

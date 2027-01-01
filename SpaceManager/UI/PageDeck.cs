@@ -68,11 +68,10 @@ namespace SpaceManager
                 }
                 return true;
             }
-            if(previewStep<3 && warmViews.ContainsKey(PageId.Personalization) && MapStyle.Mode=="default")
+            if(previewStep<1 && warmViews.ContainsKey(PageId.Personalization) && MapStyle.Mode=="default")
             {
-                var skin=(SkinKind)previewStep++;
-                bool dark=Appearance.Skin==skin?Desk.Dark:Appearance.PreferredDark(Db,skin);
-                SkinPreview.Draw(skin,dark,MapStyle);
+                previewStep++;
+                SkinPreview.Draw(Desk.Dark,MapStyle);
                 return true;
             }
             if(warmViews.TryGetValue(PageId.Personalization,out var appearance) && ((SettingsView)appearance).WarmAppearance())return true;
@@ -108,7 +107,7 @@ namespace SpaceManager
             if(Current==id || fresh.Contains(id)){ShowTarget();return;}
             CheckPage(id);
             if(nav[(int)id].IsVisible)PageSelection.Select(nav[(int)id]);
-            AfterSelection(nav[(int)id].Content as string??"",ShowTarget);
+            AfterSelection(nav[(int)id].Content as string??"",ShowTarget, KeepsPageTab(id));
         }
         internal void FirstCategory(string label,Action render)
         {
@@ -122,10 +121,10 @@ namespace SpaceManager
                 if(Current==PageId.Home)render();
             });
         }
-        private void AfterSelection(string label,Action show)
+        private void AfterSelection(string label,Action show,bool keepsTab=false)
         {
-            PageLocation.Text=label;
-            System.Windows.Automation.AutomationProperties.SetName(PagePending,"正在打开"+PageLocation.Text);
+            PageLocation.Text=keepsTab?"":label;
+            System.Windows.Automation.AutomationProperties.SetName(PagePending,"正在打开"+label);
             PagePending.Visibility=Visibility.Visible;
             pendingPage=Dispatcher.BeginInvoke(DispatcherPriority.Background,new Action(()=>
             {
@@ -148,6 +147,7 @@ namespace SpaceManager
                 case CollectionsView library: library.Stop(); break;
                 case StatsView stats: stats.Suspend(); break;
                 case JobsView jobs: jobs.Suspend(); break;
+                case SettingsView settings when page==PageId.Personalization: settings.LeaveAppearance(); break;
             }
         }
         private void RestorePageFocus(PageId page)

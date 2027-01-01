@@ -38,7 +38,7 @@ namespace SpaceManager
     }
 
     // 保留原生 Button 的内容、焦点、自动化和点击区域，只在控件背板上画反射。
-    public sealed class LiquidFace : Border
+    public sealed class LiquidFace : ReflectiveBorder
     {
         private sealed class Finish
         {
@@ -49,10 +49,10 @@ namespace SpaceManager
                 // 反光窗映在上弧，宽中段保持清晰。背光面只有少量银蓝回光。
                 Film=Appearance.Gradient(90,(0,dark?"#3DFFFFFF":"#65FFFFFF"),
                     (.095,dark?"#0FF6FCFF":"#17FFFFFF"),(.27,"#01FCFFFF"),
-                    (.71,"#0012335A"),(.91,dark?"#08010A1C":"#05122F59"),
-                    (1,dark?"#24B5DDFF":"#40F7FFFF"));
-                Clear=Appearance.Gradient(76,(0,dark?"#4B7B93AB":"#8CFFFFFF"),
-                    (.5,dark?"#39283F59":"#53F2F9FF"),(1,dark?"#47304A64":"#5FD7EAFD"));
+                    (.71,"#0012335A"),(.91,dark?"#08000000":"#05122F59"),
+                    (1,dark?"#24EEEEEE":"#40F7FFFF"));
+                Clear=Appearance.Gradient(76,(0,dark?"#4B969696":"#8CFFFFFF"),
+                    (.5,dark?"#392D2D2D":"#53F2F9FF"),(1,dark?"#47393939":"#5FD7EAFD"));
                 Down=Appearance.Gradient(91,(0,"#32153456"),(.48,"#0C172842"),(1,"#34DEFCFF"));
                 // 对角线覆盖完整的归一化矩形。高光只扫过两个转角与短边，避免末端停成白色描边。
                 var rim=new LinearGradientBrush{StartPoint=default,EndPoint=new Point(1,1)};
@@ -73,8 +73,8 @@ namespace SpaceManager
                 Lip=new Pen(rim,1);
                 Bevel=new Pen(Appearance.Gradient(56,(0,"#58374F6B"),(.32,"#081D4051"),
                     (.7,"#36A9C7EE"),(1,"#F4FFFFFF")),.91);
-                Shade=new Pen(Appearance.Gradient(88,(0,"#00132447"),(.51,dark?"#13020A1D":"#0A1B3268"),
-                    (1,dark?"#5300041A":"#2F1C2B4C")),.91);
+                Shade=new Pen(Appearance.Gradient(88,(0,"#00132447"),(.51,dark?"#13000000":"#0A1B3268"),
+                    (1,dark?"#53000000":"#2F1C2B4C")),.91);
                 var spark=new RadialGradientBrush{
                     Center=new Point(.10,-.06),GradientOrigin=new Point(.10,-.06),RadiusX=.36,RadiusY=.41};
                 spark.GradientStops.Add(new GradientStop(MapPaint.Brush(dark?"#A4EBF9FF":"#FFFFFFFF").Color,0));
@@ -103,7 +103,7 @@ namespace SpaceManager
         protected override void OnMouseMove(MouseEventArgs e)
         {
             base.OnMouseMove(e);
-            if(!GlassArt.Active)return;
+            if(!GlassArt.Active || Desk.Dark && Window.GetWindow(this) is MainWindow)return;
             var next=e.GetPosition(this);
             if(light==null){light=new PointerReflection();InvalidateVisual();}
             light.Move(next);
@@ -132,9 +132,9 @@ namespace SpaceManager
                 dc.DrawRoundedRectangle(null,material.Focus,r,Math.Max(0,radius-.82),Math.Max(0,radius-.82));
             }
         }
-        protected override void OnRender(DrawingContext dc)
+        protected override void RenderSurface(DrawingContext dc)
         {
-            base.OnRender(dc);
+            base.RenderSurface(dc);
             if(!GlassArt.Active || !IsEnabled || ActualWidth<10 || ActualHeight<10)return;
             bool clear=Background==null || Background is SolidColorBrush solid && solid.Color.A==0;
             // 透明按钮保留原命中面与键盘焦点框，指向或按下时才出现局部反光。
@@ -147,10 +147,10 @@ namespace SpaceManager
     }
 
     // 抽屉与分组内部的普通内容借用外层底色。弹出菜单、提示、强调色仍有独立背景。
-    public sealed class FrostPanel : Border
+    public sealed class FrostPanel : ReflectiveBorder
     {
         internal bool Section { get; set; }
-        protected override void OnRender(DrawingContext dc)
+        protected override void RenderSurface(DrawingContext dc)
         {
             if(Section && GlassArt.Active &&
                 (Ui.Parent<GlassSheet>(Parent)!=null || Ui.Parent<FrostPanel>(Parent)!=null))
@@ -158,10 +158,15 @@ namespace SpaceManager
                 dc.DrawRectangle(Brushes.Transparent,null,new Rect(RenderSize));
                 return;
             }
-            base.OnRender(dc);
+            base.RenderSurface(dc);
             if(!GlassArt.Active || ActualWidth<8 || ActualHeight<8)return;
             var area=new Rect(.75,.75,ActualWidth-1.5,ActualHeight-1.5);
             double r=Math.Max(0,CornerRadius.TopLeft-.75);
+            if(Desk.Dark && Section && Background!=null && Background!=Brushes.Transparent)
+            {
+                bool bare=BorderThickness==default || BorderBrush==null || BorderBrush==Brushes.Transparent;
+                dc.DrawRoundedRectangle(GlassArt.PanelLight,bare?GlassArt.SectionRim:null,area,r,r);
+            }
             dc.PushOpacity(.18);
             dc.DrawRoundedRectangle(FrostedPaper.Grain,null,area,r,r);
             dc.Pop();

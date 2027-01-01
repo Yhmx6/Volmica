@@ -169,7 +169,7 @@ namespace SpaceManager
         {
             if(w<40 || h<25)return;
             if(title.IsMouseOver || title.IsKeyboardFocused)
-                dc.DrawRoundedRectangle(Desk.Subtle,title.IsKeyboardFocused?Outline(Desk.Focus,1.6):null,
+                dc.DrawRoundedRectangle(Desk.Subtle,title.IsKeyboardFocused?Outline(Desk.FocusEdge,1.6):null,
                     new Rect(1,1,w-2,h-2),9,9);
             double x=10,mid=h*.5;
             string name=d.Name+"  "+Desk.Label(d);
@@ -206,7 +206,7 @@ namespace SpaceManager
                 bool light=Light(x+width*.5,info)??!Desk.Dark;
                 var track=Brush(light?"#37213854":"#40A9CCE8");
                 var fill=GlassArt.Active ? Brush(light?"#087D91":"#62E0DE") : (Brush)title.FindResource("MeterFill");
-                double radius=Appearance.Skin==SkinKind.Gilt?0:2.5;
+                double radius=2.5;
                 dc.DrawRoundedRectangle(track,null,new Rect(x,info-2.5,width,5),radius,radius);
                 if(length>0)dc.DrawRoundedRectangle(fill,null,new Rect(x,info-2.5,length,5),radius,radius);
                 Write(dc,Desk.Percent(part,comparisonSum),w-label-x,info,label,12.5,Text(w-x-label*.5,info,true),p,Strong,TextAlignment.Right);

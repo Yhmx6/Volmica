@@ -13,11 +13,13 @@ namespace SpaceManager
         // 地图画笔可以冻结，不能冻结普通控件为动态换色保留的共享画刷。
         private static SolidColorBrush Palette(string key, string fallback) =>
             Application.Current?.TryFindResource(key) as SolidColorBrush ?? Brush(fallback);
-        internal static SolidColorBrush Paper=>Palette("Base", Dark?"#0B182B":"#FFFFFF");
+        internal static SolidColorBrush Paper=>Palette("Base", Dark?FrostedPaper.NightBase:"#FFFFFF");
         internal static SolidColorBrush Ink=>Palette("Ink",Dark?"#F0F8FF":"#15191F");
         internal static SolidColorBrush Dim=>Palette("Dim",Dark?"#B5B9C2":"#555B65");
-        internal static SolidColorBrush Line=>Palette("Edge",Dark?"#34363C":"#DADBDE");
-        internal static SolidColorBrush Subtle=>Palette("Pale",Dark?"#191A1E":"#F2F3F5");
+        internal static SolidColorBrush Line=>Palette("Edge",Dark?"#363636":"#DADBDE");
+        internal static SolidColorBrush Subtle=>Palette("Pale",Dark?"#1A1A1A":"#F2F3F5");
+        internal static SolidColorBrush FocusEdge=>Palette("FocusEdge",Dark?"#F5F5F5":"#242424");
+        internal static SolidColorBrush SelectionEdge=>Palette("SelectionEdge",Dark?"#A6FFFFFF":"#80000000");
         internal static SolidColorBrush Focus=>Palette("Accent",Dark?"#9BB2FF":"#3955AD");
         internal const string Drive="M5 5 H19 Q21 5 21 7 V17 Q21 19 19 19 H5 Q3 19 3 17 V7 Q3 5 5 5 Z M7.5 14.5 H12.5";
         internal const string Bin="M4 6 H20 M10 3 H14 M6 9 L7 19 Q7 21 9 21 H15 Q17 21 17 19 L18 9";
@@ -122,7 +124,7 @@ namespace SpaceManager
         private Frost frost;
         internal DiskCanvas CanvasOwner;
         private GlassLens lens;
-        internal Color GlowColor => Overview ? (GelPane.Active ? GelColor(Node.Name) : CategoryPaint(Node.Name).Color) :
+        internal Color GlowColor => Overview ? CategoryPaint(Node.Name).Color :
             frost != null ? Frost.Paint(frost.Hue, frost.Sat, .54) : (panelTint ?? Desk.Line).Color;
         private void RefreshTint()
         {
@@ -134,14 +136,12 @@ namespace SpaceManager
             if(w<2 || h<2)return;
             double a=Math.Min(w,h),radius=Math.Min(13,Math.Max(4,a*.105));
             if(GlassArt.Active)radius=GlassArt.Corner(Spot.Square);
-            if(Appearance.Skin==SkinKind.Gel)radius=Math.Min(46,Math.Max(4,a*.196));
-            if(Appearance.Skin==SkinKind.Gilt)radius=1;
             var r=new Rect((width-w)/2,(height-h)/2,w,h);
             if(Lifted && !floating)
             {
-                if (GelPane.Active || GlassArt.Active)
+                if (GlassArt.Active)
                 {
-                    var tint = Overview ? GelColor(Node.Name) : GlowColor;
+                    var tint = GlowColor;
                     var well = new SolidColorBrush(Color.FromArgb(Desk.Dark ? (byte)29 : (byte)27, tint.R, tint.G, tint.B));
                     var edge = new SolidColorBrush(Color.FromArgb(Desk.Dark ? (byte)75 : (byte)85, tint.R, tint.G, tint.B));
                     dc.DrawRoundedRectangle(well, Outline(edge, 1.2), r, radius, radius);
@@ -164,7 +164,7 @@ namespace SpaceManager
             bool objectTile=location && !Overview && Node.Category is Kind.Game or Kind.Project or Kind.App;
             bool plain=Overview || Tail || location && !objectTile;
             RefreshTint();
-            bool deform = !floating && shell != null && (GlassArt.Active || GelPane.Active);
+            bool deform = !floating && shell != null && GlassArt.Active;
             if(logo!=null && visualEntry!=null && !Overview && !Tail)
             {
                 PaintCover(dc,r,radius,active,ppd,deform);return;
@@ -173,19 +173,17 @@ namespace SpaceManager
             if(deform)dc.PushTransform(shell);
             Material(dc,r,radius,ppd,plain,floating,out var primary,out var secondary,out var iconTint);
             if(deform)dc.Pop();
-            if (active && (!IsMouseOver || IsKeyboardFocused || Linked || Selected || Matched || !GlassArt.Active))
+            if (active && ShowStateEdge)
             {
-                var focus = SystemParameters.HighContrast ? SystemColors.HighlightBrush : Desk.Focus;
-                bool strong = IsKeyboardFocused || Linked || Selected || Matched;
-                if (strong && a > 8)
+                if (IsKeyboardFocused && a>8)
                 {
-                    var inner = r;
-                    inner.Inflate(-1.85, -1.85);
-                    double curve = Math.Max(0, radius - 1.85);
-                    dc.DrawRoundedRectangle(null, Outline(SystemParameters.HighContrast ? SystemColors.WindowBrush :
-                        Brush(Desk.Dark ? "#C00A0B10" : "#E3FFFFFF"), 1.2), inner, curve, curve);
+                    var inner=r;
+                    inner.Inflate(-1.85,-1.85);
+                    double curve=Math.Max(0,radius-1.85);
+                    dc.DrawRoundedRectangle(null,Outline(SystemParameters.HighContrast ? SystemColors.WindowBrush :
+                        Brush(Desk.Dark?"#C0000000":"#E3FFFFFF"),1.2),inner,curve,curve);
                 }
-                dc.DrawRoundedRectangle(null, Outline(focus, strong ? 2.3 : 1.25), r, radius, radius);
+                dc.DrawRoundedRectangle(null,Outline(StateEdge,IsKeyboardFocused?2:1.4),r,radius,radius);
             }
             Caption(dc,r,ppd,primary,secondary,iconTint,location,objectTile,plain);
         }

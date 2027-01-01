@@ -396,6 +396,17 @@ namespace SpaceManager
 
         internal static Border DialogFrame(Window dialog, bool resizable = false)
         {
+            // 确认、输入、应用登记与操作预览使用独立的 WPF 窗口。
+            // 遮罩只负责主窗的视觉反馈，输入与所有权仍由 ShowDialog 管理。
+            if(dialog.Owner is MainWindow owner)
+            {
+                void SyncWash()
+                {
+                    owner.OwnedDialogWash.Visibility=Show(owner.OwnedWindows.OfType<Window>().Any(w=>w.IsVisible));
+                }
+                dialog.IsVisibleChanged+=(_,_)=>SyncWash();
+                dialog.Closed+=(_,_)=>SyncWash();
+            }
             dialog.WindowStyle = WindowStyle.None;
             var corners = (CornerRadius)Application.Current.FindResource("PanelRadius");
             WindowChrome.SetWindowChrome(dialog, new WindowChrome

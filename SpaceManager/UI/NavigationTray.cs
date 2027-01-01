@@ -117,14 +117,16 @@ namespace SpaceManager
                 available=Math.Min(available,ActualWidth-2*(Rail.Margin.Left+NavigationSlot.Width+6)-8);
             return Math.Clamp(4*Math.Floor(available/4),min,max);
         }
+        private static bool KeepsPageTab(PageId page) => page is PageId.Collections or PageId.Stats or PageId.Jobs;
         private void FitNavigation(bool animate)
         {
             // 三点菜单独立于裁切区域。中间导航展开时，它跟随胶囊右端移动，盘签保持固定。
-            double full=HomeNav.Width*(Current is PageId.Stats or PageId.Collections or PageId.Jobs?4:3);
+            double folded=HomeNav.Width*(KeepsPageTab(Current)?2:1);
+            double full=folded+2*HomeNav.Width;
             NavigationSlot.Width=full+MoreNav.Width+36+8;
-            // 收拢后在预留区域显示当前位置。设置页本身已有标题，磁盘页保留完整的地图空间。
-            PageLocation.Text = Current is PageId.Home or PageId.Settings or PageId.Personalization
-                ? "" : (string)nav[(int)Current].Content;
+            // 合集、统计、记录的当前页签常驻总览旁。只有收起的文件和应用需要外侧页名。
+            PageLocation.Text = Current is PageId.Files or PageId.Apps
+                ? (string)nav[(int)Current].Content : "";
             PageLocation.Margin = new Thickness(HomeNav.Width + MoreNav.Width + 56, 0, 0, 0);
             // 盘签按窗口中心定位。先预留展开的导航、换组箭头、右侧命令和系统按钮。
             double left=Rail.Margin.Left+NavigationSlot.Width, right=Rail.Margin.Right+VolumeScreen.ActionWidth(ActualWidth);
@@ -138,7 +140,7 @@ namespace SpaceManager
             Grid.SetColumnSpan(PageBar,secondRow?3:1);
             PageBar.Margin=secondRow?new Thickness(0,0,Rail.Margin.Left-Rail.Margin.Right,0):
                 new Thickness(5+Math.Max(0,-center),0,5+Math.Max(0,center),0);
-            double target=navigationOpen?full:HomeNav.Width;
+            double target=navigationOpen?full:folded;
             double start=NavigationTray.Width;
             double opacity=NavigationTail.Opacity;
             if(animate && navigationClock!=null && animatedWidth==target)return;
@@ -152,7 +154,7 @@ namespace SpaceManager
             NavigationTail.IsHitTestVisible=navigationOpen;
             KeyboardNavigation.SetTabNavigation(NavigationTail,navigationOpen?KeyboardNavigationMode.Continue:KeyboardNavigationMode.None);
             if(!play)return;
-            double portion=Math.Min(1,distance/Math.Max(1,full-HomeNav.Width));
+            double portion=Math.Min(1,distance/Math.Max(1,full-folded));
             double ms=(navigationOpen?212:174)*(.46+.54*Math.Sqrt(portion));
             var duration=TimeSpan.FromMilliseconds(ms);
             IEasingFunction ease=navigationOpen

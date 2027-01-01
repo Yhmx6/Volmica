@@ -17,7 +17,7 @@
    </Setter.Value></Setter>
    <Style.Triggers>
     <Trigger Property="IsMouseOver" Value="True"><Setter Property="Background" Value="{DynamicResource Hover}"/></Trigger>
-    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource Accent}"/></Trigger>
+    <Trigger Property="IsKeyboardFocused" Value="True"><Setter Property="BorderBrush" Value="{DynamicResource FocusEdge}"/></Trigger>
     <Trigger Property="IsPressed" Value="True"><Setter Property="Background" Value="{DynamicResource Mint}"/></Trigger>
     <Trigger Property="IsEnabled" Value="False"><Setter Property="Opacity" Value=".55"/></Trigger>
    </Style.Triggers>
@@ -50,7 +50,7 @@
        <local:FileStamp Width="36" Height="36"/>
        <local:FileThumb Width="36" Height="36"/>
       </Grid>
-      <TextBlock Text="{Binding Chip, Mode=OneTime}" FontSize="11" Foreground="{DynamicResource Accent}" Margin="2,0,6,0" TextTrimming="CharacterEllipsis" TextAlignment="Right"/>
+      <TextBlock Text="{Binding Chip, Mode=OneTime}" FontSize="11" Foreground="{DynamicResource FileInfo}" Margin="2,0,6,0" TextTrimming="CharacterEllipsis" TextAlignment="Right"/>
      </DockPanel>
      <local:FileNameView Grid.Row="1" FullName="{Binding Name, Mode=OneTime}" TwoLines="True" TextElement.FontSize="13.5" TextElement.FontWeight="SemiBold" VerticalAlignment="Center"/>
      <Grid Grid.Row="2">
@@ -62,8 +62,8 @@
     </Grid>
    </Border>
    <DataTemplate.Triggers>
-    <DataTrigger Binding="{Binding IsMouseOver,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="TileBody" Property="Background" Value="{DynamicResource Fill_F1F7F5}"/><Setter TargetName="TileBody" Property="BorderBrush" Value="{DynamicResource Edge_92C1B7}"/></DataTrigger>
-    <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="TileBody" Property="Background" Value="{DynamicResource Fill_E3F4ED}"/><Setter TargetName="TileBody" Property="BorderBrush" Value="{DynamicResource Edge_319981}"/></DataTrigger>
+    <DataTrigger Binding="{Binding IsMouseOver,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="TileBody" Property="Background" Value="{DynamicResource Fill_F1F7F5}"/></DataTrigger>
+    <DataTrigger Binding="{Binding IsSelected,RelativeSource={RelativeSource AncestorType=ListBoxItem}}" Value="True"><Setter TargetName="TileBody" Property="Background" Value="{DynamicResource Fill_E3F4ED}"/><Setter TargetName="TileBody" Property="BorderBrush" Value="{DynamicResource SelectionEdge}"/></DataTrigger>
    </DataTemplate.Triggers>
   </DataTemplate>
  </UserControl.Resources>
@@ -151,7 +151,7 @@
          <Setter Property="Width" Value="Auto"/>
          <Setter Property="Template">
           <Setter.Value><ControlTemplate TargetType="ListBoxItem"><Border x:Name="tileFrame" Background="Transparent" BorderThickness="1" CornerRadius="9" BorderBrush="Transparent"><ContentPresenter VerticalAlignment="Center" HorizontalAlignment="Stretch"/></Border>
-           <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="tileFrame" Property="BorderBrush" Value="{DynamicResource Edge_338A7C}"/></Trigger></ControlTemplate.Triggers>
+           <ControlTemplate.Triggers><Trigger Property="IsKeyboardFocused" Value="True"><Setter TargetName="tileFrame" Property="BorderBrush" Value="{DynamicResource FocusEdge}"/></Trigger></ControlTemplate.Triggers>
           </ControlTemplate></Setter.Value>
          </Setter>
         </DataTrigger>
@@ -196,7 +196,7 @@
      </ListBox.ItemTemplate>
     </local:FileListBox>
     <Canvas Name="PickLayer" IsHitTestVisible="False" ClipToBounds="True">
-     <Border Name="SelectionOutline" Visibility="Collapsed" Background="#293674DE" BorderBrush="{DynamicResource Accent}" BorderThickness="1.2" CornerRadius="2"/>
+     <Border Name="SelectionOutline" Visibility="Collapsed" Background="{DynamicResource Hairline}" BorderBrush="{DynamicResource SelectionEdge}" BorderThickness="1.2" CornerRadius="2"/>
     </Canvas>
     </Grid>
     <StackPanel Name="FileEmpty" Grid.Row="1" Margin="20" HorizontalAlignment="Center" VerticalAlignment="Center" IsHitTestVisible="False" Visibility="Collapsed">

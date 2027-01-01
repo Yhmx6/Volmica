@@ -9,7 +9,7 @@ namespace SpaceManager
     // 单独的绘图层。坐标原点始终在光源处，所有玻璃边缘共用同一组绝对坐标渐变。
     internal sealed class MapLight : FrameworkElement
     {
-        private const double Reach = 94;
+        internal const double Reach = 94;
         private readonly DiskCanvas map;
         private readonly DrawingVisual light = new DrawingVisual();
         private Window host;
@@ -44,7 +44,7 @@ namespace SpaceManager
 
         private void Move(object sender, MouseEventArgs e)
         {
-            if (!Available || e.LeftButton != MouseButtonState.Released ||
+            if (!Available || Desk.Dark && Window.GetWindow(map) is MainWindow { GlassMotion:false } || e.LeftButton != MouseButtonState.Released ||
                 e.RightButton != MouseButtonState.Released || Mouse.Captured != null)
             {
                 Stop();
@@ -146,40 +146,7 @@ namespace SpaceManager
             using var dc = light.RenderOpen();
             dc.PushClip(palette.Clip);
             if(shine<1)dc.PushOpacity(shine);
-            void Edge(Rect rect, double radius)
-            {
-                if (rect.Width < 2 || rect.Height < 2) return;
-                rect.Offset(-p.X, -p.Y);
-                double x = Math.Max(rect.Left, -rect.Right);
-                double y = Math.Max(rect.Top, -rect.Bottom);
-                if (x > Reach || y > Reach) return;
-                var glow=palette;
-                // 面内光晕只落在本块上，接缝两侧各自折射，圆角外仍保留干净的底色。
-                dc.DrawRoundedRectangle(glow.Halo,null,rect,radius,radius);
-                if (Math.Max(x, y) < -Reach) return;
-                // 圆角的有符号距离，避免指针在切掉的角上出现虚假的亮点。
-                radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) * .5);
-                double dx = Math.Max(0, x + radius), dy = Math.Max(0, y + radius);
-                double norm=Math.Sqrt(dx*dx+dy*dy);
-                double signed=norm+Math.Min(Math.Max(x,y)+radius,0)-radius;
-                double distance=Math.Abs(signed);
-                if(distance>=Reach)return;
-                dc.DrawRoundedRectangle(null, glow.Bloom, rect, radius, radius);
-                dc.DrawRoundedRectangle(null, glow.Rim, rect, radius, radius);
-                dc.DrawRoundedRectangle(null,glow.Glint,rect,radius,radius);
-                if(distance>=39 || rect.Width<32 || rect.Height<26)return;
-                // 光斑沿最近的玻璃边缘移动。切线由同一个圆角距离场给出，光不会悬在接缝中。
-                double nx=(rect.Left>-rect.Right?-1:1)*(norm>.001?dx/norm:x>y?1:0);
-                double ny=(rect.Top>-rect.Bottom?-1:1)*(norm>.001?dy/norm:x>y?0:1);
-                double k=1-distance/39;
-                double length=Math.Min(28,Math.Min(rect.Width,rect.Height)*.28)*(1-.74*Math.Abs(nx*ny));
-                dc.PushOpacity(k*k*(3-2*k));
-                dc.PushClip(new RectangleGeometry(rect,radius,radius));
-                dc.PushTransform(new MatrixTransform(ny,-nx,nx,ny,-nx*(signed+.55),-ny*(signed+.55)));
-                dc.DrawEllipse(glow.Core,null,new Point(0,-1.2),length,7.2);
-                dc.DrawEllipse(glow.Filament,null,new Point(),length*.8,1.45);
-                dc.Pop();dc.Pop();dc.Pop();
-            }
+            void Edge(Rect rect,double radius) => DrawEdge(dc,rect,radius,p,dark,false);
 
             void Band(PileLayer layer)
             {
@@ -215,6 +182,47 @@ namespace SpaceManager
             lit = true;
         }
 
+        internal static bool DrawEdge(DrawingContext dc, Rect rect, double radius, Point p, bool dark, bool control)
+        {
+            if (rect.Width < 2 || rect.Height < 2) return false;
+            rect.Offset(-p.X, -p.Y);
+            double x = Math.Max(rect.Left, -rect.Right);
+            double y = Math.Max(rect.Top, -rect.Bottom);
+            if (x > Reach || y > Reach) return false;
+            var glow=dark?Night:Day;
+            // 深色只照亮靠近指针的边框，接缝两侧独立计算。
+            if(!dark)dc.DrawRoundedRectangle(glow.Halo,null,rect,radius,radius);
+            if (Math.Max(x, y) < -Reach) return false;
+            // 圆角的有符号距离，避免指针在切掉的角上出现虚假的亮点。
+            radius = Math.Min(radius, Math.Min(rect.Width, rect.Height) * .5);
+            double dx = Math.Max(0, x + radius), dy = Math.Max(0, y + radius);
+            double norm=Math.Sqrt(dx*dx+dy*dy);
+            double signed=norm+Math.Min(Math.Max(x,y)+radius,0)-radius;
+            double distance=Math.Abs(signed);
+            bool small=control && Math.Min(rect.Height,rect.Width)<74;
+            double range=small?29:dark?72:39;
+            if(distance>=(small?range:Reach))return false;
+            if(small)dc.PushOpacity(.72*(1-distance/range));
+            dc.DrawRoundedRectangle(null, glow.Bloom, rect, radius, radius);
+            dc.DrawRoundedRectangle(null, glow.Rim, rect, radius, radius);
+            dc.DrawRoundedRectangle(null,glow.Glint,rect,radius,radius);
+            if(small)dc.Pop();
+            if(distance>=range || rect.Width<32 || rect.Height<26 || small)return true;
+            // 光斑沿最近的玻璃边缘移动。切线由同一个圆角距离场给出，光不会悬在接缝中。
+            double nx=(rect.Left>-rect.Right?-1:1)*(norm>.001?dx/norm:x>y?1:0);
+            double ny=(rect.Top>-rect.Bottom?-1:1)*(norm>.001?dy/norm:x>y?0:1);
+            double k=1-distance/range;
+            double length=Math.Min(dark?52:28,Math.Min(rect.Width,rect.Height)*(dark?.39:.28))*(1-.74*Math.Abs(nx*ny));
+            dc.PushOpacity(k*k*(3-2*k));
+            dc.PushClip(new RectangleGeometry(rect,radius,radius));
+            dc.PushTransform(new MatrixTransform(ny,-nx,nx,ny,-nx*(signed+.55),-ny*(signed+.55)));
+            dc.DrawEllipse(glow.Core,null,new Point(0,-1.2),length,dark?9:7.2);
+            dc.DrawEllipse(glow.Filament,null,new Point(),length*.8,dark?1.8:1.45);
+            dc.Pop();dc.Pop();dc.Pop();
+            return true;
+        }
+
+        internal static Geometry EdgeClip=>Night.Clip;
         private static readonly Palette Night = new Palette(true), Day = new Palette(false);
 
         // 所有方块共享珍珠白反射，跨越分类边缘时保持同一色温。
@@ -227,7 +235,7 @@ namespace SpaceManager
             internal Palette(bool dark)
             {
                 Clip.Freeze();
-                Color tint = dark ? Color.FromRgb(238,244,255) : Color.FromRgb(249,251,255);
+                Color tint = dark ? Color.FromRgb(249,250,252) : Color.FromRgb(249,251,255);
                 Color peak = Colors.White;
                 Brush Glow(double size, int alpha, Color center)
                 {
@@ -254,11 +262,11 @@ namespace SpaceManager
                     return brush;
                 }
                 Halo=Glow(Reach,dark?10:17,tint);
-                Core=Spark(dark?56:69);
-                Filament=Spark(dark?241:254);
-                Bloom=new Pen(Glow(Reach,12,tint),6.4);
-                Rim=new Pen(Glow(Reach,62,tint),2.6);
-                Glint=new Pen(Glow(Reach,217,peak),1.08);
+                Core=Spark(dark?99:69);
+                Filament=Spark(dark?255:254);
+                Bloom=new Pen(Glow(Reach,dark?29:12,tint),dark?7.6:6.4);
+                Rim=new Pen(Glow(Reach,dark?104:62,tint),dark?3.1:2.6);
+                Glint=new Pen(Glow(Reach,dark?252:217,peak),dark?1.25:1.08);
                 Bloom.Freeze();
                 Rim.Freeze();
                 Glint.Freeze();

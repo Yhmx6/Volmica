@@ -7,7 +7,7 @@ using System.Windows.Media.Imaging;
 
 namespace SpaceManager
 {
-    // 玻璃和果冻只在轮廓附近逐像素取光，中心由矢量画刷合成。
+    // 玻璃只在轮廓附近逐像素取光，中心由矢量画刷合成。
     internal sealed class EdgeTexture : IDisposable
     {
         // 只租用绘制期间的临时数组。私有池限制每档容量，超大纹理不驻留。

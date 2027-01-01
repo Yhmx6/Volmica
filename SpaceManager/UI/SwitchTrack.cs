@@ -79,7 +79,7 @@ namespace SpaceManager
             double t = Math.Max(0,Math.Min(1,Position));
             var track = new Rect(0, 0, ActualWidth, ActualHeight);
             double r = track.Height * .5;
-            var off = contrast ? SystemColors.WindowBrush : MapPaint.Brush(Desk.Dark ? "#515258" : "#BABDC5");
+            var off = contrast ? SystemColors.WindowBrush : MapPaint.Brush(Desk.Dark ? "#606062" : "#BABDC5");
             var on = contrast ? SystemColors.HighlightBrush : (Brush)GetValue(TintProperty) ?? Desk.Focus;
             var knob = contrast ? On == true ? SystemColors.HighlightTextBrush : SystemColors.WindowTextBrush : Brushes.White;
             var border = contrast ? MapPaint.Outline(SystemColors.WindowTextBrush, 1) : null;
@@ -95,7 +95,8 @@ namespace SpaceManager
             var cap = new Rect(2.5 + Position * (track.Width - width - 5), (track.Height-height)/2, width, height);
             if(GlassArt.Active)
             {
-                LiquidFace.Draw(dc,new Rect(.5,.5,track.Width-1,track.Height-1),r,false,Pressed);
+                if(!Desk.Dark || Pressed)
+                    LiquidFace.Draw(dc,new Rect(.5,.5,track.Width-1,track.Height-1),r,false,Pressed);
                 GlassKnob.Draw(dc,cap,opening>.16,false);
                 return;
             }

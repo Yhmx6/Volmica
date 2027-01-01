@@ -23,12 +23,12 @@ namespace SpaceManager
 
         private static DrawingGroup Create(EmptySubject subject)
         {
-            bool gilt=Appearance.Skin==SkinKind.Gilt,gel=Appearance.Skin==SkinKind.Gel,dark=Desk.Dark;
-            var blue=Brush(gilt?"#C59B49":gel?"#048AC8":"#357DEF");
-            var violet=Brush(gilt?"#715022":gel?"#A24FCC":"#7856DA");
-            var cyan=Brush(gilt?"#EDC46B":"#17B5BD");
-            var ink=Brush(gilt?"#76531B":"#204B9A");
-            var edge=Outline(Brush(gilt?"#CCBC963F":dark?"#BDCCE4FF":"#A8FFFFFF"),1.6);
+            bool dark=Desk.Dark;
+            var blue=Brush("#357DEF");
+            var violet=Brush("#7856DA");
+            var cyan=Brush("#17B5BD");
+            var ink=Brush("#204B9A");
+            var edge=Outline(Brush(dark?"#BDCCE4FF":"#A8FFFFFF"),1.6);
             var paper=Appearance.Gradient(61,(0,"#FAFFFFFF"),(.6,"#E8ECF6FF"),(1,"#DDB6CEFB"));
             var body=Fade(Mix(blue,.59),blue,71);
             var film=Fade(Mix(violet,.54),violet,73);
@@ -37,7 +37,7 @@ namespace SpaceManager
             {
                 void Panel(Rect r,Brush color,double radius)
                 {
-                    double bend=gilt?2:gel?radius*1.28:radius;
+                    double bend=radius;
                     var floor=r;
                     floor.Offset(0,2.1);
                     dc.DrawRoundedRectangle(Brush("#1F132A57"),null,floor,bend,bend);

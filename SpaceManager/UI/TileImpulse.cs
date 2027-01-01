@@ -36,7 +36,7 @@ namespace SpaceManager
         internal static Vector Return(Vector displacement, Vector velocity, double ms)
         {
             if (ms <= 0) return displacement;
-            if (ms >= GelCarry.DurationMs) return default;
+            if (ms >= TileCarry.DurationMs) return default;
             double distance = displacement.Length;
             double damping = Math.Max(15 / (2 * Math.Sqrt(150)), Math.Min(.93, .60 + distance / 610));
             double frequency = 22;
@@ -82,7 +82,7 @@ namespace SpaceManager
                 if (tile == source || !tile.IsVisible || tile.Line || !map.IsAncestorOf(tile)) continue;
                 var size = tile.Spot.Square.Size;
                 if (size.Width < 16 || size.Height < 16) continue;
-                var slot = GelContact.Position(tile, layer);
+                var slot = new Rect(tile.TranslatePoint(new Point(),layer),tile.RenderSize);
                 var face = new Rect(slot.X + (slot.Width - size.Width) / 2, slot.Y + (slot.Height - size.Height) / 2, size.Width, size.Height);
                 if (visible.IntersectsWith(face)) cells.Add(new Cell { Tile = tile, Slot = slot, Face = face });
             }

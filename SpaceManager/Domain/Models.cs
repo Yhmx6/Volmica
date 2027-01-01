@@ -519,8 +519,15 @@ namespace SpaceManager
         }
     }
 
+    internal enum IndexStep { Preparing, Attributes, Lookup, Ownership, Totals, Saving }
     internal sealed class ProgressInfo
     {
+        internal IndexStep Step {get;set;}
+        internal long Skipped {get;set;}
+        internal string VolumeId {get;set;}
+        internal string ScanReason {get;set;}
+        internal bool CompleteScan {get;set;}
+
         public string Stage { get; set; } = "";
         public string Detail { get; set; } = "";
         public string Caption

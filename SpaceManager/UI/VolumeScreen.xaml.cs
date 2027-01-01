@@ -448,6 +448,7 @@ namespace SpaceManager
                 Usage.Text=Host.Data.Volumes.Any(v=>v.ConnectionPending)?"上次结果  ·  正在核对磁盘连接":
                     totals.Included+" 块在线"+(totals.Missing>0?"  ·  未计入 "+totals.Missing+" 块":"")+
                     (totals.Unindexed+totals.Old>0?"  ·  "+(totals.Unindexed+totals.Old)+" 块待扫描":totals.Limited>0?"  ·  部分待核对":"  ·  合计用量");
+                if(Host.Calculating(EveryDisk))Usage.Text=totals.Included+" 块在线  ·  空间分类计算中";
                 Usage.ToolTip="按卷去重，离线和容量未知的磁盘不计入。点击查看各盘状态。";
                 UpdateCaption(totals.Disk);
                 ShowUsage(totals.Missing+totals.Unindexed+totals.Old+totals.Limited>0);
@@ -465,6 +466,7 @@ namespace SpaceManager
                 string status=d.Difference<(UsageSplit.ReserveOf(d)??0)?"计量不一致":d.IndexError!=null?"读不到上次结果":!string.IsNullOrEmpty(d.CheckNote)?d.CheckNote:d.NeedsCheck?"数据可能已过时":d.LastScan?.ToLocalTime().ToString("HH:mm")+" 核对";
                 Usage.Text=(!d.WholeVolumeKnown?Usage.Text+"  ·  ":"用量详情  ·  ")+status;
             }
+            if(d?.Generation==0 && Host.Calculating(d.Id))Usage.Text="可用 "+Desk.Amount(d.Available)+"  ·  分类计算中";
             if(d?.ConnectionPending==true)Usage.Text="上次结果  ·  正在核对磁盘连接";
             Usage.ToolTip=(Map.Group?.Bytes!=null?Kind.Display(Level)+"合计 "+Desk.Amount(Map.Group.Bytes)+"\n":"")+
                 (Map.Data?.Stale==true?"读数已变化，请重新扫描。\n":"")+

@@ -177,6 +177,8 @@ namespace SpaceManager
             DropTarget.Draw=PaintTrash;
             DropTarget.Visibility=Visibility.Collapsed;
             DropTarget.AllowDrop=true;
+            freeInfo.UseTileFeedback();
+            OtherUsed.UseTileFeedback();
             freeInfo.Focusable=true;
             freeInfo.Describe("磁盘用量","查看用量与核对状态",showTip:false);
             freeInfo.Click+=(s,e)=>Reconcile?.Invoke();
@@ -470,6 +472,8 @@ namespace SpaceManager
             if (!disk.Online) return (disk.Name + " 已离线", "重新连接后即可查看磁盘内容。", EmptySubject.Offline);
             if (all ? !Data.SourceDisks.Any(v => v.Supported) : !disk.Supported)
                 return ("暂不支持扫描", "请选择在线的 NTFS 磁盘。", EmptySubject.Unsupported);
+            if(!Data.Classified && Window.GetWindow(this) is MainWindow window && window.Calculating(disk.Id))
+                return ("空间分类计算中","可以切换页面或浏览文件，已完成的磁盘可直接查看。",EmptySubject.Scan);
             if (!Data.Classified)
                 return (all ? "尚未扫描磁盘" : disk.Name + " 尚未扫描", "点按盘符旁的扫描按钮，或按 F5 查看分类占用。", EmptySubject.Scan);
             return ("暂无已分类内容", Compact ? "打开此盘核对占用。" : "选择“其他已用”查看明细。", EmptySubject.Disk);
@@ -523,16 +527,13 @@ namespace SpaceManager
                 $"已计量的其他文件 {Info.Bytes(s.OutsideFiles,2)}\n文件统计以外的占用 {Info.Bytes(s.Gap,2)}\n点击查看共享文件、未分类文件和还没查明来源的空间。");
             OtherUsed.InvalidateVisual();
         }
-        private GelSurface otherGel;
         private void PaintOther(DrawingContext dc,double w,double h,double px)
         {
             if(Data==null || w<24 || h<65)return;
             var s=Data.Split;
-            bool active=OtherUsed.IsMouseOver||OtherUsed.IsKeyboardFocused;
-            bool gel=Appearance.Skin==SkinKind.Gel,gilt=Appearance.Skin==SkinKind.Gilt;
             bool contrast=SystemParameters.HighContrast;
             var box=new Rect(4,4,w-8,h-8);
-            double radius=gilt?1:gel?Math.Min(46,Math.Min(w-8,h-8)*.196):12;
+            double radius=12;
             var ink=Desk.Ink;
             var tint=Desk.Focus;
             if(contrast)
@@ -540,28 +541,17 @@ namespace SpaceManager
                 ink=tint=SystemColors.WindowTextBrush;
                 dc.DrawRectangle(SystemColors.WindowBrush,Outline(ink),box);
             }
-            else if(gilt)
-            {
-                GiltPaper.Paint(dc,box,Desk.Dark?2:1,true,"其他已用");
-                tint=Brush(Desk.Dark?"#F6CD78":"#A87921");
-            }
-            else if(gel)
-            {
-                otherGel??=new GelSurface();
-                otherGel.Draw(dc,box,radius,Brush("#7557B5").Color,OtherUsed.IsPressed,px,SummaryBox.TopLeft);
-                ink=tint=GelSurface.Ink;
-            }
             else
             {
                 var bounds=box;
                 bounds.Offset(SummaryBox.X,SummaryBox.Y);
                 radius=GlassArt.Corner(box);
                 var summaryTone=CategorySummary?CategoryGlass.For(Group.Name,Desk.Dark).SolidColor:
-                    Brush(Desk.Dark?"#384B65":"#B3C6DB").Color;
+                    Brush(Desk.Dark?"#484848":"#B3C6DB").Color;
                 otherLens.Draw(dc,box,radius,px,summaryTone,bounds,Field,true,OtherUsed.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
                 tint=ink;
             }
-            if(active)dc.DrawRoundedRectangle(null,Outline(contrast?ink:Desk.Focus,2),box,radius,radius);
+            if(OtherUsed.IsKeyboardFocused)dc.DrawRoundedRectangle(null,Outline(Desk.FocusEdge,2),box,radius,radius);
             if(CategorySummary){PaintCategorySummary(dc,w,h,px,ink);return;}
             double fs=Math.Min(18,Math.Max(12,Math.Min(w*.106,h*.16)));
             string value=s.Inconsistent || !s.Other.HasValue?"待核对":UsageSplit.Comparable(s.Other,s.Used);
@@ -591,34 +581,20 @@ namespace SpaceManager
         internal void PaintFreeSurface(DrawingContext dc,double w,double h,double px)
         {
             var r=new Rect(4,4,w-8,h-8);
-            bool gel=Appearance.Skin==SkinKind.Gel,gilt=Appearance.Skin==SkinKind.Gilt;
             bool dark=Desk.Dark,contrast=SystemParameters.HighContrast;
             var ink=contrast?SystemColors.WindowTextBrush:Desk.Ink;
             if(contrast)dc.DrawRectangle(SystemColors.WindowBrush,Outline(ink),r);
-            else if(gilt)
-            {
-                dc.DrawRectangle(Desk.Paper,Outline(Brush(dark?"#ADA06F":"#C0A264")),r);
-                var inner=r;inner.Inflate(-4,-4);
-                dc.DrawRectangle(null,Outline(Brush("#60BB9239"),.75),inner);
-            }
-            else if(!gel)
+            else
             {
                 var bounds=r;
                 bounds.Offset(Free.X,Free.Bottom-h);
                 double curve=GlassArt.Corner(r);
                 freeLens.Draw(dc,r,curve,px,FreeTint,bounds,Field,true,freeInfo.IsPressed,finish:MapFinish.For(this),resizing:Resizing);
             }
-            else
-            {
-                double corner = Math.Min(36, Math.Min(r.Width, r.Height) * .174);
-                GelPane.Draw(dc, r, corner, new Point(Free.Left, Free.Bottom - h), panel: true);
-                if (freeInfo.IsPressed)
-                    dc.DrawRoundedRectangle(Brush(dark ? "#1B00000C" : "#48FFFFFF"), null, r, corner, corner);
-            }
             if (freeInfo.IsKeyboardFocused)
             {
-                double curve = contrast || gilt ? 0 : gel ? Math.Min(36, Math.Min(r.Width, r.Height) * .174) : GlassArt.Corner(r);
-                dc.DrawRoundedRectangle(null, Outline(contrast ? ink : Desk.Focus, 2), r, curve, curve);
+                double curve = contrast ? 0 : GlassArt.Corner(r);
+                dc.DrawRoundedRectangle(null, Outline(Desk.FocusEdge, 2), r, curve, curve);
             }
         }
         internal static double RingDiameter(double w,double h)=>Math.Min(188,Math.Min(w,h)*.79);
@@ -645,7 +621,7 @@ namespace SpaceManager
         }
         private void PaintTrash(DrawingContext dc,double w,double h,double px)
         {
-            dc.DrawRoundedRectangle(HighlightDrop?Desk.Focus:Desk.Subtle,Outline(Desk.Focus),new Rect(1,1,w-2,h-2),10,10);
+            dc.DrawRoundedRectangle(HighlightDrop?Desk.Focus:Desk.Subtle,Outline(Desk.SelectionEdge),new Rect(1,1,w-2,h-2),10,10);
             Brush ink=HighlightDrop?Desk.Paper:Desk.Focus;
             Icon(dc,Desk.Drive,16,h*.5,15,ink);
             Write(dc,"查看管理方式",25,h*.5,w-28,Math.Min(13,(w-30)/6.3),ink,px,Strong,TextAlignment.Center);
